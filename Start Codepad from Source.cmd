@@ -5,4 +5,4 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-start "" pwsh.exe -NoProfile -STA -WindowStyle Hidden -File "%~dp0Start Notepad from Source.ps1" %*
+start "" pwsh.exe -NoProfile -STA -WindowStyle Hidden -File "%~dp0Start Codepad from Source.ps1" %*

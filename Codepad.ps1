@@ -1,6 +1,6 @@
 [CmdletBinding()]
 [SingleThreadedApartment()]
-[ApplicationIcon('Notepad.ico')]
+[ApplicationIcon('Codepad.ico')]
 param(
     [string]$Path,[int]$Width=1280,[int]$Height=720,[switch]$NoSession,[int]$RunSeconds=0,[string]$DiagnosticPath,
     [switch]$SeparateWindow,[string]$DetachedSession,
@@ -13,16 +13,16 @@ param(
     [switch]$VerifyModel,[switch]$VerifyGraphics,[switch]$VerifyWindow,[switch]$InteractiveWindowVerification
 )
 
-class NotepadIdentity {
-    static [string] Name() { return 'Notepad' }
-    static [string] AppId() { return 'MansfieldPlumbing.Notepad' }
-    static [string] WindowClassPrefix() { return 'MansfieldPlumbing_Notepad_' }
+class CodepadIdentity {
+    static [string] Name() { return 'Codepad' }
+    static [string] AppId() { return 'MansfieldPlumbing.Codepad' }
+    static [string] WindowClassPrefix() { return 'MansfieldPlumbing_Codepad_' }
     static [string] DefaultIconColor() { return '#0090F1' }
     static [string] Storage() {
-        return [IO.Path]::Join([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData),'MansfieldPlumbing','Notepad')
+        return [IO.Path]::Join([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData),'MansfieldPlumbing','Codepad')
     }
     static [string] Shortcut() {
-        return [IO.Path]::Join([NotepadIdentity]::Storage(),'Notepad (custom icon).lnk')
+        return [IO.Path]::Join([CodepadIdentity]::Storage(),'Codepad (custom icon).lnk')
     }
     static [void] Migrate([string]$Legacy,[string]$Destination) {
         if(![IO.Directory]::Exists($Legacy)){return}
@@ -34,6 +34,21 @@ class NotepadIdentity {
             $temporary=$target+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
             try{
                 [IO.File]::Copy($source,$temporary,$false)
+                if($name -eq 'session.bin' -or $name -eq 'window.bin'){
+                    try{
+                        $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($temporary))
+                        try{
+                            if($name -eq 'session.bin'){
+                                $probe=[CodepadModel]::new([CodepadSettings]::new())
+                                $probe.ReadSession($reader)
+                            }else{$null=[CodepadPlacement]::Read($reader)}
+                            if($reader.BaseStream.Position -ne $reader.BaseStream.Length){throw 'Unexpected trailing data.'}
+                        }finally{$reader.Dispose()}
+                    }catch{
+                        [Console]::Error.WriteLine(('Skipped invalid legacy Notepad '+$name+': '+$_.Exception.Message))
+                        continue
+                    }
+                }
                 [IO.File]::Move($temporary,$target,$false)
             }catch [IO.IOException]{
                 if(![IO.File]::Exists($target)){throw}
@@ -47,7 +62,7 @@ class NotepadIdentity {
     static [string] UserLocale() {
         $buffer=[Runtime.InteropServices.Marshal]::AllocHGlobal(170)
         try{
-            $length=[NotepadIdentity]::GetUserDefaultLocaleName($buffer,85)
+            $length=[CodepadIdentity]::GetUserDefaultLocaleName($buffer,85)
             if($length -le 1){return ''}
             return [Runtime.InteropServices.Marshal]::PtrToStringUni($buffer,$length-1)
         }finally{[Runtime.InteropServices.Marshal]::FreeHGlobal($buffer)}
@@ -56,11 +71,11 @@ class NotepadIdentity {
 
 # Folded from src\Model.ps1
 # The editor model. A document's text, selection and history; the find state; the open documents.
-class NotepadTab {
+class CodepadTab {
     [int]$Id
     [string]$Title
     # The text as a piece table: the text as opened, an append-only buffer of additions, and a journal of edits.
-    [NotepadDocument]$Document
+    [CodepadDocument]$Document
     [string]$Path
     [bool]$Markdown
     [string]$LineEnding
@@ -105,22 +120,22 @@ class NotepadTab {
         $end = $head.IndexOf([char]10, $start)
         if ($end -lt 0) { $end = $head.Length }
         $captionText=$head.Substring($start,$end-$start)
-        if($this.Markdown){$captionText=[NotepadInlineLine]::Map($captionText).Text}
+        if($this.Markdown){$captionText=[CodepadInlineLine]::Map($captionText).Text}
         return $captionText.Substring(0,[Math]::Min($captionText.Length,40)).TrimEnd()
     }
 }
 
-class NotepadMatch {
+class CodepadMatch {
     [int]$Start
     [int]$End
 }
 
-class NotepadFind {
+class CodepadFind {
     [string]$Query = ''
     [string]$Replacement = ''
     [bool]$MatchCase = $false
     [bool]$Wrap = $true
-    [NotepadMatch[]]$Matches = [NotepadMatch[]]::new(0)
+    [CodepadMatch[]]$Matches = [CodepadMatch[]]::new(0)
     [int]$Index = -1
     # Matches are kept current while the Find bar is open; after an edit with it closed they are stale until the next
     # search needs them, so typing never searches the whole document.
@@ -130,52 +145,52 @@ class NotepadFind {
     [long]$Revision
 }
 
-class NotepadModelState {
-    [NotepadSettings]$Settings
-    [Collections.Generic.List[NotepadTab]]$Tabs = [Collections.Generic.List[NotepadTab]]::new()
+class CodepadModelState {
+    [CodepadSettings]$Settings
+    [Collections.Generic.List[CodepadTab]]$Tabs = [Collections.Generic.List[CodepadTab]]::new()
     [int]$ActiveId = 0
     [int]$NextId = 1
-    [NotepadFind]$Find = [NotepadFind]::new()
+    [CodepadFind]$Find = [CodepadFind]::new()
 }
 
-class NotepadStatus {
+class CodepadStatus {
     [int]$Line
     [int]$Column
     [int]$Characters
     [int]$Selected
 }
 
-class NotepadSaved {
+class CodepadSaved {
     [string]$Outcome
     [int]$Id
     [string]$Path
 }
 
-class NotepadModel {
-    hidden [NotepadModelState]$modelState
+class CodepadModel {
+    hidden [CodepadModelState]$modelState
 
-    NotepadModel([NotepadSettings]$Settings) { $this.modelState = [NotepadModelState]::new(); $this.modelState.Settings = $Settings }
+    CodepadModel([CodepadSettings]$Settings) { $this.modelState = [CodepadModelState]::new(); $this.modelState.Settings = $Settings }
 
-    [NotepadModelState] State() { return $this.modelState }
+    [CodepadModelState] State() { return $this.modelState }
 
-    [NotepadTab] Active() {
+    [CodepadTab] Active() {
         foreach ($tab in $this.modelState.Tabs) { if ($tab.Id -eq $this.modelState.ActiveId) { return $tab } }
         return $null
     }
 
-    [NotepadTab] NewTab() { return $this.NewTab('Untitled', '', '', $false) }
-    [NotepadTab] NewTab([string]$Title) { return $this.NewTab($Title, '', '', $false) }
-    [NotepadTab] NewTab([string]$Title, [string]$Text) { return $this.NewTab($Title, $Text, '', $false) }
-    [NotepadTab] NewTab([string]$Title, [string]$Text, [string]$Path) { return $this.NewTab($Title, $Text, $Path, $false) }
-    [NotepadTab] NewTab([string]$Title, [string]$Text, [string]$Path, [bool]$Markdown) {
+    [CodepadTab] NewTab() { return $this.NewTab('Untitled', '', '', $false) }
+    [CodepadTab] NewTab([string]$Title) { return $this.NewTab($Title, '', '', $false) }
+    [CodepadTab] NewTab([string]$Title, [string]$Text) { return $this.NewTab($Title, $Text, '', $false) }
+    [CodepadTab] NewTab([string]$Title, [string]$Text, [string]$Path) { return $this.NewTab($Title, $Text, $Path, $false) }
+    [CodepadTab] NewTab([string]$Title, [string]$Text, [string]$Path, [bool]$Markdown) {
         # New documents use Windows line endings. Only an opened LF file selects LF mode.
         $lineEnding = 'Windows (CRLF)'
         if ($Path -and $Text.Contains("`n") -and -not $Text.Contains("`r`n")) { $lineEnding = 'Unix (LF)' }
-        $tab = [NotepadTab]::new()
+        $tab = [CodepadTab]::new()
         $tab.Id = $this.modelState.NextId
         $this.modelState.NextId = $this.modelState.NextId + 1
         $tab.Title = $Title
-        $tab.Document = [NotepadDocument]::new($Text.Replace("`r`n", "`n").Replace("`r", "`n"))
+        $tab.Document = [CodepadDocument]::new($Text.Replace("`r`n", "`n").Replace("`r", "`n"))
         $tab.Path = $Path
         $tab.Markdown = $Markdown
         $tab.LineEnding = $lineEnding
@@ -188,7 +203,7 @@ class NotepadModel {
         return $tab
     }
 
-    hidden [NotepadTab] Tab([int]$Id) {
+    hidden [CodepadTab] Tab([int]$Id) {
         foreach ($tab in $this.modelState.Tabs) { if ($tab.Id -eq $Id) { return $tab } }
         return $null
     }
@@ -209,7 +224,7 @@ class NotepadModel {
         }
     }
 
-    [void] AdoptTab([NotepadTab]$Tab,[int]$Index) {
+    [void] AdoptTab([CodepadTab]$Tab,[int]$Index) {
         $Tab.Id = $this.modelState.NextId
         $this.modelState.NextId++
         $this.modelState.Tabs.Insert([Math]::Clamp($Index,0,$this.modelState.Tabs.Count),$Tab)
@@ -263,7 +278,7 @@ class NotepadModel {
 
     # The next grapheme boundary before or after a position, read from a window of 32 characters on each side of it
     # rather than the whole text.
-    hidden [int] Boundary([NotepadTab]$Tab, [int]$Position, [int]$Direction) {
+    hidden [int] Boundary([CodepadTab]$Tab, [int]$Position, [int]$Direction) {
         $from = [Math]::Max(0, $Position - 32)
         $to = [Math]::Min($Tab.Document.Length, $Position + 32)
         $local = $Position - $from
@@ -345,12 +360,12 @@ class NotepadModel {
         $tab.LastEdit = [DateTime]::MinValue
     }
 
-    [NotepadStatus] Status() {
+    [CodepadStatus] Status() {
         $tab = $this.Active()
         $start = [Math]::Min($tab.Anchor, $tab.Focus)
         # Line and column from the document's line index, not by splitting the text.
         $line = $tab.Document.LineOf($start)
-        $status = [NotepadStatus]::new()
+        $status = [CodepadStatus]::new()
         $status.Line = $line + 1
         $status.Column = $start - $tab.Document.LineStart($line) + 1
         $status.Characters = $tab.Document.Length
@@ -362,7 +377,7 @@ class NotepadModel {
         $tab = $this.Active()
         if ($null -eq $tab) { return }
         $find = $this.modelState.Find
-        $find.Matches = [NotepadMatch[]]::new(0)
+        $find.Matches = [CodepadMatch[]]::new(0)
         $find.Index = -1
         $find.Stale = $false
         $find.DocumentId = $tab.Id
@@ -370,13 +385,13 @@ class NotepadModel {
         if (-not $find.Query) { return }
         $comparison = [StringComparison]::OrdinalIgnoreCase
         if ($find.MatchCase) { $comparison = [StringComparison]::Ordinal }
-        $positions = [Collections.Generic.List[NotepadMatch]]::new()
+        $positions = [Collections.Generic.List[CodepadMatch]]::new()
         $content = $tab.Content()
         $offset = 0
         while ($offset -le $content.Length - $find.Query.Length) {
             $index = $content.IndexOf($find.Query, $offset, $comparison)
             if ($index -lt 0) { break }
-            $match = [NotepadMatch]::new()
+            $match = [CodepadMatch]::new()
             $match.Start = $index
             $match.End = $index + $find.Query.Length
             $positions.Add($match)
@@ -443,7 +458,7 @@ class NotepadModel {
         }
     }
 
-    [NotepadSaved] Save([int]$Id, [string]$Path) {
+    [CodepadSaved] Save([int]$Id, [string]$Path) {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw ('Unknown document ' + $Id) }
         $text = $tab.Content()
@@ -455,11 +470,11 @@ class NotepadModel {
         try {
             if($tab.Encoding.StartsWith('Windows CP ')){
                 $codePage=[uint]::Parse($tab.Encoding.Substring(11))
-                $data=[NotepadModel]::EncodeWindows($text,$codePage)
-                if([NotepadModel]::DecodeWindows($data,$codePage) -cne $text){throw 'The document contains text that cannot be saved in its Windows code page.'}
+                $data=[CodepadModel]::EncodeWindows($text,$codePage)
+                if([CodepadModel]::DecodeWindows($data,$codePage) -cne $text){throw 'The document contains text that cannot be saved in its Windows code page.'}
                 [IO.File]::WriteAllBytes($temporary,$data)
             }else{
-                [IO.File]::WriteAllText($temporary,$text,[NotepadModel]::FileEncoding($tab.Encoding,$tab.Bom))
+                [IO.File]::WriteAllText($temporary,$text,[CodepadModel]::FileEncoding($tab.Encoding,$tab.Bom))
             }
             [IO.File]::Move($temporary,$fullPath,$true)
         }
@@ -470,7 +485,7 @@ class NotepadModel {
         $tab.SavedLineEnding = $tab.LineEnding
         $tab.SavedKnown = $true
         $tab.RefreshModified()
-        $saved = [NotepadSaved]::new()
+        $saved = [CodepadSaved]::new()
         $saved.Outcome = 'Saved'
         $saved.Id = $tab.Id
         $saved.Path = $fullPath
@@ -493,10 +508,10 @@ class NotepadModel {
         try{
             [Runtime.InteropServices.Marshal]::Copy($Bytes,0,$input,$Bytes.Length)
             # MB_ERR_INVALID_CHARS rejects malformed byte sequences.
-            $count=[NotepadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,[IntPtr]::Zero,0)
+            $count=[CodepadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,[IntPtr]::Zero,0)
             if($count -le 0){throw 'The file contains invalid data for this Windows code page.'}
             $output=[Runtime.InteropServices.Marshal]::AllocHGlobal([IntPtr](2L*$count))
-            if([NotepadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,$output,$count) -ne $count){throw 'Windows could not decode the file.'}
+            if([CodepadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,$output,$count) -ne $count){throw 'Windows could not decode the file.'}
             return [Runtime.InteropServices.Marshal]::PtrToStringUni($output,$count)
         }finally{
             [Runtime.InteropServices.Marshal]::FreeHGlobal($output)
@@ -511,12 +526,12 @@ class NotepadModel {
         $substituted=[IntPtr]::Zero
         try{
             # WC_NO_BEST_FIT_CHARS disables approximate mappings.
-            $count=[NotepadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,[IntPtr]::Zero,0,[IntPtr]::Zero,[IntPtr]::Zero)
+            $count=[CodepadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,[IntPtr]::Zero,0,[IntPtr]::Zero,[IntPtr]::Zero)
             if($count -le 0){throw 'Windows could not encode the document in its code page.'}
             $output=[Runtime.InteropServices.Marshal]::AllocHGlobal($count)
             $substituted=[Runtime.InteropServices.Marshal]::AllocHGlobal(4)
             [Runtime.InteropServices.Marshal]::WriteInt32($substituted,0)
-            $written=[NotepadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,$output,$count,[IntPtr]::Zero,$substituted)
+            $written=[CodepadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,$output,$count,[IntPtr]::Zero,$substituted)
             if($written -ne $count -or [Runtime.InteropServices.Marshal]::ReadInt32($substituted) -ne 0){
                 throw 'The document contains text that cannot be saved in its Windows code page.'
             }
@@ -539,7 +554,7 @@ class NotepadModel {
         return $null
     }
 
-    [NotepadTab] Open([string]$Path) {
+    [CodepadTab] Open([string]$Path) {
         $bytes = [IO.File]::ReadAllBytes($Path)
         $name = 'UTF-8'
         $offset = 0
@@ -555,16 +570,16 @@ class NotepadModel {
         elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 254 -and $bytes[1] -eq 255) {
             $name = 'UTF-16 BE'; $offset = 2
         }
-        $encoding = [NotepadModel]::FileEncoding($name, $false)
+        $encoding = [CodepadModel]::FileEncoding($name, $false)
         [string]$text=''
         try{$text=$encoding.GetString($bytes,$offset,$bytes.Length-$offset)}
         catch [Text.DecoderFallbackException] {
             if($offset -ne 0){throw 'The file contains invalid data for its byte-order mark.'}
-            $codePage=[NotepadModel]::GetACP()
+            $codePage=[CodepadModel]::GetACP()
             if($codePage -eq 65001){throw 'This file is not valid UTF-8.'}
             $name='Windows CP '+$codePage
-            $text=[NotepadModel]::DecodeWindows($bytes,$codePage)
-            $roundTrip=[NotepadModel]::EncodeWindows($text,$codePage)
+            $text=[CodepadModel]::DecodeWindows($bytes,$codePage)
+            $roundTrip=[CodepadModel]::EncodeWindows($text,$codePage)
             if($roundTrip.Length -ne $bytes.Length){throw 'The Windows code page cannot decode this file losslessly.'}
             for($index=0;$index -lt $bytes.Length;$index++){
                 if($roundTrip[$index] -ne $bytes[$index]){throw 'The Windows code page cannot decode this file losslessly.'}
@@ -593,7 +608,7 @@ class NotepadModel {
         $Writer.Write([int]$this.modelState.ActiveId)
         if (-not $WithTabs) { $Writer.Write([int]0); return }
         $Writer.Write([int]$this.modelState.Tabs.Count)
-        foreach ($tab in $this.modelState.Tabs) { [NotepadModel]::WriteTab($Writer,$tab) }
+        foreach ($tab in $this.modelState.Tabs) { [CodepadModel]::WriteTab($Writer,$tab) }
     }
 
     [void] WriteDetachedTab([IO.BinaryWriter]$Writer,[int]$Id) {
@@ -603,17 +618,17 @@ class NotepadModel {
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($Id)
         $Writer.Write([int]1)
-        [NotepadModel]::WriteTab($Writer,$tab)
+        [CodepadModel]::WriteTab($Writer,$tab)
     }
 
-    hidden static [void] WriteTab([IO.BinaryWriter]$Writer,[NotepadTab]$tab) {
+    hidden static [void] WriteTab([IO.BinaryWriter]$Writer,[CodepadTab]$tab) {
             $Writer.Write([int]$tab.Id)
-            [NotepadModel]::WriteText($Writer, $tab.Title)
-            [NotepadModel]::WriteText($Writer, $tab.Content())
-            [NotepadModel]::WriteText($Writer, $tab.Path)
+            [CodepadModel]::WriteText($Writer, $tab.Title)
+            [CodepadModel]::WriteText($Writer, $tab.Content())
+            [CodepadModel]::WriteText($Writer, $tab.Path)
             $Writer.Write([bool]$tab.Markdown)
-            [NotepadModel]::WriteText($Writer, $tab.LineEnding)
-            [NotepadModel]::WriteText($Writer, $tab.Encoding)
+            [CodepadModel]::WriteText($Writer, $tab.LineEnding)
+            [CodepadModel]::WriteText($Writer, $tab.Encoding)
             $Writer.Write([bool]$tab.Bom)
             $Writer.Write([bool]$tab.Modified)
             $Writer.Write([int]$tab.Anchor)
@@ -644,15 +659,15 @@ class NotepadModel {
         $ids = [Collections.Generic.HashSet[int]]::new()
         for ($i = 0; $i -lt $count; $i++) {
             $id = $Reader.ReadInt32()
-            $title = [NotepadModel]::ReadText($Reader)
-            $text = [NotepadModel]::ReadText($Reader)
-            $path = [NotepadModel]::ReadText($Reader)
+            $title = [CodepadModel]::ReadText($Reader)
+            $text = [CodepadModel]::ReadText($Reader)
+            $path = [CodepadModel]::ReadText($Reader)
             $markdown = $Reader.ReadBoolean()
             if ($null -eq $text -or -not $ids.Add($id)) { throw 'Invalid session document' }
             $tab = $this.NewTab($title, $text, $path, $markdown)
             $tab.Id = $id
-            $tab.LineEnding = [NotepadModel]::ReadText($Reader)
-            $tab.Encoding = [NotepadModel]::ReadText($Reader)
+            $tab.LineEnding = [CodepadModel]::ReadText($Reader)
+            $tab.Encoding = [CodepadModel]::ReadText($Reader)
             $tab.Bom = $Reader.ReadBoolean()
             # An untitled tab is measured against no text; a file tab saved unmodified against its restored text;
             # a file tab saved modified stays modified, since what its file held is not in the session.
@@ -677,9 +692,9 @@ class NotepadModel {
 
 function Invoke-Model {
 [CmdletBinding()]
-param([NotepadSettings]$Settings=$null)
+param([CodepadSettings]$Settings=$null)
 if($MyInvocation.InvocationName -eq '.'){throw 'Invoke Model.ps1 with &.'}
-[NotepadModel]::new($Settings)
+[CodepadModel]::new($Settings)
 }
 
 # Folded from tests\Model.Verify.ps1
@@ -701,23 +716,23 @@ try{
     $captionTab=$captionModel.NewTab('Untitled','**_~~Hello~~_**',$null,$true)
     Assert ($captionTab.Caption() -ceq 'Hello' -and $captionTab.Content() -ceq '**_~~Hello~~_**') 'Markdown caption leaked serialization delimiters or changed the source.'
     $malformed='**unclosed'+[char]10+'plain ~~tail'
-    $malformedBlock=[NotepadInlineLine]::MapBlock($malformed)
+    $malformedBlock=[CodepadInlineLine]::MapBlock($malformed)
     Assert ($malformedBlock.Text -ceq $malformed) 'Unmatched Markdown delimiters were hidden.'
     $mixedText='abc'+[char]10+'def'
     $mixedFlags=[int[]]@(1,3,7,0,4,6,2)
-    $serialized=[NotepadInlineLine]::SerializeBlock($mixedText,$mixedFlags)
-    Assert ([NotepadInlineLine]::MapBlock($serialized).Matches($mixedText,$mixedFlags)) 'Overlapping inline styles did not round-trip across lines.'
-    $escapedRow=[NotepadTableRow]::Parse('| a\|b |  |')
+    $serialized=[CodepadInlineLine]::SerializeBlock($mixedText,$mixedFlags)
+    Assert ([CodepadInlineLine]::MapBlock($serialized).Matches($mixedText,$mixedFlags)) 'Overlapping inline styles did not round-trip across lines.'
+    $escapedRow=[CodepadTableRow]::Parse('| a\|b |  |')
     $escapedCell=$escapedRow.Cell(0)
     Assert ($escapedRow.Pipes.Length -eq 3 -and $escapedCell.Text -ceq ' a|b ' -and $escapedRow.Cell(1).Text -ceq '  ') 'Escaped pipes or empty cells changed the table shape.'
     Assert ($escapedCell.SourceAtVisible[2] -eq 2 -and $escapedCell.VisibleAtSource[3] -eq 2 -and $escapedCell.VisibleAtSource[4] -eq 3) 'An escaped pipe does not have a stable source/visible caret mapping.'
-    $alignment=[NotepadTableView]::Resolve([string[]]@('| header | longer |','| :---: | ---: |','| a | b |'),0)
-    $alignedRow=[NotepadTableRow]::Parse('| a | b |')
+    $alignment=[CodepadTableView]::Resolve([string[]]@('| header | longer |','| :---: | ---: |','| a | b |'),0)
+    $alignedRow=[CodepadTableRow]::Parse('| a | b |')
     $alignedText=$alignedRow.Project($alignment.Widths,$alignment.Alignment,$false).Text
     Assert ($alignment.Alignment[0] -eq 1 -and $alignment.Alignment[1] -eq 2 -and $alignedText -match '^│ +a +│ +b │$') 'Table alignment markers did not position cells.'
-    Assert ($null -eq [NotepadTableView]::Resolve([string[]]@('| a | b |','| --- | --- |','| uneven |'),0)) 'An uneven table was partially projected.'
+    Assert ($null -eq [CodepadTableView]::Resolve([string[]]@('| a | b |','| --- | --- |','| uneven |'),0)) 'An uneven table was partially projected.'
     $oversize=[string[]](@('| head |','| --- |')+@('| cell |')*127)
-    Assert ($null -eq [NotepadTableView]::Resolve($oversize,0)) 'An oversized table was partially projected.'
+    Assert ($null -eq [CodepadTableView]::Resolve($oversize,0)) 'An oversized table was partially projected.'
     $newDocument=$defaults.NewTab()
     Assert ($newDocument.LineEnding -eq 'Windows (CRLF)') 'New document did not default to Windows CRLF.'
     $defaults.Insert("first`nsecond",$false)
@@ -964,7 +979,7 @@ $Native
 }
 
 # Folded from src\Window.Windows.ps1
-class NotepadWindowEvent {
+class CodepadWindowEvent {
     [int]$GestureY
     [double]$GestureDistance
     [string]$Kind
@@ -977,14 +992,14 @@ class NotepadWindowEvent {
     [bool]$Alt
 }
 
-class NotepadTabDrop {
+class CodepadTabDrop {
     [IntPtr]$Handle
     [double]$TabX
     [int]$ScreenX
     [int]$ScreenY
 }
 
-class NotepadWindowInfo {
+class CodepadWindowInfo {
     [IntPtr]$Hwnd
     [int]$Width
     [int]$Height
@@ -994,7 +1009,7 @@ class NotepadWindowInfo {
     [bool]$Minimized
 }
 
-class NotepadAppearance {
+class CodepadAppearance {
     [string]$Material
     [int]$Requested
     [int]$Observed
@@ -1003,7 +1018,7 @@ class NotepadAppearance {
     [int]$BorderColor
 }
 
-class NotepadEntrance {
+class CodepadEntrance {
     [int]$FromX
     [int]$ToX
     [int]$Y
@@ -1011,7 +1026,7 @@ class NotepadEntrance {
     [double[]]$Curve
 }
 
-class NotepadEntranceSample {
+class CodepadEntranceSample {
     [double]$Progress
     [int]$X
     [int]$Alpha
@@ -1019,14 +1034,14 @@ class NotepadEntranceSample {
     [double]$TimeProgress
 }
 
-class NotepadEntranceRestore {
+class CodepadEntranceRestore {
     [long]$OriginalStyle
     [long]$ObservedStyle
 }
 
 # Where the window was left: its restored rectangle in workspace coordinates (physical pixels, at the DPI of the
 # monitor it was on) and whether it was maximized. Kept in window.bin beside the session.
-class NotepadPlacement {
+class CodepadPlacement {
     [int]$Left
     [int]$Top
     [int]$Right
@@ -1040,9 +1055,9 @@ class NotepadPlacement {
     }
 
     # A placement Write wrote; one with no area is invalid.
-    static [NotepadPlacement] Read([IO.BinaryReader]$Reader) {
+    static [CodepadPlacement] Read([IO.BinaryReader]$Reader) {
         if ($Reader.ReadInt32() -ne 1) { throw 'Invalid window placement' }
-        $placement = [NotepadPlacement]::new()
+        $placement = [CodepadPlacement]::new()
         $placement.Left = $Reader.ReadInt32(); $placement.Top = $Reader.ReadInt32(); $placement.Right = $Reader.ReadInt32(); $placement.Bottom = $Reader.ReadInt32()
         $placement.Maximized = $Reader.ReadBoolean()
         if ($placement.Right -le $placement.Left -or $placement.Bottom -le $placement.Top) { throw 'Invalid window placement' }
@@ -1050,14 +1065,14 @@ class NotepadPlacement {
     }
 }
 
-# A top-level window with Notepad's own caption: its window procedure, its message queue as events, its backdrop and
+# A top-level window with Codepad's own caption: its window procedure, its message queue as events, its backdrop and
 # its entrance. Win32 BOOL results are [int].
-class NotepadWindow {
+class CodepadWindow {
     # The window lives on a thread of its own: that thread creates it, pumps its messages and runs the window
     # procedure, and is the one held inside Windows' own loop while the user drags an edge or the caption. The app's
     # thread keeps handling events and painting from the queue meanwhile, so resizing repaints live.
-    static [NotepadWindow]$Current
-    hidden [Collections.Concurrent.ConcurrentQueue[NotepadWindowEvent]]$events = [Collections.Concurrent.ConcurrentQueue[NotepadWindowEvent]]::new()
+    static [CodepadWindow]$Current
+    hidden [Collections.Concurrent.ConcurrentQueue[CodepadWindowEvent]]$events = [Collections.Concurrent.ConcurrentQueue[CodepadWindowEvent]]::new()
     hidden [Exception]$callbackError
     # Set by the window thread once the window exists (or creating it failed), and when the thread ends.
     hidden [Threading.ManualResetEventSlim]$ready = [Threading.ManualResetEventSlim]::new($false)
@@ -1075,7 +1090,7 @@ class NotepadWindow {
     static [double] CaptionButtonWidth() { return 46 }
     static [double] CaptionButtonHeight() { return 40 }
     static [double] CaptionButtonLeft([double]$ClientWidth, [int]$FromRight) {
-        return $ClientWidth - $FromRight * [NotepadWindow]::CaptionButtonWidth()
+        return $ClientWidth - $FromRight * [CodepadWindow]::CaptionButtonWidth()
     }
 
     hidden [int]$requestedWidth
@@ -1242,7 +1257,7 @@ class NotepadWindow {
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 0, 0)
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 4, 4)
             # HKEY_CURRENT_USER is 0x80000001 sign-extended; RRF_RT_REG_DWORD is 0x10.
-            $status = [NotepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x10, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 4))
+            $status = [CodepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x10, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 4))
             return $status -eq 0 -and [Runtime.InteropServices.Marshal]::ReadInt32($data, 0) -eq 1
         }
         finally {
@@ -1263,7 +1278,7 @@ class NotepadWindow {
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 0, 100)
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 4, 4)
             # HKEY_CURRENT_USER is 0x80000001 sign-extended; RRF_RT_REG_DWORD is 0x10.
-            $status = [NotepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x10, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 4))
+            $status = [CodepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x10, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 4))
             if ($status -ne 0) { return 1.0 }
             return [Math]::Clamp([Runtime.InteropServices.Marshal]::ReadInt32($data, 0), 100, 225) / 100.0
         }
@@ -1284,7 +1299,7 @@ class NotepadWindow {
         try {
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 36, 32)
             # RRF_RT_REG_BINARY is 0x08.
-            $status = [NotepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x08, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 36))
+            $status = [CodepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x08, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 36))
             if ($status -ne 0 -or [Runtime.InteropServices.Marshal]::ReadInt32($data, 36) -lt 28) { return [FluentColor[]]@() }
             $shades = [FluentColor[]]::new(7)
             for ($i = 0; $i -lt 7; $i++) { $shades[$i] = [FluentColor]::new([Runtime.InteropServices.Marshal]::ReadByte($data, 4 * $i), [Runtime.InteropServices.Marshal]::ReadByte($data, 4 * $i + 1), [Runtime.InteropServices.Marshal]::ReadByte($data, 4 * $i + 2)) }
@@ -1306,9 +1321,9 @@ class NotepadWindow {
         try {
             for ($i = 0; $i -lt 104; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($startup, $i, 0) }
             [Runtime.InteropServices.Marshal]::WriteInt32($startup, 0, 104)
-            if ([NotepadWindow]::CreateProcessW([IntPtr]::Zero, $line, [IntPtr]::Zero, [IntPtr]::Zero, 0, [uint]0, [IntPtr]::Zero, [IntPtr]::Zero, $startup, $process) -eq 0) { throw ('Could not start ' + $CommandLine) }
-            $null = [NotepadWindow]::CloseHandle([Runtime.InteropServices.Marshal]::ReadIntPtr($process, 0))
-            $null = [NotepadWindow]::CloseHandle([Runtime.InteropServices.Marshal]::ReadIntPtr($process, 8))
+            if ([CodepadWindow]::CreateProcessW([IntPtr]::Zero, $line, [IntPtr]::Zero, [IntPtr]::Zero, 0, [uint]0, [IntPtr]::Zero, [IntPtr]::Zero, $startup, $process) -eq 0) { throw ('Could not start ' + $CommandLine) }
+            $null = [CodepadWindow]::CloseHandle([Runtime.InteropServices.Marshal]::ReadIntPtr($process, 0))
+            $null = [CodepadWindow]::CloseHandle([Runtime.InteropServices.Marshal]::ReadIntPtr($process, 8))
         }
         finally {
             [Runtime.InteropServices.Marshal]::FreeHGlobal($line)
@@ -1318,14 +1333,14 @@ class NotepadWindow {
     }
 
     # A new activity of this program: the compiled program again, or, run as a script, pwsh running this script.
-    static [void] StartActivity() { [NotepadWindow]::StartActivity('') }
+    static [void] StartActivity() { [CodepadWindow]::StartActivity('') }
     static [void] StartActivity([string]$Arguments) {
         $program = [Environment]::ProcessPath
         $line = '"' + $program + '"'
         $hostName = [IO.Path]::GetFileNameWithoutExtension($program)
-        if ($hostName -eq 'pwsh') { $line += ' -NoProfile -STA -WindowStyle Hidden -File "' + $PSScriptRoot + '\Start Notepad from Source.ps1"' }
+        if ($hostName -eq 'pwsh') { $line += ' -NoProfile -STA -WindowStyle Hidden -File "' + $PSScriptRoot + '\Start Codepad from Source.ps1"' }
         elseif ($hostName -eq 'dotnet') { $line += ' "' + [Reflection.Assembly]::GetEntryAssembly().Location + '"' }
-        [NotepadWindow]::StartProgram($line + ' -SeparateWindow' + $Arguments)
+        [CodepadWindow]::StartProgram($line + ' -SeparateWindow' + $Arguments)
     }
 
     # An address opened by the system's own handler for it, as the shell's "open" does (the browser, for https).
@@ -1334,7 +1349,7 @@ class NotepadWindow {
         $file = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Address)
         try {
             # SW_SHOWNORMAL is 1; a result of 32 or less is an error.
-            if ([NotepadWindow]::ShellExecuteW([IntPtr]::Zero, $operation, $file, [IntPtr]::Zero, [IntPtr]::Zero, 1).ToInt64() -le 32) { throw ('Could not open ' + $Address) }
+            if ([CodepadWindow]::ShellExecuteW([IntPtr]::Zero, $operation, $file, [IntPtr]::Zero, [IntPtr]::Zero, 1).ToInt64() -le 32) { throw ('Could not open ' + $Address) }
         }
         finally {
             [Runtime.InteropServices.Marshal]::FreeHGlobal($file)
@@ -1344,13 +1359,13 @@ class NotepadWindow {
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [System.Runtime.CompilerServices.CallConvStdcall])]
     static [IntPtr] WndProc([IntPtr]$Handle, [uint]$Message, [IntPtr]$WParam, [IntPtr]$LParam) {
-        return [NotepadWindow]::Current.Procedure($Handle, $Message, $WParam, $LParam)
+        return [CodepadWindow]::Current.Procedure($Handle, $Message, $WParam, $LParam)
     }
 
     # The window thread's entry, started by CreateThread.
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [System.Runtime.CompilerServices.CallConvStdcall])]
     static [uint] WindowThread([IntPtr]$ThreadArgument) {
-        return [NotepadWindow]::Current.Pump()
+        return [CodepadWindow]::Current.Pump()
     }
 
     # On the window thread: register the class, create the window, signal the app thread, then pump messages until
@@ -1358,7 +1373,7 @@ class NotepadWindow {
     hidden [bool] $sourceMode
 
     hidden [void] CreateNativeWindow() {
-        $proc = [NotepadWindow].GetMethod('WndProc').MethodHandle.GetFunctionPointer()
+        $proc = [CodepadWindow].GetMethod('WndProc').MethodHandle.GetFunctionPointer()
         $titlePtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($this.requestedTitle)
         $class = [Runtime.InteropServices.Marshal]::AllocHGlobal(80)
         try {
@@ -1369,22 +1384,22 @@ class NotepadWindow {
             [Runtime.InteropServices.Marshal]::WriteIntPtr($class, 24, $this.hmodule)
             [Runtime.InteropServices.Marshal]::WriteIntPtr($class, 40, $this.arrow)
             [Runtime.InteropServices.Marshal]::WriteIntPtr($class, 64, $this.classPtr)
-            if ([NotepadWindow]::RegisterClassExW($class) -eq 0) { throw 'RegisterClassExW failed' }
+            if ([CodepadWindow]::RegisterClassExW($class) -eq 0) { throw 'RegisterClassExW failed' }
             # Keep resizing and the maximize hit target without enabling DWM's duplicate system buttons.
-            $this.hwnd = [NotepadWindow]::CreateWindowExW([uint]0x40000, $this.classPtr, $titlePtr, [uint]0x00050000L, 100, 80, [Math]::Max(768, $this.requestedWidth), [Math]::Max(478, $this.requestedHeight), [IntPtr]::Zero, [IntPtr]::Zero, $this.hmodule, [IntPtr]::Zero)
+            $this.hwnd = [CodepadWindow]::CreateWindowExW([uint]0x40000, $this.classPtr, $titlePtr, [uint]0x00050000L, 100, 80, [Math]::Max(768, $this.requestedWidth), [Math]::Max(478, $this.requestedHeight), [IntPtr]::Zero, [IntPtr]::Zero, $this.hmodule, [IntPtr]::Zero)
         }
         finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($class); [Runtime.InteropServices.Marshal]::FreeHGlobal($titlePtr) }
         if ($this.hwnd -eq [IntPtr]::Zero) { throw 'CreateWindowExW failed' }
-        [NotepadWindow]::DragAcceptFiles($this.hwnd,1)
+        [CodepadWindow]::DragAcceptFiles($this.hwnd,1)
     }
 
     hidden [uint] Pump() {
         try {
-            $null = [NotepadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
+            $null = [CodepadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
             $this.CreateNativeWindow()
             $this.ready.Set()
-            while ([NotepadWindow]::GetMessageW($this.pumpMessage, [IntPtr]::Zero, [uint]0, [uint]0) -gt 0) {
-                $null = [NotepadWindow]::TranslateMessage($this.pumpMessage); $null = [NotepadWindow]::DispatchMessageW($this.pumpMessage)
+            while ([CodepadWindow]::GetMessageW($this.pumpMessage, [IntPtr]::Zero, [uint]0, [uint]0) -gt 0) {
+                $null = [CodepadWindow]::TranslateMessage($this.pumpMessage); $null = [CodepadWindow]::DispatchMessageW($this.pumpMessage)
             }
         }
         catch { $this.callbackError = $_.Exception; $this.alive = $false }
@@ -1393,7 +1408,7 @@ class NotepadWindow {
     }
 
     hidden [void] Enqueue([string]$Kind) {
-        $event = [NotepadWindowEvent]::new()
+        $event = [CodepadWindowEvent]::new()
         $event.Kind = $Kind
         $this.events.Enqueue($event)
     }
@@ -1402,10 +1417,10 @@ class NotepadWindow {
         try {
             # Requests the app thread posts, done here because they must run on the window's own thread: WM_APP + 1
             # sets (wParam 1) or releases mouse capture; WM_APP + 2 destroys the window and ends the pump.
-            if ($Message -eq 0x8001) { if ($WParam.ToInt64() -ne 0) { $null = [NotepadWindow]::SetCapture($Handle) } else { $null = [NotepadWindow]::ReleaseCapture() }; return [IntPtr]::Zero }
-            if ($Message -eq 0x8002) { $null = [NotepadWindow]::DestroyWindow($Handle); [NotepadWindow]::PostQuitMessage(0); return [IntPtr]::Zero }
+            if ($Message -eq 0x8001) { if ($WParam.ToInt64() -ne 0) { $null = [CodepadWindow]::SetCapture($Handle) } else { $null = [CodepadWindow]::ReleaseCapture() }; return [IntPtr]::Zero }
+            if ($Message -eq 0x8002) { $null = [CodepadWindow]::DestroyWindow($Handle); [CodepadWindow]::PostQuitMessage(0); return [IntPtr]::Zero }
             if ($Message -eq 0x8045) {
-                $event = [NotepadWindowEvent]::new()
+                $event = [CodepadWindowEvent]::new()
                 $event.Kind = 'tabTransfer'
                 $event.W = $WParam.ToInt64(); $event.L = $LParam.ToInt64()
                 $this.events.Enqueue($event)
@@ -1414,30 +1429,30 @@ class NotepadWindow {
             if($Message -eq 0x0233){
                 try{
                     $files=[Collections.Generic.List[string]]::new()
-                    $count=[NotepadWindow]::DragQueryFileW($WParam,[uint]::MaxValue,[IntPtr]::Zero,0)
+                    $count=[CodepadWindow]::DragQueryFileW($WParam,[uint]::MaxValue,[IntPtr]::Zero,0)
                     for([uint]$index=0;$index -lt $count;$index++){
-                        $length=[NotepadWindow]::DragQueryFileW($WParam,$index,[IntPtr]::Zero,0)
+                        $length=[CodepadWindow]::DragQueryFileW($WParam,$index,[IntPtr]::Zero,0)
                         if($length -eq 0){continue}
                         $pathBuffer=[Runtime.InteropServices.Marshal]::AllocHGlobal([int](($length+1)*2))
                         try{
-                            if([NotepadWindow]::DragQueryFileW($WParam,$index,$pathBuffer,$length+1) -eq $length){
+                            if([CodepadWindow]::DragQueryFileW($WParam,$index,$pathBuffer,$length+1) -eq $length){
                                 $files.Add([Runtime.InteropServices.Marshal]::PtrToStringUni($pathBuffer))
                             }
                         }finally{[Runtime.InteropServices.Marshal]::FreeHGlobal($pathBuffer)}
                     }
-                    $event=[NotepadWindowEvent]::new()
+                    $event=[CodepadWindowEvent]::new()
                     $event.Kind='dropFiles';$event.Paths=$files.ToArray()
                     $this.events.Enqueue($event)
-                }finally{[NotepadWindow]::DragFinish($WParam)}
+                }finally{[CodepadWindow]::DragFinish($WParam)}
                 return [IntPtr]::Zero
             }
             if ($Message -eq 0x0083) { # WM_NCCALCSIZE
-                if ($LParam -ne [IntPtr]::Zero -and [NotepadWindow]::IsZoomed($Handle) -ne 0) {
+                if ($LParam -ne [IntPtr]::Zero -and [CodepadWindow]::IsZoomed($Handle) -ne 0) {
                     # Both RECT and NCCALCSIZE_PARAMS start with the proposed rectangle.
-                    $monitor = [NotepadWindow]::MonitorFromRect($LParam, 2)
+                    $monitor = [CodepadWindow]::MonitorFromRect($LParam, 2)
                     $info = $this.procedureScratch
                     [Runtime.InteropServices.Marshal]::WriteInt32($info, 0, 40)
-                    if ([NotepadWindow]::GetMonitorInfoW($monitor, $info) -ne 0) {
+                    if ([CodepadWindow]::GetMonitorInfoW($monitor, $info) -ne 0) {
                         $left = [Math]::Max([Runtime.InteropServices.Marshal]::ReadInt32($LParam, 0), [Runtime.InteropServices.Marshal]::ReadInt32($info, 20))
                         $top = [Math]::Max([Runtime.InteropServices.Marshal]::ReadInt32($LParam, 4), [Runtime.InteropServices.Marshal]::ReadInt32($info, 24))
                         $right = [Math]::Min([Runtime.InteropServices.Marshal]::ReadInt32($LParam, 8), [Runtime.InteropServices.Marshal]::ReadInt32($info, 28))
@@ -1455,12 +1470,12 @@ class NotepadWindow {
             if ($Message -eq 0x001A) { $this.Enqueue('settingChange') } # WM_SETTINGCHANGE: text size or theme may have changed.
             if ($Message -eq 0x0014) { return [IntPtr]1 } # suppress GDI background erase.
             if ($Message -eq 0x0024) { # WM_GETMINMAXINFO: keep the native toolbar and settings usable.
-                $scale = [Math]::Max(96, [int][NotepadWindow]::GetDpiForWindow($Handle)) / 96.0
+                $scale = [Math]::Max(96, [int][CodepadWindow]::GetDpiForWindow($Handle)) / 96.0
                 [Runtime.InteropServices.Marshal]::WriteInt32($LParam, 24, [int][Math]::Ceiling(768 * $scale))
                 [Runtime.InteropServices.Marshal]::WriteInt32($LParam, 28, [int][Math]::Ceiling(478 * $scale))
                 return [IntPtr]::Zero
             }
-            if ($Message -eq 0x000F) { $null = [NotepadWindow]::ValidateRect($Handle, [IntPtr]::Zero); $this.Enqueue('paint'); return [IntPtr]::Zero }
+            if ($Message -eq 0x000F) { $null = [CodepadWindow]::ValidateRect($Handle, [IntPtr]::Zero); $this.Enqueue('paint'); return [IntPtr]::Zero }
             if ($Message -eq 0x0010) { $this.Enqueue('close'); return [IntPtr]::Zero }
             if ($Message -eq 0x0002) { $this.alive = $false; return [IntPtr]::Zero }
             if ($Message -eq 0x0005) {
@@ -1470,18 +1485,18 @@ class NotepadWindow {
             }
             if ($Message -eq 0x0007) { $this.focused = $true; $this.Enqueue('focus'); return [IntPtr]::Zero }
             if ($Message -eq 0x0008) { $this.focused = $false; $this.Enqueue('blur'); return [IntPtr]::Zero }
-            if ($Message -eq 0x0020 -and ($LParam.ToInt64() -band 0xffff) -eq 1) { $null = [NotepadWindow]::SetCursor($this.currentCursor); return [IntPtr]1 }
+            if ($Message -eq 0x0020 -and ($LParam.ToInt64() -band 0xffff) -eq 1) { $null = [CodepadWindow]::SetCursor($this.currentCursor); return [IntPtr]1 }
             if ($Message -eq 0x0084) {
-                $null = [NotepadWindow]::GetWindowRect($Handle, $this.procedureScratch)
+                $null = [CodepadWindow]::GetWindowRect($Handle, $this.procedureScratch)
                 [int] $screenX = [int]($LParam.ToInt64() -band 0xffff)
                 if ($screenX -ge 32768) { $screenX -= 65536 }
                 [int] $screenY = [int](($LParam.ToInt64() -shr 16) -band 0xffff)
                 if ($screenY -ge 32768) { $screenY -= 65536 }
                 $left = [Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch); $top = [Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch, 4)
                 $right = [Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch, 8); $bottom = [Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch, 12)
-                $scale = [double][NotepadWindow]::GetDpiForWindow($Handle) / 96.0
+                $scale = [double][CodepadWindow]::GetDpiForWindow($Handle) / 96.0
                 $border = [Math]::Max(4.0, 6.0 * $scale)
-                $zoomed = [NotepadWindow]::IsZoomed($Handle) -ne 0
+                $zoomed = [CodepadWindow]::IsZoomed($Handle) -ne 0
                 $l = $screenX -lt $left + $border; $r = $screenX -ge $right - $border; $t = $screenY -lt $top + $border; $b = $screenY -ge $bottom - $border
                 if (!$zoomed) {
                     if ($t -and $l) { return [IntPtr]13 }
@@ -1496,11 +1511,11 @@ class NotepadWindow {
                 [Runtime.InteropServices.Marshal]::WriteInt32($this.procedureScratch,16,$screenX)
                 [Runtime.InteropServices.Marshal]::WriteInt32($this.procedureScratch,20,$screenY)
                 $point=[IntPtr]::Add($this.procedureScratch,16)
-                if([NotepadWindow]::GetClientRect($Handle,$this.procedureScratch) -ne 0 -and [NotepadWindow]::ScreenToClient($Handle,$point) -ne 0){
+                if([CodepadWindow]::GetClientRect($Handle,$this.procedureScratch) -ne 0 -and [CodepadWindow]::ScreenToClient($Handle,$point) -ne 0){
                     $clientX=[Runtime.InteropServices.Marshal]::ReadInt32($point)/$scale
                     $clientY=[Runtime.InteropServices.Marshal]::ReadInt32($point,4)/$scale
                     $width=[Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch,8)/$scale
-                    if($clientY -ge 0 -and $clientY -lt [NotepadWindow]::CaptionButtonHeight() -and $clientX -ge [NotepadWindow]::CaptionButtonLeft($width,2) -and $clientX -lt [NotepadWindow]::CaptionButtonLeft($width,1)){return [IntPtr]9}
+                    if($clientY -ge 0 -and $clientY -lt [CodepadWindow]::CaptionButtonHeight() -and $clientX -ge [CodepadWindow]::CaptionButtonLeft($width,2) -and $clientX -lt [CodepadWindow]::CaptionButtonLeft($width,1)){return [IntPtr]9}
                 }
                 return [IntPtr]1
             }
@@ -1513,8 +1528,8 @@ class NotepadWindow {
                 $this.maximizePressed=$false
                 if($WParam.ToInt64() -eq 9){
                     $show=3
-                    if([NotepadWindow]::IsZoomed($Handle) -ne 0){$show=9}
-                    $null=[NotepadWindow]::ShowWindow($Handle,$show)
+                    if([CodepadWindow]::IsZoomed($Handle) -ne 0){$show=9}
+                    $null=[CodepadWindow]::ShowWindow($Handle,$show)
                 }
                 return [IntPtr]::Zero
             }
@@ -1526,20 +1541,20 @@ class NotepadWindow {
                 [Runtime.InteropServices.Marshal]::WriteInt32($config,12,4)
                 [Runtime.InteropServices.Marshal]::WriteInt32($config,16,19) # pan, one-finger vertical pan, inertia
                 [Runtime.InteropServices.Marshal]::WriteInt32($config,20,0)
-                $null=[NotepadWindow]::SetGestureConfig($Handle,0,2,$config,12)
+                $null=[CodepadWindow]::SetGestureConfig($Handle,0,2,$config,12)
             }
             if($Message -eq 0x0119){ # WM_GESTURE
                 $info=$this.procedureScratch
                 [Runtime.InteropServices.Marshal]::WriteInt32($info,0,56)
-                if([NotepadWindow]::GetGestureInfo($LParam,$info) -ne 0){
+                if([CodepadWindow]::GetGestureInfo($LParam,$info) -ne 0){
                     $kind=[Runtime.InteropServices.Marshal]::ReadInt32($info,8)
                     if($kind -eq 3 -or $kind -eq 4){
                         try{
                             $point=[IntPtr]::Add($info,56)
                             [Runtime.InteropServices.Marshal]::WriteInt32($point,0,[int][Runtime.InteropServices.Marshal]::ReadInt16($info,24))
                             [Runtime.InteropServices.Marshal]::WriteInt32($point,4,[int][Runtime.InteropServices.Marshal]::ReadInt16($info,26))
-                            if([NotepadWindow]::ScreenToClient($Handle,$point) -ne 0){
-                                $event=[NotepadWindowEvent]::new()
+                            if([CodepadWindow]::ScreenToClient($Handle,$point) -ne 0){
+                                $event=[CodepadWindowEvent]::new()
                                 $event.Kind='gesture'
                                 $event.W=$kind
                                 $event.L=[Runtime.InteropServices.Marshal]::ReadInt32($info,4)
@@ -1547,7 +1562,7 @@ class NotepadWindow {
                                 $event.GestureDistance=[double]([Runtime.InteropServices.Marshal]::ReadInt64($info,40) -band 0xffffffffL)
                                 $this.events.Enqueue($event)
                             }
-                        }finally{$null=[NotepadWindow]::CloseGestureInfoHandle($LParam)}
+                        }finally{$null=[CodepadWindow]::CloseGestureInfoHandle($LParam)}
                         return [IntPtr]::Zero
                     }
                 }
@@ -1560,73 +1575,73 @@ class NotepadWindow {
                 if ($this.placing) { $this.Enqueue('resize'); return [IntPtr]::Zero }
                 $x =[Runtime.InteropServices.Marshal]::ReadInt32($LParam); $y = [Runtime.InteropServices.Marshal]::ReadInt32($LParam, 4)
                 $w = [Runtime.InteropServices.Marshal]::ReadInt32($LParam, 8) - $x; $h = [Runtime.InteropServices.Marshal]::ReadInt32($LParam, 12) - $y
-                $null = [NotepadWindow]::SetWindowPos($Handle, [IntPtr]::Zero, $x, $y, $w, $h, [uint]0x14)
+                $null = [CodepadWindow]::SetWindowPos($Handle, [IntPtr]::Zero, $x, $y, $w, $h, [uint]0x14)
                 $this.Enqueue('resize'); return [IntPtr]::Zero
             }
             if ($Message -eq 0x0200 -or $Message -eq 0x0201 -or $Message -eq 0x0202 -or $Message -eq 0x0203 -or $Message -eq 0x0204 -or $Message -eq 0x0205 -or $Message -eq 0x0208 -or $Message -eq 0x020A -or $Message -eq 0x0100 -or $Message -eq 0x0102 -or $Message -eq 0x0104) {
-                $event = [NotepadWindowEvent]::new()
+                $event = [CodepadWindowEvent]::new()
                 $event.Kind = 'input'; $event.Message = $Message; $event.W = $WParam.ToInt64(); $event.L = $LParam.ToInt64()
-                $event.Ctrl = ([NotepadWindow]::GetKeyState(0x11) -band 0x8000) -ne 0
-                $event.Shift = ([NotepadWindow]::GetKeyState(0x10) -band 0x8000) -ne 0
-                $event.Alt = ([NotepadWindow]::GetKeyState(0x12) -band 0x8000) -ne 0
+                $event.Ctrl = ([CodepadWindow]::GetKeyState(0x11) -band 0x8000) -ne 0
+                $event.Shift = ([CodepadWindow]::GetKeyState(0x10) -band 0x8000) -ne 0
+                $event.Alt = ([CodepadWindow]::GetKeyState(0x12) -band 0x8000) -ne 0
                 $this.events.Enqueue($event)
                 return [IntPtr]::Zero
             }
         }
         catch { $this.callbackError = $_.Exception }
-        return [NotepadWindow]::DefWindowProcW($Handle, $Message, $WParam, $LParam)
+        return [CodepadWindow]::DefWindowProcW($Handle, $Message, $WParam, $LParam)
     }
 
-    NotepadWindow([int]$Width, [int]$Height, [string]$Title) {
-        [NotepadWindow]::Current = $this
-        $this.arrow = [NotepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32512)
-        $this.ibeam = [NotepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32513)
-        $this.hand = [NotepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32649)
+    CodepadWindow([int]$Width, [int]$Height, [string]$Title) {
+        [CodepadWindow]::Current = $this
+        $this.arrow = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32512)
+        $this.ibeam = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32513)
+        $this.hand = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32649)
         $this.currentCursor = $this.arrow
         $this.scratch = [Runtime.InteropServices.Marshal]::AllocHGlobal(1024)
         for ($i = 0; $i -lt 128; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
         $this.pumpMessage = [Runtime.InteropServices.Marshal]::AllocHGlobal(64)
         $this.procedureScratch = [Runtime.InteropServices.Marshal]::AllocHGlobal(64)
         # The app thread is per-monitor aware too, so window sizes and DPI read from it are physical pixels.
-        $this.previousDpi = [NotepadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
-        $appId = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([NotepadIdentity]::AppId())
-        try { $null = [NotepadWindow]::SetCurrentProcessExplicitAppUserModelID($appId) } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($appId) }
-        $this.hmodule = [NotepadWindow]::GetModuleHandleW([IntPtr]::Zero)
-        $this.classPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([NotepadIdentity]::WindowClassPrefix() + [Guid]::NewGuid().ToString('N'))
+        $this.previousDpi = [CodepadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
+        $appId = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([CodepadIdentity]::AppId())
+        try { $null = [CodepadWindow]::SetCurrentProcessExplicitAppUserModelID($appId) } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($appId) }
+        $this.hmodule = [CodepadWindow]::GetModuleHandleW([IntPtr]::Zero)
+        $this.classPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([CodepadIdentity]::WindowClassPrefix() + [Guid]::NewGuid().ToString('N'))
         $this.requestedWidth = $Width; $this.requestedHeight = $Height; $this.requestedTitle = $Title
         $this.sourceMode = [IO.Path]::GetFileNameWithoutExtension([Environment]::ProcessPath) -eq 'pwsh'
         if ($this.sourceMode) { $this.CreateNativeWindow(); return }
-        $start = [NotepadWindow].GetMethod('WindowThread').MethodHandle.GetFunctionPointer()
-        $thread = [NotepadWindow]::CreateThread([IntPtr]::Zero, [IntPtr]::Zero, $start, [IntPtr]::Zero, [uint]0, [IntPtr]::Zero)
+        $start = [CodepadWindow].GetMethod('WindowThread').MethodHandle.GetFunctionPointer()
+        $thread = [CodepadWindow]::CreateThread([IntPtr]::Zero, [IntPtr]::Zero, $start, [IntPtr]::Zero, [uint]0, [IntPtr]::Zero)
         if ($thread -eq [IntPtr]::Zero) { throw 'CreateThread failed' }
-        $null = [NotepadWindow]::CloseHandle($thread)
+        $null = [CodepadWindow]::CloseHandle($thread)
         $this.ready.Wait()
         if ($null -ne $this.callbackError) { throw $this.callbackError }
         if ($this.hwnd -eq [IntPtr]::Zero) { throw 'CreateWindowExW failed' }
     }
 
     [IntPtr] Handle() { return $this.hwnd }
-    [NotepadWindowInfo] Info() {
-        $null = [NotepadWindow]::GetClientRect($this.hwnd, $this.scratch)
-        $info = [NotepadWindowInfo]::new()
+    [CodepadWindowInfo] Info() {
+        $null = [CodepadWindow]::GetClientRect($this.hwnd, $this.scratch)
+        $info = [CodepadWindowInfo]::new()
         $info.Hwnd = $this.hwnd
         $info.Width = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 8)
         $info.Height = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 12)
-        $info.Dpi = [single][NotepadWindow]::GetDpiForWindow($this.hwnd)
+        $info.Dpi = [single][CodepadWindow]::GetDpiForWindow($this.hwnd)
         $info.Alive = $this.alive; $info.Focused = $this.focused; $info.Minimized = $this.minimized
         return $info
     }
     # Shown maximized when the placement Place restored was maximized.
-    [void] Show() { $null = [NotepadWindow]::ShowWindow($this.hwnd, $(if ($this.maximizeOnShow) { 3 } else { 5 })) }
+    [void] Show() { $null = [CodepadWindow]::ShowWindow($this.hwnd, $(if ($this.maximizeOnShow) { 3 } else { 5 })) }
     # Where the window is: GetWindowPlacement's restored rectangle (workspace coordinates, physical pixels) and whether
     # it is maximized, or was maximized before it was minimized (WPF_RESTORETOMAXIMIZED).
-    [NotepadPlacement] Placement() {
+    [CodepadPlacement] Placement() {
         for ($i = 0; $i -lt 44; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 0, 44)
-        if ([NotepadWindow]::GetWindowPlacement($this.hwnd, $this.scratch) -eq 0) { throw 'GetWindowPlacement failed' }
+        if ([CodepadWindow]::GetWindowPlacement($this.hwnd, $this.scratch) -eq 0) { throw 'GetWindowPlacement failed' }
         $show = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 8)
         $flags = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 4)
-        $placement = [NotepadPlacement]::new()
+        $placement = [CodepadPlacement]::new()
         $placement.Left = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 28); $placement.Top = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 32)
         $placement.Right = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 36); $placement.Bottom = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 40)
         $placement.Maximized = $show -eq 3 -or ($show -eq 2 -and ($flags -band 2) -ne 0)
@@ -1664,40 +1679,40 @@ class NotepadWindow {
 
     hidden [bool] DrawTabPreview([string]$Title,[int]$Width,[int]$Height,[int]$Left,[int]$Top,[uint]$Background,[uint]$Foreground){
         $zero=[IntPtr]::Zero
-        $screen=[NotepadWindow]::GetDC($zero)
+        $screen=[CodepadWindow]::GetDC($zero)
         if($screen -eq $zero){return $false}
         $dc=$zero;$bitmap=$zero;$previous=$zero;$brush=$zero;$text=$zero
         try{
-            $dc=[NotepadWindow]::CreateCompatibleDC($screen)
-            $bitmap=[NotepadWindow]::CreateCompatibleBitmap($screen,$Width,$Height)
-            $brush=[NotepadWindow]::CreateSolidBrush($Background)
+            $dc=[CodepadWindow]::CreateCompatibleDC($screen)
+            $bitmap=[CodepadWindow]::CreateCompatibleBitmap($screen,$Width,$Height)
+            $brush=[CodepadWindow]::CreateSolidBrush($Background)
             if($dc -eq $zero -or $bitmap -eq $zero -or $brush -eq $zero){return $false}
-            $previous=[NotepadWindow]::SelectObject($dc,$bitmap)
+            $previous=[CodepadWindow]::SelectObject($dc,$bitmap)
             if($previous -eq $zero -or $previous.ToInt64() -eq -1){return $false}
             $params=[IntPtr]::Add($this.scratch,544)
             [Runtime.InteropServices.Marshal]::WriteInt64($params,0,0)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,12,$Height)
-            $null=[NotepadWindow]::FillRect($dc,$params,$brush)
+            $null=[CodepadWindow]::FillRect($dc,$params,$brush)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,0,12)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width-12)
             $text=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Title)
-            $null=[NotepadWindow]::SetBkMode($dc,1)
-            $null=[NotepadWindow]::SetTextColor($dc,$Foreground)
-            $null=[NotepadWindow]::DrawTextW($dc,$text,$Title.Length,$params,0x8824)
+            $null=[CodepadWindow]::SetBkMode($dc,1)
+            $null=[CodepadWindow]::SetTextColor($dc,$Foreground)
+            $null=[CodepadWindow]::DrawTextW($dc,$text,$Title.Length,$params,0x8824)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,16,$Left)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,20,$Top)
             [Runtime.InteropServices.Marshal]::WriteInt64($params,24,0)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,32,0x00F00000)
-            return [NotepadWindow]::UpdateLayeredWindow($this.TabPreview,$screen,[IntPtr]::Add($params,16),[IntPtr]::Add($params,8),$dc,[IntPtr]::Add($params,24),0,[IntPtr]::Add($params,32),2) -ne 0
+            return [CodepadWindow]::UpdateLayeredWindow($this.TabPreview,$screen,[IntPtr]::Add($params,16),[IntPtr]::Add($params,8),$dc,[IntPtr]::Add($params,24),0,[IntPtr]::Add($params,32),2) -ne 0
         }finally{
             [Runtime.InteropServices.Marshal]::FreeHGlobal($text)
-            if($previous -ne $zero -and $previous.ToInt64() -ne -1){$null=[NotepadWindow]::SelectObject($dc,$previous)}
-            if($bitmap -ne $zero){$null=[NotepadWindow]::DeleteObject($bitmap)}
-            if($brush -ne $zero){$null=[NotepadWindow]::DeleteObject($brush)}
-            if($dc -ne $zero){$null=[NotepadWindow]::DeleteDC($dc)}
-            $null=[NotepadWindow]::ReleaseDC($zero,$screen)
+            if($previous -ne $zero -and $previous.ToInt64() -ne -1){$null=[CodepadWindow]::SelectObject($dc,$previous)}
+            if($bitmap -ne $zero){$null=[CodepadWindow]::DeleteObject($bitmap)}
+            if($brush -ne $zero){$null=[CodepadWindow]::DeleteObject($brush)}
+            if($dc -ne $zero){$null=[CodepadWindow]::DeleteDC($dc)}
+            $null=[CodepadWindow]::ReleaseDC($zero,$screen)
         }
     }
 
@@ -1708,8 +1723,8 @@ class NotepadWindow {
         $point = [IntPtr]::Add($this.scratch,512)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,0,$X)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,4,$Y)
-        if ([NotepadWindow]::ClientToScreen($this.hwnd,$point) -eq 0) { return }
-        $dpi = [Math]::Max(96,[int][NotepadWindow]::GetDpiForWindow($this.hwnd))
+        if ([CodepadWindow]::ClientToScreen($this.hwnd,$point) -eq 0) { return }
+        $dpi = [Math]::Max(96,[int][CodepadWindow]::GetDpiForWindow($this.hwnd))
         $width = [int][Math]::Ceiling(204.0*$dpi/96)
         $height = [int][Math]::Ceiling(34.0*$dpi/96)
         $left = [Runtime.InteropServices.Marshal]::ReadInt32($point,0)-[int]($width/2)
@@ -1718,39 +1733,39 @@ class NotepadWindow {
             $kind = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('STATIC')
             try {
                 # Tool window, nonactivating, layered, topmost and transparent to pointer input.
-                $this.TabPreview = [NotepadWindow]::CreateWindowExW([uint]0x080800A8,$kind,[IntPtr]::Zero,[uint]0x80000000L,$left,$top,$width,$height,$this.hwnd,[IntPtr]::Zero,$this.hmodule,[IntPtr]::Zero)
+                $this.TabPreview = [CodepadWindow]::CreateWindowExW([uint]0x080800A8,$kind,[IntPtr]::Zero,[uint]0x80000000L,$left,$top,$width,$height,$this.hwnd,[IntPtr]::Zero,$this.hmodule,[IntPtr]::Zero)
             }finally{
                 [Runtime.InteropServices.Marshal]::FreeHGlobal($kind)
             }
             if ($this.TabPreview -eq [IntPtr]::Zero) { return }
             if(!$this.DrawTabPreview($Title,$width,$height,$left,$top,$Background,$Foreground)){$this.CloseTabPreview();return}
         }
-        $null = [NotepadWindow]::SetWindowPos($this.TabPreview,[IntPtr](-1),$left,$top,$width,$height,[uint]0x50)
+        $null = [CodepadWindow]::SetWindowPos($this.TabPreview,[IntPtr](-1),$left,$top,$width,$height,[uint]0x50)
     }
 
     [void] CloseTabPreview() {
         if ($this.TabPreview -eq [IntPtr]::Zero) { return }
-        $null = [NotepadWindow]::DestroyWindow($this.TabPreview)
+        $null = [CodepadWindow]::DestroyWindow($this.TabPreview)
         $this.TabPreview = [IntPtr]::Zero
     }
 
-    [NotepadTabDrop] TabDrop([int]$X,[int]$Y) {
-        $drop = [NotepadTabDrop]::new()
+    [CodepadTabDrop] TabDrop([int]$X,[int]$Y) {
+        $drop = [CodepadTabDrop]::new()
         $point = [IntPtr]::Add($this.scratch,512)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,0,$X)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,4,$Y)
-        if ([NotepadWindow]::ClientToScreen($this.hwnd,$point) -eq 0) { throw 'Could not locate the drop point.' }
+        if ([CodepadWindow]::ClientToScreen($this.hwnd,$point) -eq 0) { throw 'Could not locate the drop point.' }
         $drop.ScreenX = [Runtime.InteropServices.Marshal]::ReadInt32($point,0)
         $drop.ScreenY = [Runtime.InteropServices.Marshal]::ReadInt32($point,4)
-        $under = [NotepadWindow]::WindowFromPoint([Runtime.InteropServices.Marshal]::ReadInt64($point))
+        $under = [CodepadWindow]::WindowFromPoint([Runtime.InteropServices.Marshal]::ReadInt64($point))
         if ($under -eq [IntPtr]::Zero) { return $drop }
-        $target = [NotepadWindow]::GetAncestor($under,2)
+        $target = [CodepadWindow]::GetAncestor($under,2)
         if ($target -eq [IntPtr]::Zero -or $target -eq $this.hwnd) { return $drop }
-        if ([NotepadWindow]::GetClassNameW($target,$this.scratch,128) -le 0) { return $drop }
+        if ([CodepadWindow]::GetClassNameW($target,$this.scratch,128) -le 0) { return $drop }
         $class = [Runtime.InteropServices.Marshal]::PtrToStringUni($this.scratch)
-        if (!$class.StartsWith([NotepadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)) { return $drop }
-        if ([NotepadWindow]::ScreenToClient($target,$point) -eq 0) { return $drop }
-        $dpi = [Math]::Max(96,[int][NotepadWindow]::GetDpiForWindow($target))
+        if (!$class.StartsWith([CodepadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)) { return $drop }
+        if ([CodepadWindow]::ScreenToClient($target,$point) -eq 0) { return $drop }
+        $dpi = [Math]::Max(96,[int][CodepadWindow]::GetDpiForWindow($target))
         $clientY = [Runtime.InteropServices.Marshal]::ReadInt32($point,4) * 96.0 / $dpi
         if ($clientY -lt 0 -or $clientY -ge 42) { return $drop }
         $drop.Handle = $target
@@ -1759,19 +1774,19 @@ class NotepadWindow {
     }
     static [bool] SendTab([IntPtr]$Target,[guid]$Token) {
         $bytes = $Token.ToByteArray()
-        if ([NotepadWindow]::PostMessageW($Target,[uint]0x8045,[IntPtr][BitConverter]::ToInt64($bytes,0),[IntPtr][BitConverter]::ToInt64($bytes,8)) -eq 0) { return $false }
-        $null = [NotepadWindow]::SetForegroundWindow($Target)
+        if ([CodepadWindow]::PostMessageW($Target,[uint]0x8045,[IntPtr][BitConverter]::ToInt64($bytes,0),[IntPtr][BitConverter]::ToInt64($bytes,8)) -eq 0) { return $false }
+        $null = [CodepadWindow]::SetForegroundWindow($Target)
         return $true
     }
     [void] PlaceNearDrop([int]$X,[int]$Y) {
         $point = [IntPtr]::Add($this.scratch,512)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,0,$X)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,4,$Y)
-        $monitor = [NotepadWindow]::MonitorFromPoint([Runtime.InteropServices.Marshal]::ReadInt64($point),2)
+        $monitor = [CodepadWindow]::MonitorFromPoint([Runtime.InteropServices.Marshal]::ReadInt64($point),2)
         $work = [IntPtr]::Add($this.scratch,256)
         [Runtime.InteropServices.Marshal]::WriteInt32($work,0,40)
-        if ([NotepadWindow]::GetMonitorInfoW($monitor,$work) -eq 0) { return }
-        $null = [NotepadWindow]::GetWindowRect($this.hwnd,$this.scratch)
+        if ([CodepadWindow]::GetMonitorInfoW($monitor,$work) -eq 0) { return }
+        $null = [CodepadWindow]::GetWindowRect($this.hwnd,$this.scratch)
         $width = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch,8)-[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch,0)
         $height = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch,12)-[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch,4)
         $left = [Runtime.InteropServices.Marshal]::ReadInt32($work,20)
@@ -1780,19 +1795,19 @@ class NotepadWindow {
         $bottom = [Runtime.InteropServices.Marshal]::ReadInt32($work,32)
         $xPos = [Math]::Clamp($X-120,$left,[Math]::Max($left,$right-$width))
         $yPos = [Math]::Clamp($Y-22,$top,[Math]::Max($top,$bottom-$height))
-        $null = [NotepadWindow]::SetWindowPos($this.hwnd,[IntPtr]::Zero,$xPos,$yPos,0,0,[uint]0x15)
+        $null = [CodepadWindow]::SetWindowPos($this.hwnd,[IntPtr]::Zero,$xPos,$yPos,0,0,[uint]0x15)
     }
-    [void] Place([NotepadPlacement]$Stored) {
+    [void] Place([CodepadPlacement]$Stored) {
         for ($i = 0; $i -lt 44; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 0, 44)
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 28, $Stored.Left); [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 32, $Stored.Top)
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 36, $Stored.Right); [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 40, $Stored.Bottom)
         $this.placing = $true
-        try { if ([NotepadWindow]::SetWindowPlacement($this.hwnd, $this.scratch) -eq 0) { throw 'SetWindowPlacement failed' } }
+        try { if ([CodepadWindow]::SetWindowPlacement($this.hwnd, $this.scratch) -eq 0) { throw 'SetWindowPlacement failed' } }
         finally { $this.placing = $false }
         $this.maximizeOnShow = $Stored.Maximized
     }
-    [NotepadAppearance] Appearance([string]$Material, [bool]$Dark, [bool]$Curved) {
+    [CodepadAppearance] Appearance([string]$Material, [bool]$Dark, [bool]$Curved) {
         # MansfieldPlumbing feature addition; same DWM mechanism as QuickPS Backdrop.ps1.
         $value = [Runtime.InteropServices.Marshal]::AllocHGlobal(24)
         for ($i = 0; $i -lt 24; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($value, $i, 0) }
@@ -1801,83 +1816,83 @@ class NotepadWindow {
             $clear = $Material -eq 'clear'
             # Remove the alpha-composited region before applying a system material.
             [Runtime.InteropServices.Marshal]::WriteInt32($value, 1)
-            $null = [NotepadWindow]::DwmEnableBlurBehindWindow($this.hwnd, $value)
+            $null = [CodepadWindow]::DwmEnableBlurBehindWindow($this.hwnd, $value)
             $materialValue = 1
             switch ($Material) { 'mica' { $materialValue = 2 } 'acrylic' { $materialValue = 3 } 'reverseMica' { $materialValue = 4 } }
             [Runtime.InteropServices.Marshal]::WriteInt32($value, $materialValue)
-            $hr = [NotepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]38, $value, [uint]4)
+            $hr = [CodepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]38, $value, [uint]4)
             if ($hr -lt 0) { throw ('DWM backdrop failed: ' + $hr) }
-            $null = [NotepadWindow]::DwmGetWindowAttribute($this.hwnd, [uint]38, $value, [uint]4)
+            $null = [CodepadWindow]::DwmGetWindowAttribute($this.hwnd, [uint]38, $value, [uint]4)
             $observed = [Runtime.InteropServices.Marshal]::ReadInt32($value)
             if ($observed -ne $materialValue) { throw 'DWM did not retain the requested backdrop.' }
-            [Runtime.InteropServices.Marshal]::WriteInt32($value, [int]$Dark); $null = [NotepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]20, $value, [uint]4)
-            [Runtime.InteropServices.Marshal]::WriteInt32($value, -2); $null = [NotepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]34, $value, [uint]4) # DWMWA_COLOR_NONE: no white outline
-            $null = [NotepadWindow]::DwmGetWindowAttribute($this.hwnd, [uint]34, $value, [uint]4); $borderColor = [Runtime.InteropServices.Marshal]::ReadInt32($value)
+            [Runtime.InteropServices.Marshal]::WriteInt32($value, [int]$Dark); $null = [CodepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]20, $value, [uint]4)
+            [Runtime.InteropServices.Marshal]::WriteInt32($value, -2); $null = [CodepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]34, $value, [uint]4) # DWMWA_COLOR_NONE: no white outline
+            $null = [CodepadWindow]::DwmGetWindowAttribute($this.hwnd, [uint]34, $value, [uint]4); $borderColor = [Runtime.InteropServices.Marshal]::ReadInt32($value)
             $corner = 1
             if ($Curved) { $corner = 2 }
-            [Runtime.InteropServices.Marshal]::WriteInt32($value, $corner); $null = [NotepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]33, $value, [uint]4)
+            [Runtime.InteropServices.Marshal]::WriteInt32($value, $corner); $null = [CodepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]33, $value, [uint]4)
             $margin = -1
             if ($clear) { $margin = 0 }
             foreach ($offset in [int[]]@(0, 4, 8, 12)) { [Runtime.InteropServices.Marshal]::WriteInt32($value, $offset, $margin) }
-            $hr = [NotepadWindow]::DwmExtendFrameIntoClientArea($this.hwnd, $value)
+            $hr = [CodepadWindow]::DwmExtendFrameIntoClientArea($this.hwnd, $value)
             if ($hr -lt 0) { throw ('DWM frame extension failed: ' + $hr) }
             if ($clear) {
                 # A region outside the client enables framebuffer alpha without blurring its contents.
-                $region = [NotepadWindow]::CreateRectRgn(0, 0, -1, -1)
+                $region = [CodepadWindow]::CreateRectRgn(0, 0, -1, -1)
                 if ($region -eq [IntPtr]::Zero) { throw 'Could not create the clear backdrop region.' }
                 [Runtime.InteropServices.Marshal]::WriteInt32($value, 0, 3)
                 [Runtime.InteropServices.Marshal]::WriteInt32($value, 4, 1)
                 [Runtime.InteropServices.Marshal]::WriteIntPtr($value, 8, $region)
-                $hr = [NotepadWindow]::DwmEnableBlurBehindWindow($this.hwnd, $value)
+                $hr = [CodepadWindow]::DwmEnableBlurBehindWindow($this.hwnd, $value)
                 if ($hr -lt 0) { throw ('Clear backdrop failed: ' + $hr) }
             }
-            $appearance = [NotepadAppearance]::new()
+            $appearance = [CodepadAppearance]::new()
             $appearance.Material = $Material; $appearance.Requested = $materialValue; $appearance.Observed = $observed
             $appearance.Curved = $Curved; $appearance.Dark = $Dark; $appearance.BorderColor = $borderColor
             return $appearance
         }
         finally {
-            if ($region -ne [IntPtr]::Zero) { $null = [NotepadWindow]::DeleteRegion($region) }
+            if ($region -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DeleteRegion($region) }
             [Runtime.InteropServices.Marshal]::FreeHGlobal($value)
         }
     }
     # Starts the entrance: a fade in place, or with -Slide a fade while the window slides in from beyond the right edge
     # of the screen.
-    [NotepadEntrance] BeginEntrance([bool]$Slide) { return $this.BeginEntrance($Slide, 0) }
-    [NotepadEntrance] BeginEntrance([bool]$Slide,[int]$Travel) {
-        $null = [NotepadWindow]::GetWindowRect($this.hwnd, $this.scratch)
+    [CodepadEntrance] BeginEntrance([bool]$Slide) { return $this.BeginEntrance($Slide, 0) }
+    [CodepadEntrance] BeginEntrance([bool]$Slide,[int]$Travel) {
+        $null = [CodepadWindow]::GetWindowRect($this.hwnd, $this.scratch)
         $this.entranceX = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 0)
         $this.entranceY = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 4)
         $this.entranceFrom = $this.entranceX
         if ($Travel -gt 0) { $this.entranceFrom += $Travel }
-        elseif ($Slide) { $this.entranceFrom = [NotepadWindow]::GetSystemMetrics(76) + [NotepadWindow]::GetSystemMetrics(78) + 24 }
-        $this.entranceStyle = [NotepadWindow]::GetWindowLongPtrW($this.hwnd, -20)
-        $null = [NotepadWindow]::SetWindowLongPtrW($this.hwnd, -20, [IntPtr]($this.entranceStyle.ToInt64() -bor 0x80000))
-        if ([NotepadWindow]::SetLayeredWindowAttributes($this.hwnd, [uint]0, [byte]0, [uint]2) -eq 0) { throw 'Could not initialize the window fade.' }
-        $null = [NotepadWindow]::SetWindowPos($this.hwnd, [IntPtr]::Zero, $this.entranceFrom, $this.entranceY, 0, 0, [uint]0x15)
-        $entrance = [NotepadEntrance]::new()
+        elseif ($Slide) { $this.entranceFrom = [CodepadWindow]::GetSystemMetrics(76) + [CodepadWindow]::GetSystemMetrics(78) + 24 }
+        $this.entranceStyle = [CodepadWindow]::GetWindowLongPtrW($this.hwnd, -20)
+        $null = [CodepadWindow]::SetWindowLongPtrW($this.hwnd, -20, [IntPtr]($this.entranceStyle.ToInt64() -bor 0x80000))
+        if ([CodepadWindow]::SetLayeredWindowAttributes($this.hwnd, [uint]0, [byte]0, [uint]2) -eq 0) { throw 'Could not initialize the window fade.' }
+        $null = [CodepadWindow]::SetWindowPos($this.hwnd, [IntPtr]::Zero, $this.entranceFrom, $this.entranceY, 0, 0, [uint]0x15)
+        $entrance = [CodepadEntrance]::new()
         $entrance.FromX = $this.entranceFrom; $entrance.ToX = $this.entranceX; $entrance.Y = $this.entranceY; $entrance.DurationMs = 320
         $entrance.Curve = [double[]]@(0.2, 0.0, 0.0, 1.0)
         return $entrance
     }
-    [NotepadEntranceSample] Entrance([double]$Progress) {
+    [CodepadEntranceSample] Entrance([double]$Progress) {
         $p = [Math]::Clamp($Progress, 0.0, 1.0)
         $x = [int][Math]::Round($this.entranceFrom + ($this.entranceX - $this.entranceFrom) * $p)
-        $null = [NotepadWindow]::SetWindowPos($this.hwnd, [IntPtr]::Zero, $x, $this.entranceY, 0, 0, [uint]0x15)
-        $null = [NotepadWindow]::SetLayeredWindowAttributes($this.hwnd, [uint]0, [byte][Math]::Round(255 * $p), [uint]2)
-        $null = [NotepadWindow]::GetLayeredWindowAttributes($this.hwnd, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 36), [IntPtr]::Add($this.scratch, 40))
+        $null = [CodepadWindow]::SetWindowPos($this.hwnd, [IntPtr]::Zero, $x, $this.entranceY, 0, 0, [uint]0x15)
+        $null = [CodepadWindow]::SetLayeredWindowAttributes($this.hwnd, [uint]0, [byte][Math]::Round(255 * $p), [uint]2)
+        $null = [CodepadWindow]::GetLayeredWindowAttributes($this.hwnd, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 36), [IntPtr]::Add($this.scratch, 40))
         $alpha = [Runtime.InteropServices.Marshal]::ReadByte($this.scratch, 36)
-        $null = [NotepadWindow]::GetWindowRect($this.hwnd, $this.scratch)
-        $sample = [NotepadEntranceSample]::new()
+        $null = [CodepadWindow]::GetWindowRect($this.hwnd, $this.scratch)
+        $sample = [CodepadEntranceSample]::new()
         $sample.Progress = $p; $sample.X = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 0); $sample.Alpha = [int]$alpha
         return $sample
     }
-    [NotepadEntranceRestore] EndEntrance() {
+    [CodepadEntranceRestore] EndEntrance() {
         $null = $this.Entrance(1)
-        $null = [NotepadWindow]::SetWindowLongPtrW($this.hwnd, -20, $this.entranceStyle)
-        $null = [NotepadWindow]::SetForegroundWindow($this.hwnd)
-        $restore = [NotepadEntranceRestore]::new()
-        $restore.OriginalStyle = $this.entranceStyle.ToInt64(); $restore.ObservedStyle = [NotepadWindow]::GetWindowLongPtrW($this.hwnd, -20).ToInt64()
+        $null = [CodepadWindow]::SetWindowLongPtrW($this.hwnd, -20, $this.entranceStyle)
+        $null = [CodepadWindow]::SetForegroundWindow($this.hwnd)
+        $restore = [CodepadEntranceRestore]::new()
+        $restore.OriginalStyle = $this.entranceStyle.ToInt64(); $restore.ObservedStyle = [CodepadWindow]::GetWindowLongPtrW($this.hwnd, -20).ToInt64()
         return $restore
     }
     [IntPtr] SelectIcon([string]$Kind, [int]$Id) {
@@ -1890,7 +1905,7 @@ class NotepadWindow {
         if ($Kind -eq 'file') {
             $name = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Path)
             try {
-                $icon = [NotepadWindow]::LoadImageW([IntPtr]::Zero, $name, [uint]1, 32, 32, [uint]0x10)
+                $icon = [CodepadWindow]::LoadImageW([IntPtr]::Zero, $name, [uint]1, 32, 32, [uint]0x10)
                 $owned = $true
             }
             finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($name) }
@@ -1898,78 +1913,78 @@ class NotepadWindow {
         elseif ($Kind -eq 'application') {
             # The program's own icon group (resource ID $Id; PSC embeds [ApplicationIcon()] as 1) at the large and
             # small icon sizes. Loaded shared, so Windows owns the handles.
-            $icon = [NotepadWindow]::LoadImageW($this.hmodule, [IntPtr]$Id, [uint]1, [NotepadWindow]::GetSystemMetrics(11), [NotepadWindow]::GetSystemMetrics(12), [uint]0x8000)
-            $small = [NotepadWindow]::LoadImageW($this.hmodule, [IntPtr]$Id, [uint]1, [NotepadWindow]::GetSystemMetrics(49), [NotepadWindow]::GetSystemMetrics(50), [uint]0x8000)
+            $icon = [CodepadWindow]::LoadImageW($this.hmodule, [IntPtr]$Id, [uint]1, [CodepadWindow]::GetSystemMetrics(11), [CodepadWindow]::GetSystemMetrics(12), [uint]0x8000)
+            $small = [CodepadWindow]::LoadImageW($this.hmodule, [IntPtr]$Id, [uint]1, [CodepadWindow]::GetSystemMetrics(49), [CodepadWindow]::GetSystemMetrics(50), [uint]0x8000)
         }
         elseif ($Kind -eq 'stock') {
             $info = [Runtime.InteropServices.Marshal]::AllocHGlobal(544)
             for ($i = 0; $i -lt 544; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($info, $i, 0) }
             try {
                 [Runtime.InteropServices.Marshal]::WriteInt32($info, 544)
-                $hr = [NotepadWindow]::SHGetStockIconInfo($Id, [uint]0x100, $info)
+                $hr = [CodepadWindow]::SHGetStockIconInfo($Id, [uint]0x100, $info)
                 if ($hr -lt 0) { throw ('Stock icon ' + $Id + ' is unavailable.') }
                 $icon = [Runtime.InteropServices.Marshal]::ReadIntPtr($info, 8); $owned = $true
             }
             finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($info) }
         }
-        else { $icon = [NotepadWindow]::LoadIconW([IntPtr]::Zero, [IntPtr]$Id) }
+        else { $icon = [CodepadWindow]::LoadIconW([IntPtr]::Zero, [IntPtr]$Id) }
         if ($icon -eq [IntPtr]::Zero) { throw 'Windows did not supply the selected icon.' }
         if ($small -eq [IntPtr]::Zero) { $small = $icon }
-        $null = [NotepadWindow]::SendMessageW($this.hwnd, [uint]0x80, [IntPtr]0, $small); $null = [NotepadWindow]::SendMessageW($this.hwnd, [uint]0x80, [IntPtr]1, $icon)
-        if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [NotepadWindow]::DestroyIcon($this.windowIcon) }
+        $null = [CodepadWindow]::SendMessageW($this.hwnd, [uint]0x80, [IntPtr]0, $small); $null = [CodepadWindow]::SendMessageW($this.hwnd, [uint]0x80, [IntPtr]1, $icon)
+        if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyIcon($this.windowIcon) }
         $this.windowIcon = $icon; $this.ownsWindowIcon = $owned
         return $icon
     }
     # The events the window thread queued since the last call; the window thread pumps messages on its own.
-    [NotepadWindowEvent[]] Drain() {
+    [CodepadWindowEvent[]] Drain() {
         if ($this.sourceMode) {
-            while ([NotepadWindow]::PeekMessageW($this.pumpMessage,[IntPtr]::Zero,0,0,1) -ne 0) {
+            while ([CodepadWindow]::PeekMessageW($this.pumpMessage,[IntPtr]::Zero,0,0,1) -ne 0) {
                 if ([Runtime.InteropServices.Marshal]::ReadInt32($this.pumpMessage,8) -eq 0x12) { break }
-                $null = [NotepadWindow]::TranslateMessage($this.pumpMessage)
-                $null = [NotepadWindow]::DispatchMessageW($this.pumpMessage)
+                $null = [CodepadWindow]::TranslateMessage($this.pumpMessage)
+                $null = [CodepadWindow]::DispatchMessageW($this.pumpMessage)
             }
         }
         if ($null -ne $this.callbackError) { throw $this.callbackError }
-        $drained = [Collections.Generic.List[NotepadWindowEvent]]::new()
-        [NotepadWindowEvent] $next = $null
+        $drained = [Collections.Generic.List[CodepadWindowEvent]]::new()
+        [CodepadWindowEvent] $next = $null
         while ($this.events.TryDequeue([ref] $next)) { $drained.Add($next) }
         return $drained.ToArray()
     }
     # Mouse capture belongs to the window's thread, so the request is posted to it.
     [void] Capture([bool]$Value) {
-        $null = [NotepadWindow]::PostMessageW($this.hwnd, [uint]0x8001, [IntPtr]([int]$Value), [IntPtr]::Zero)
+        $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8001, [IntPtr]([int]$Value), [IntPtr]::Zero)
     }
     [void] Cursor([string]$Kind) {
         $this.currentCursor = $this.arrow
         if ($Kind -eq 'text') { $this.currentCursor = $this.ibeam } elseif ($Kind -eq 'pointer') { $this.currentCursor = $this.hand }
-        $null = [NotepadWindow]::SetCursor($this.currentCursor)
+        $null = [CodepadWindow]::SetCursor($this.currentCursor)
     }
     [void] Caption([FluentWindowDecoration]$Decoration) {
-        if ($Decoration -eq [FluentWindowDecoration]::Minimize) { $null = [NotepadWindow]::ShowWindow($this.hwnd, 6) }
+        if ($Decoration -eq [FluentWindowDecoration]::Minimize) { $null = [CodepadWindow]::ShowWindow($this.hwnd, 6) }
         elseif ($Decoration -eq [FluentWindowDecoration]::Maximize) {
             $show = 3
-            if ([NotepadWindow]::IsZoomed($this.hwnd) -ne 0) { $show = 9 }
-            $null = [NotepadWindow]::ShowWindow($this.hwnd, $show)
+            if ([CodepadWindow]::IsZoomed($this.hwnd) -ne 0) { $show = 9 }
+            $null = [CodepadWindow]::ShowWindow($this.hwnd, $show)
         }
         # Posted, not sent: the window thread runs Windows' move loop while the app thread keeps painting.
-        elseif ($Decoration -eq [FluentWindowDecoration]::Drag) { $null = [NotepadWindow]::PostMessageW($this.hwnd, [uint]0x8001, [IntPtr]::Zero, [IntPtr]::Zero); $null = [NotepadWindow]::PostMessageW($this.hwnd, [uint]0xA1, [IntPtr]2, [IntPtr]::Zero) }
+        elseif ($Decoration -eq [FluentWindowDecoration]::Drag) { $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8001, [IntPtr]::Zero, [IntPtr]::Zero); $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0xA1, [IntPtr]2, [IntPtr]::Zero) }
     }
     # The window is destroyed on its own thread (WM_APP + 2), which then ends; the class and buffers go after that.
     [void] Dispose() {
         $this.CloseTabPreview()
         if ($this.sourceMode) {
-            if ($this.alive) { $null = [NotepadWindow]::DestroyWindow($this.hwnd) }
+            if ($this.alive) { $null = [CodepadWindow]::DestroyWindow($this.hwnd) }
         } else {
-            if ($this.alive) { $null = [NotepadWindow]::PostMessageW($this.hwnd, [uint]0x8002, [IntPtr]::Zero, [IntPtr]::Zero) }
+            if ($this.alive) { $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8002, [IntPtr]::Zero, [IntPtr]::Zero) }
             $null = $this.exited.Wait(5000)
         }
-        if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [NotepadWindow]::DestroyIcon($this.windowIcon) }
-        $null = [NotepadWindow]::UnregisterClassW($this.classPtr, $this.hmodule)
+        if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyIcon($this.windowIcon) }
+        $null = [CodepadWindow]::UnregisterClassW($this.classPtr, $this.hmodule)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.classPtr)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.scratch)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.pumpMessage)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.procedureScratch)
-        $null = [NotepadWindow]::SetThreadDpiAwarenessContext($this.previousDpi)
+        $null = [CodepadWindow]::SetThreadDpiAwarenessContext($this.previousDpi)
     }
 }
 
@@ -2027,7 +2042,7 @@ class Win32Clipboard {
 
     # A file holding Text, named for Title, as a file list: a durable UTF-8 snapshot the clipboard points at.
     static [void] WriteFile([IntPtr]$Owner, [string]$Text, [string]$Title) {
-        [string]$folder = [IO.Path]::Join([NotepadIdentity]::Storage(),'Clipboard',[guid]::NewGuid().ToString('N'))
+        [string]$folder = [IO.Path]::Join([CodepadIdentity]::Storage(),'Clipboard',[guid]::NewGuid().ToString('N'))
         $null = [IO.Directory]::CreateDirectory($folder)
         [string]$name = [IO.Path]::GetFileNameWithoutExtension($Title)
         foreach ($invalid in [IO.Path]::GetInvalidFileNameChars()) { $name = $name.Replace($invalid, [char]'_') }
@@ -2128,44 +2143,44 @@ function Invoke-Window.Windows {
 [CmdletBinding()]
 param([int]$Width=1280,[int]$Height=720,[string]$Title)
 if($MyInvocation.InvocationName -eq '.'){throw 'Invoke Window.Windows.ps1 with &.'}
-[NotepadWindow]::new($Width, $Height, $Title)
+[CodepadWindow]::new($Width, $Height, $Title)
 }
 
 # Folded from src\Graphics.Windows.ps1
-class NotepadTextMetrics {
+class CodepadTextMetrics {
     [single]$Width
     [single]$TrailingWidth
     [single]$Height
     [int]$Lines
 }
 
-class NotepadCaret {
+class CodepadCaret {
     [single]$X
     [single]$Y
     [single]$Width
     [single]$Height
 }
 
-class NotepadHit {
+class CodepadHit {
     [int]$Position
     [bool]$Trailing
     [int]$ClusterStart
 }
 
-class NotepadRect {
+class CodepadRect {
     [single]$X
     [single]$Y
     [single]$Width
     [single]$Height
 }
 
-# Typed vector geometry, drawn by NotepadGraphics. A segment continues a figure from where the last one ended, in
+# Typed vector geometry, drawn by CodepadGraphics. A segment continues a figure from where the last one ended, in
 # absolute coordinates: a line to (X, Y); a cubic Bézier through (X1, Y1) and (X2, Y2) to (X, Y); a quadratic
 # Bézier through (X1, Y1) to (X, Y); an elliptical arc to (X, Y) with radii (X1, Y1), rotated by Rotation degrees,
 # the large arc or the small, clockwise or not.
-enum NotepadSegmentKind { Line; Cubic; Quadratic; Arc }
-class NotepadSegment {
-    [NotepadSegmentKind]$Kind
+enum CodepadSegmentKind { Line; Cubic; Quadratic; Arc }
+class CodepadSegment {
+    [CodepadSegmentKind]$Kind
     [single]$X1
     [single]$Y1
     [single]$X2
@@ -2175,164 +2190,164 @@ class NotepadSegment {
     [single]$Rotation
     [bool]$Large
     [bool]$Clockwise
-    static [NotepadSegment] Line([single]$X, [single]$Y) {
-        $segment = [NotepadSegment]::new(); $segment.Kind = [NotepadSegmentKind]::Line; $segment.X = $X; $segment.Y = $Y
+    static [CodepadSegment] Line([single]$X, [single]$Y) {
+        $segment = [CodepadSegment]::new(); $segment.Kind = [CodepadSegmentKind]::Line; $segment.X = $X; $segment.Y = $Y
         return $segment
     }
-    static [NotepadSegment] Cubic([single]$X1, [single]$Y1, [single]$X2, [single]$Y2, [single]$X, [single]$Y) {
-        $segment = [NotepadSegment]::new(); $segment.Kind = [NotepadSegmentKind]::Cubic
+    static [CodepadSegment] Cubic([single]$X1, [single]$Y1, [single]$X2, [single]$Y2, [single]$X, [single]$Y) {
+        $segment = [CodepadSegment]::new(); $segment.Kind = [CodepadSegmentKind]::Cubic
         $segment.X1 = $X1; $segment.Y1 = $Y1; $segment.X2 = $X2; $segment.Y2 = $Y2; $segment.X = $X; $segment.Y = $Y
         return $segment
     }
-    static [NotepadSegment] Quadratic([single]$X1, [single]$Y1, [single]$X, [single]$Y) {
-        $segment = [NotepadSegment]::new(); $segment.Kind = [NotepadSegmentKind]::Quadratic
+    static [CodepadSegment] Quadratic([single]$X1, [single]$Y1, [single]$X, [single]$Y) {
+        $segment = [CodepadSegment]::new(); $segment.Kind = [CodepadSegmentKind]::Quadratic
         $segment.X1 = $X1; $segment.Y1 = $Y1; $segment.X = $X; $segment.Y = $Y
         return $segment
     }
-    static [NotepadSegment] Arc([single]$X, [single]$Y, [single]$RadiusX, [single]$RadiusY, [single]$Rotation, [bool]$Large, [bool]$Clockwise) {
-        $segment = [NotepadSegment]::new(); $segment.Kind = [NotepadSegmentKind]::Arc
+    static [CodepadSegment] Arc([single]$X, [single]$Y, [single]$RadiusX, [single]$RadiusY, [single]$Rotation, [bool]$Large, [bool]$Clockwise) {
+        $segment = [CodepadSegment]::new(); $segment.Kind = [CodepadSegmentKind]::Arc
         $segment.X = $X; $segment.Y = $Y; $segment.X1 = $RadiusX; $segment.Y1 = $RadiusY
         $segment.Rotation = $Rotation; $segment.Large = $Large; $segment.Clockwise = $Clockwise
         return $segment
     }
 }
 # A figure: a start point and the segments that follow it, closed back to the start or left open.
-class NotepadFigure {
+class CodepadFigure {
     [single]$StartX
     [single]$StartY
     [bool]$Closed
-    [NotepadSegment[]]$Segments
-    NotepadFigure([single]$StartX, [single]$StartY, [bool]$Closed, [NotepadSegment[]]$Segments) {
+    [CodepadSegment[]]$Segments
+    CodepadFigure([single]$StartX, [single]$StartY, [bool]$Closed, [CodepadSegment[]]$Segments) {
         $this.StartX = $StartX; $this.StartY = $StartY; $this.Closed = $Closed; $this.Segments = $Segments
     }
 }
 # A filled shape: its figures, filled nonzero; its colour ('' for the colour it is drawn in) and opacity.
-class NotepadShape {
+class CodepadShape {
     [string]$Fill
     [single]$Opacity
-    [NotepadFigure[]]$Figures
-    NotepadShape([string]$Fill, [single]$Opacity, [NotepadFigure[]]$Figures) { $this.Fill = $Fill; $this.Opacity = $Opacity; $this.Figures = $Figures }
+    [CodepadFigure[]]$Figures
+    CodepadShape([string]$Fill, [single]$Opacity, [CodepadFigure[]]$Figures) { $this.Fill = $Fill; $this.Opacity = $Opacity; $this.Figures = $Figures }
 }
 # An icon: the size its shapes are drawn in, scaled to the size asked for.
-class NotepadIcon {
+class CodepadIcon {
     [single]$Width
     [single]$Height
-    [NotepadShape[]]$Shapes
-    NotepadIcon([single]$Width, [single]$Height, [NotepadShape[]]$Shapes) { $this.Width = $Width; $this.Height = $Height; $this.Shapes = $Shapes }
+    [CodepadShape[]]$Shapes
+    CodepadIcon([single]$Width, [single]$Height, [CodepadShape[]]$Shapes) { $this.Width = $Width; $this.Height = $Height; $this.Shapes = $Shapes }
 }
-# Notepad's icons as typed geometry: each a size and filled shapes of figures in absolute coordinates. Converted once
-# from the design's SVG path data by the path interpretation NotepadGraphics used (relative coordinates, H, V, S, T
+# Codepad's icons as typed geometry: each a size and filled shapes of figures in absolute coordinates. Converted once
+# from the design's SVG path data by the path interpretation CodepadGraphics used (relative coordinates, H, V, S, T
 # and degenerate arcs resolved as it resolved them); a shape's empty fill takes the colour the icon is drawn in.
-class NotepadIcons {
-    static [Collections.Generic.Dictionary[string,NotepadIcon]] All() {
-        $icons = [Collections.Generic.Dictionary[string,NotepadIcon]]::new([StringComparer]::Ordinal)
-        $icons['app'] = [NotepadIcon]::new(24, 24, [NotepadShape[]]@(
-            [NotepadShape]::new('#0078d4', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(4, 2.5, $true, [NotepadSegment[]]@([NotepadSegment]::Cubic(4, 1.67, 4.67, 1, 5.5, 1), [NotepadSegment]::Line(18.5, 1), [NotepadSegment]::Cubic(19.33, 1, 20, 1.67, 20, 2.5), [NotepadSegment]::Line(20, 21.5), [NotepadSegment]::Cubic(20, 22.33, 19.33, 23, 18.5, 23), [NotepadSegment]::Line(5.5, 23), [NotepadSegment]::Cubic(4.67, 23, 4, 22.33, 4, 21.5), [NotepadSegment]::Line(4, 2.5))))),
-            [NotepadShape]::new('#60cdff', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(7, 6, $true, [NotepadSegment[]]@([NotepadSegment]::Line(17, 6), [NotepadSegment]::Line(17, 8), [NotepadSegment]::Line(7, 8))),
-                [NotepadFigure]::new(7, 10, $true, [NotepadSegment[]]@([NotepadSegment]::Line(17, 10), [NotepadSegment]::Line(17, 12), [NotepadSegment]::Line(7, 12))),
-                [NotepadFigure]::new(7, 14, $true, [NotepadSegment[]]@([NotepadSegment]::Line(13, 14), [NotepadSegment]::Line(13, 16), [NotepadSegment]::Line(7, 16))))),
-            [NotepadShape]::new('#ffffff', 0.8, [NotepadFigure[]]@(
-                [NotepadFigure]::new(7, 18, $true, [NotepadSegment[]]@([NotepadSegment]::Line(17, 18), [NotepadSegment]::Line(17, 19.5), [NotepadSegment]::Line(7, 19.5)))))))
-        $icons['minimize'] = [NotepadIcon]::new(10, 10, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(0, 5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(10, 5), [NotepadSegment]::Line(10, 6), [NotepadSegment]::Line(0, 6)))))))
-        $icons['maximize'] = [NotepadIcon]::new(10, 10, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(1, 1, $true, [NotepadSegment[]]@([NotepadSegment]::Line(9, 1), [NotepadSegment]::Line(9, 9), [NotepadSegment]::Line(1, 9), [NotepadSegment]::Line(1, 1))),
-                [NotepadFigure]::new(2, 2, $true, [NotepadSegment[]]@([NotepadSegment]::Line(2, 8), [NotepadSegment]::Line(8, 8), [NotepadSegment]::Line(8, 2), [NotepadSegment]::Line(2, 2)))))))
-        $icons['restore'] = [NotepadIcon]::new(10, 10, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(3, 1, $true, [NotepadSegment[]]@([NotepadSegment]::Line(9, 1), [NotepadSegment]::Line(9, 7), [NotepadSegment]::Line(8, 7), [NotepadSegment]::Line(8, 2), [NotepadSegment]::Line(3, 2), [NotepadSegment]::Line(3, 1))),
-                [NotepadFigure]::new(1, 3, $true, [NotepadSegment[]]@([NotepadSegment]::Line(7, 3), [NotepadSegment]::Line(7, 9), [NotepadSegment]::Line(1, 9), [NotepadSegment]::Line(1, 3))),
-                [NotepadFigure]::new(2, 4, $true, [NotepadSegment[]]@([NotepadSegment]::Line(2, 8), [NotepadSegment]::Line(6, 8), [NotepadSegment]::Line(6, 4), [NotepadSegment]::Line(2, 4)))))))
-        $icons['close'] = [NotepadIcon]::new(10, 10, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(1.4, 0.7, $true, [NotepadSegment[]]@([NotepadSegment]::Line(5, 4.3), [NotepadSegment]::Line(8.6, 0.7), [NotepadSegment]::Line(9.3, 1.4), [NotepadSegment]::Line(5.7, 5), [NotepadSegment]::Line(9.3, 8.6), [NotepadSegment]::Line(8.6, 9.3), [NotepadSegment]::Line(5, 5.7), [NotepadSegment]::Line(1.4, 9.3), [NotepadSegment]::Line(0.7, 8.6), [NotepadSegment]::Line(4.3, 5), [NotepadSegment]::Line(0.7, 1.4)))))))
-        $icons['plus'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(8, 2, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(8.75, 2.75, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(8.75, 7.25), [NotepadSegment]::Line(13.25, 7.25), [NotepadSegment]::Arc(13.25, 8.75, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(8.75, 8.75), [NotepadSegment]::Line(8.75, 13.25), [NotepadSegment]::Arc(7.25, 13.25, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(7.25, 8.75), [NotepadSegment]::Line(2.75, 8.75), [NotepadSegment]::Arc(2.75, 7.25, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(7.25, 7.25), [NotepadSegment]::Line(7.25, 2.75), [NotepadSegment]::Arc(8, 2, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['back'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(13.5, 7.25, $true, [NotepadSegment[]]@([NotepadSegment]::Line(4.86, 7.25), [NotepadSegment]::Line(8.83, 3.28), [NotepadSegment]::Arc(7.77, 2.2199999999999998, 0.75, 0.75, 0, $False, $False), [NotepadSegment]::Line(2.5199999999999996, 7.47), [NotepadSegment]::Arc(2.5199999999999996, 8.53, 0.75, 0.75, 0, $False, $False), [NotepadSegment]::Line(7.77, 13.78), [NotepadSegment]::Arc(8.83, 12.719999999999999, 0.75, 0.75, 0, $True, $False), [NotepadSegment]::Line(4.86, 8.75), [NotepadSegment]::Line(13.5, 8.75), [NotepadSegment]::Arc(13.5, 7.25, 0.75, 0.75, 0, $False, $False)))))))
-        $icons['gear'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(7.07, 1, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(6.09, 1.8, 1, 1, 0, $False, $False), [NotepadSegment]::Line(5.82, 3.14), [NotepadSegment]::Arc(4.54, 3.67, 5.03, 5.03, 0, $False, $False), [NotepadSegment]::Line(3.31, 3.05), [NotepadSegment]::Arc(2.0700000000000003, 3.36, 1, 1, 0, $False, $False), [NotepadSegment]::Line(1.13, 5.01), [NotepadSegment]::Arc(1.2799999999999998, 6.279999999999999, 1, 1, 0, $False, $False), [NotepadSegment]::Line(2.32, 7.159999999999999), [NotepadSegment]::Cubic(2.28, 7.4399999999999995, 2.25, 7.719999999999999, 2.25, 7.999999999999999), [NotepadSegment]::Cubic(2.25, 8.28, 2.28, 8.559999999999999, 2.32, 8.84), [NotepadSegment]::Line(1.2799999999999998, 9.72), [NotepadSegment]::Arc(1.13, 10.99, 1, 1, 0, $False, $False), [NotepadSegment]::Line(2.37, 12.64), [NotepadSegment]::Arc(3.6100000000000003, 12.950000000000001, 1, 1, 0, $False, $False), [NotepadSegment]::Line(4.84, 12.330000000000002), [NotepadSegment]::Cubic(5.24, 12.560000000000002, 5.67, 12.740000000000002, 6.12, 12.860000000000001), [NotepadSegment]::Line(6.390000000000001, 14.200000000000001), [NotepadSegment]::Arc(7.370000000000001, 15.000000000000002, 1, 1, 0, $False, $False), [NotepadSegment]::Line(9.430000000000001, 15.000000000000002), [NotepadSegment]::Arc(10.410000000000002, 14.200000000000001, 1, 1, 0, $False, $False), [NotepadSegment]::Line(10.680000000000001, 12.860000000000001), [NotepadSegment]::Cubic(11.13, 12.740000000000002, 11.560000000000002, 12.56, 11.96, 12.330000000000002), [NotepadSegment]::Line(13.190000000000001, 12.950000000000001), [NotepadSegment]::Arc(14.430000000000001, 12.64, 1, 1, 0, $False, $False), [NotepadSegment]::Line(15.670000000000002, 10.99), [NotepadSegment]::Arc(15.520000000000001, 9.72, 1, 1, 0, $False, $False), [NotepadSegment]::Line(14.48, 8.84), [NotepadSegment]::Cubic(14.52, 8.56, 14.55, 8.28, 14.55, 8), [NotepadSegment]::Cubic(14.55, 7.720000000000001, 14.520000000000001, 7.4399999999999995, 14.48, 7.16), [NotepadSegment]::Line(15.52, 6.28), [NotepadSegment]::Arc(15.67, 5.01, 1, 1, 0, $False, $False), [NotepadSegment]::Line(13.87, 3.36), [NotepadSegment]::Arc(12.629999999999999, 3.05, 1, 1, 0, $False, $False), [NotepadSegment]::Line(11.399999999999999, 3.67), [NotepadSegment]::Arc(10.12, 3.1399999999999997, 5.03, 5.03, 0, $False, $False), [NotepadSegment]::Line(9.85, 1.7999999999999996), [NotepadSegment]::Arc(8.87, 0.9999999999999996, 1, 1, 0, $False, $False), [NotepadSegment]::Line(7.07, 0.9999999999999996))),
-                [NotepadFigure]::new(8, 5.5, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(8, 10.5, 2.5, 2.5, 0, $True, $True), [NotepadSegment]::Arc(8, 5.5, 2.5, 2.5, 0, $False, $True)))))))
-        $icons['megaphone'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(13, 2.5, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(11.94, 1.8199999999999998, 0.75, 0.75, 0, $False, $False), [NotepadSegment]::Line(4.62, 5.08), [NotepadSegment]::Arc(2, 7.75, 2.75, 2.75, 0, $False, $False), [NotepadSegment]::Line(2, 8.25), [NotepadSegment]::Cubic(2, 9.45, 2.7800000000000002, 10.47, 3.88, 10.83), [NotepadSegment]::Line(3.25, 13.030000000000001), [NotepadSegment]::Arc(4.2, 13.96, 0.75, 0.75, 0, $False, $False), [NotepadSegment]::Line(7.07, 13), [NotepadSegment]::Line(7.550000000000001, 12.84), [NotepadSegment]::Arc(8.020000000000001, 12.39, 0.75, 0.75, 0, $False, $False), [NotepadSegment]::Line(8.650000000000002, 10.5), [NotepadSegment]::Line(11.940000000000001, 10.5), [NotepadSegment]::Line(12.000000000000002, 10.51), [NotepadSegment]::Arc(12.800000000000002, 9.85, 0.75, 0.75, 0, $False, $False), [NotepadSegment]::Line(13.000000000000002, 8.459999999999999), [NotepadSegment]::Arc(15, 5.5, 2.99, 2.99, 0, $False, $False), [NotepadSegment]::Line(15, 5), [NotepadSegment]::Arc(13, 2.5, 2.5, 2.5, 0, $False, $False))),
-                [NotepadFigure]::new(14, 5.5, $true, [NotepadSegment[]]@([NotepadSegment]::Cubic(14, 6.33, 13.33, 7, 12.5, 7), [NotepadSegment]::Line(12, 7), [NotepadSegment]::Line(12, 4), [NotepadSegment]::Line(12.5, 4), [NotepadSegment]::Cubic(13.33, 4, 14, 4.67, 14, 5.5)))))))
-        $icons['check'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(13.78, 4.22, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(13.78, 5.279999999999999, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(6.529999999999999, 12.53), [NotepadSegment]::Arc(5.469999999999999, 12.53, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(2.22, 9.28), [NotepadSegment]::Arc(3.2800000000000002, 8.219999999999999, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(6, 10.94), [NotepadSegment]::Line(12.719999999999999, 4.22), [NotepadSegment]::Arc(13.78, 4.22, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['chevronDown'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(3.2, 5.2, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(4.26, 5.2, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(8, 8.94), [NotepadSegment]::Line(11.74, 5.199999999999999), [NotepadSegment]::Arc(12.8, 6.26, 0.75, 0.75, 0, $True, $True), [NotepadSegment]::Line(8.530000000000001, 10.53), [NotepadSegment]::Arc(7.470000000000001, 10.53, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(3.2, 6.26), [NotepadSegment]::Arc(3.2, 5.199999999999999, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['chevronRight'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(5.2, 3.2, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(6.26, 3.2, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(10.53, 7.47), [NotepadSegment]::Arc(10.53, 8.53, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(6.26, 12.799999999999999), [NotepadSegment]::Arc(5.199999999999999, 11.739999999999998, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(8.94, 8), [NotepadSegment]::Line(5.2, 4.26), [NotepadSegment]::Arc(5.2, 3.1999999999999997, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['theme'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(8, 1, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(8, 15, 7, 7, 0, $True, $False), [NotepadSegment]::Arc(8, 1, 7, 7, 0, $False, $False))),
-                [NotepadFigure]::new(8, 2.5, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(8, 13.5, 5.5, 5.5, 0, $True, $True), [NotepadSegment]::Arc(8, 2.5, 5.5, 5.5, 0, $False, $True))),
-                [NotepadFigure]::new(7.25, 4.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(7.25, 8.5), [NotepadSegment]::Cubic(7.25, 8.7, 7.33, 8.89, 7.47, 9.03), [NotepadSegment]::Line(9.969999999999999, 11.53), [NotepadSegment]::Line(11.03, 10.469999999999999), [NotepadSegment]::Line(8.75, 8.19), [NotepadSegment]::Line(8.75, 4.5), [NotepadSegment]::Line(7.25, 4.5)))))))
-        $icons['font'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(3.5, 13, $true, [NotepadSegment[]]@([NotepadSegment]::Line(5.3, 13), [NotepadSegment]::Line(6.4, 10), [NotepadSegment]::Line(9.600000000000001, 10), [NotepadSegment]::Line(10.700000000000001, 13), [NotepadSegment]::Line(12.500000000000002, 13), [NotepadSegment]::Line(8.8, 2.5), [NotepadSegment]::Line(7.2, 2.5), [NotepadSegment]::Line(3.5, 13))),
-                [NotepadFigure]::new(6.9, 8.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(8, 5.3), [NotepadSegment]::Line(9.1, 8.5), [NotepadSegment]::Line(6.9, 8.5)))))))
-        $icons['wordWrap'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(2, 3.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(14, 3.5), [NotepadSegment]::Line(14, 5), [NotepadSegment]::Line(2, 5), [NotepadSegment]::Line(2, 3.5))),
-                [NotepadFigure]::new(2, 7.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(11, 7.5), [NotepadSegment]::Arc(11, 12.5, 2.5, 2.5, 0, $True, $True), [NotepadSegment]::Line(8.5, 12.5), [NotepadSegment]::Line(8.5, 11), [NotepadSegment]::Line(11, 11), [NotepadSegment]::Arc(11, 9, 1, 1, 0, $True, $False), [NotepadSegment]::Line(2, 9), [NotepadSegment]::Line(2, 7.5))),
-                [NotepadFigure]::new(2, 11.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(6.5, 11.5), [NotepadSegment]::Line(6.5, 13), [NotepadSegment]::Line(2, 13), [NotepadSegment]::Line(2, 11.5))))),
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(8, 10.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(5.5, 12.5), [NotepadSegment]::Line(8, 14.5), [NotepadSegment]::Line(8, 10.5)))))))
-        $icons['formatting'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(12.8, 1.2, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(11.4, 1.2, 1, 1, 0, $False, $False), [NotepadSegment]::Line(7.5, 5.1), [NotepadSegment]::Line(10.9, 8.5), [NotepadSegment]::Line(14.8, 4.6), [NotepadSegment]::Arc(14.8, 3.1999999999999997, 1, 1, 0, $False, $False), [NotepadSegment]::Line(12.8, 1.1999999999999997))),
-                [NotepadFigure]::new(6.8, 5.8, $true, [NotepadSegment[]]@([NotepadSegment]::Line(2.2, 10.4), [NotepadSegment]::Cubic(2, 10.6, 1.9000000000000001, 10.9, 1.9000000000000001, 11.200000000000001), [NotepadSegment]::Line(1.9000000000000001, 13.5), [NotepadSegment]::Cubic(1.9000000000000001, 13.8, 2.1, 14, 2.4000000000000004, 14), [NotepadSegment]::Line(4.7, 14), [NotepadSegment]::Cubic(5, 14, 5.3, 13.9, 5.5, 13.7), [NotepadSegment]::Line(10.1, 9.1), [NotepadSegment]::Line(6.8999999999999995, 5.8)))))))
-        $icons['openFiles'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(3, 2, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(1, 4, 2, 2, 0, $False, $False), [NotepadSegment]::Line(1, 12), [NotepadSegment]::Arc(3, 14, 2, 2, 0, $False, $False), [NotepadSegment]::Line(11, 14), [NotepadSegment]::Arc(13, 12, 2, 2, 0, $False, $False), [NotepadSegment]::Line(13, 9.5), [NotepadSegment]::Line(11.5, 9.5), [NotepadSegment]::Line(11.5, 12), [NotepadSegment]::Arc(11, 12.5, 0.5, 0.5, 0, $False, $True), [NotepadSegment]::Line(3, 12.5), [NotepadSegment]::Arc(2.5, 12, 0.5, 0.5, 0, $False, $True), [NotepadSegment]::Line(2.5, 4), [NotepadSegment]::Arc(3, 3.5, 0.5, 0.5, 0, $False, $True), [NotepadSegment]::Line(5.5, 3.5), [NotepadSegment]::Line(5.5, 2), [NotepadSegment]::Line(3, 2))),
-                [NotepadFigure]::new(10, 2, $true, [NotepadSegment[]]@([NotepadSegment]::Line(10, 3.5), [NotepadSegment]::Line(12.44, 3.5), [NotepadSegment]::Line(6.72, 9.22), [NotepadSegment]::Line(7.779999999999999, 10.280000000000001), [NotepadSegment]::Line(13.5, 4.56), [NotepadSegment]::Line(13.5, 7), [NotepadSegment]::Line(15, 7), [NotepadSegment]::Line(15, 2), [NotepadSegment]::Line(10, 2)))))))
-        $icons['tabsApp'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(2, 3, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(1, 4, 1, 1, 0, $False, $False), [NotepadSegment]::Line(1, 12), [NotepadSegment]::Arc(2, 13, 1, 1, 0, $False, $False), [NotepadSegment]::Line(14, 13), [NotepadSegment]::Arc(15, 12, 1, 1, 0, $False, $False), [NotepadSegment]::Line(15, 4), [NotepadSegment]::Arc(14, 3, 1, 1, 0, $False, $False), [NotepadSegment]::Line(2, 3))),
-                [NotepadFigure]::new(2, 4.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(14, 4.5), [NotepadSegment]::Line(14, 5.5), [NotepadSegment]::Line(2, 5.5), [NotepadSegment]::Line(2, 4.5))),
-                [NotepadFigure]::new(2, 7, $true, [NotepadSegment[]]@([NotepadSegment]::Line(14, 7), [NotepadSegment]::Line(14, 13), [NotepadSegment]::Line(2, 13), [NotepadSegment]::Line(2, 7)))))))
-        $icons['recentFiles'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(8, 1, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(8, 15, 7, 7, 0, $True, $False), [NotepadSegment]::Arc(8, 1, 7, 7, 0, $False, $False))),
-                [NotepadFigure]::new(8, 2.5, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(8, 13.5, 5.5, 5.5, 0, $True, $True), [NotepadSegment]::Arc(8, 2.5, 5.5, 5.5, 0, $False, $True))),
-                [NotepadFigure]::new(7.25, 4.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(7.25, 8.5), [NotepadSegment]::Cubic(7.25, 8.7, 7.33, 8.89, 7.47, 9.03), [NotepadSegment]::Line(9.969999999999999, 11.53), [NotepadSegment]::Line(11.03, 10.469999999999999), [NotepadSegment]::Line(8.75, 8.19), [NotepadSegment]::Line(8.75, 4.5), [NotepadSegment]::Line(7.25, 4.5)))))))
-        $icons['spellCheck'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(2.5, 9, $true, [NotepadSegment[]]@([NotepadSegment]::Line(3.6, 9), [NotepadSegment]::Line(4.2, 7.2), [NotepadSegment]::Line(6.2, 7.2), [NotepadSegment]::Line(6.8, 9), [NotepadSegment]::Line(7.9, 9), [NotepadSegment]::Line(5.6, 2.5), [NotepadSegment]::Line(4.3, 2.5), [NotepadSegment]::Line(2.5, 9))),
-                [NotepadFigure]::new(4.5, 6.3, $true, [NotepadSegment[]]@([NotepadSegment]::Line(5.2, 4.199999999999999), [NotepadSegment]::Line(5.9, 6.299999999999999), [NotepadSegment]::Line(4.5, 6.299999999999999))),
-                [NotepadFigure]::new(10.7, 9, $true, [NotepadSegment[]]@([NotepadSegment]::Line(12.299999999999999, 9), [NotepadSegment]::Cubic(13.399999999999999, 9, 14.1, 8.3, 14.1, 7.3), [NotepadSegment]::Cubic(14.1, 6.7, 13.799999999999999, 6.199999999999999, 13.2, 6), [NotepadSegment]::Cubic(13.6, 5.8, 13.899999999999999, 5.4, 13.899999999999999, 4.8), [NotepadSegment]::Cubic(13.899999999999999, 3.9, 13.2, 3.1999999999999997, 12.2, 3.1999999999999997), [NotepadSegment]::Line(10.7, 3.1999999999999997), [NotepadSegment]::Line(10.7, 9))),
-                [NotepadFigure]::new(11.7, 3.4000000000000004, $true, [NotepadSegment[]]@([NotepadSegment]::Line(12.299999999999999, 3.4000000000000004), [NotepadSegment]::Cubic(12.7, 3.4000000000000004, 12.999999999999998, 3.7, 12.999999999999998, 4.1000000000000005), [NotepadSegment]::Cubic(12.999999999999998, 4.500000000000001, 12.699999999999998, 4.800000000000001, 12.299999999999999, 4.800000000000001), [NotepadSegment]::Line(11.7, 4.800000000000001), [NotepadSegment]::Line(11.7, 3.4))),
-                [NotepadFigure]::new(11.7, 5.7, $true, [NotepadSegment[]]@([NotepadSegment]::Line(12.399999999999999, 5.7), [NotepadSegment]::Cubic(12.899999999999999, 5.7, 13.2, 6, 13.2, 6.5), [NotepadSegment]::Cubic(13.2, 7, 12.899999999999999, 7.3, 12.399999999999999, 7.3), [NotepadSegment]::Line(11.7, 7.3), [NotepadSegment]::Line(11.7, 5.7))),
-                [NotepadFigure]::new(10.8, 11.2, $true, [NotepadSegment[]]@([NotepadSegment]::Line(8.200000000000001, 13.799999999999999), [NotepadSegment]::Line(7.100000000000001, 12.7), [NotepadSegment]::Line(6.400000000000001, 13.399999999999999), [NotepadSegment]::Line(8.200000000000001, 15.2), [NotepadSegment]::Line(11.5, 11.899999999999999), [NotepadSegment]::Line(10.8, 11.2)))))))
-        $icons['search'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(11.74, 10.68, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(10.68, 11.74, 6, 6, 0, $True, $False), [NotepadSegment]::Line(14.15, 15.21), [NotepadSegment]::Arc(15.21, 14.15, 0.75, 0.75, 0, $False, $False), [NotepadSegment]::Line(11.74, 10.68))),
-                [NotepadFigure]::new(11, 6.5, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(2, 6.5, 4.5, 4.5, 0, $True, $True), [NotepadSegment]::Arc(11, 6.5, 4.5, 4.5, 0, $False, $True)))))))
-        $icons['arrowUp'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(8, 3.2, $true, [NotepadSegment[]]@([NotepadSegment]::Line(12.27, 7.47), [NotepadSegment]::Arc(11.209999999999999, 8.53, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(8, 5.31), [NotepadSegment]::Line(4.79, 8.53), [NotepadSegment]::Arc(3.73, 7.469999999999999, 0.75, 0.75, 0, $True, $True), [NotepadSegment]::Line(8, 3.2)))))))
-        $icons['arrowDown'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(8, 12.8, $true, [NotepadSegment[]]@([NotepadSegment]::Line(3.73, 8.53), [NotepadSegment]::Arc(4.79, 7.469999999999999, 0.75, 0.75, 0, $False, $True), [NotepadSegment]::Line(8, 10.69), [NotepadSegment]::Line(11.21, 7.469999999999999), [NotepadSegment]::Arc(12.270000000000001, 8.53, 0.75, 0.75, 0, $True, $True), [NotepadSegment]::Line(8, 12.8)))))))
-        $icons['caseSensitive'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(3.2, 11.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(4.5, 11.5), [NotepadSegment]::Line(5.3, 9.3), [NotepadSegment]::Line(7.699999999999999, 9.3), [NotepadSegment]::Line(8.5, 11.5), [NotepadSegment]::Line(9.8, 11.5), [NotepadSegment]::Line(6.8, 3.5), [NotepadSegment]::Line(5.2, 3.5), [NotepadSegment]::Line(3.2, 11.5))),
-                [NotepadFigure]::new(5.7, 8.2, $true, [NotepadSegment[]]@([NotepadSegment]::Line(6.5, 5.8999999999999995), [NotepadSegment]::Line(7.3, 8.2), [NotepadSegment]::Line(5.7, 8.2))),
-                [NotepadFigure]::new(12.5, 11.5, $true, [NotepadSegment[]]@([NotepadSegment]::Line(13.7, 11.5), [NotepadSegment]::Line(13.7, 7), [NotepadSegment]::Cubic(13.7, 6.1, 13.1, 5.5, 12.2, 5.5), [NotepadSegment]::Cubic(11.299999999999999, 5.5, 10.7, 6.1, 10.7, 7), [NotepadSegment]::Line(10.7, 11.5), [NotepadSegment]::Line(11.899999999999999, 11.5), [NotepadSegment]::Line(11.899999999999999, 10.4), [NotepadSegment]::Cubic(12.099999999999998, 10.8, 12.499999999999998, 11, 12.899999999999999, 11), [NotepadSegment]::Cubic(13.599999999999998, 11, 13.999999999999998, 10.6, 13.999999999999998, 9.9), [NotepadSegment]::Line(13.999999999999998, 7.5), [NotepadSegment]::Line(12.499999999999998, 7.5), [NotepadSegment]::Line(12.499999999999998, 9.9), [NotepadSegment]::Cubic(12.499999999999998, 10.200000000000001, 12.699999999999998, 10.4, 12.999999999999998, 10.4), [NotepadSegment]::Cubic(13.299999999999999, 10.4, 13.499999999999998, 10.200000000000001, 13.499999999999998, 9.9), [NotepadSegment]::Line(13.499999999999998, 8.5), [NotepadSegment]::Line(12.299999999999999, 8.5), [NotepadSegment]::Line(12.299999999999999, 7), [NotepadSegment]::Cubic(12.299999999999999, 6.7, 12.499999999999998, 6.5, 12.799999999999999, 6.5), [NotepadSegment]::Cubic(13.1, 6.5, 13.299999999999999, 6.7, 13.299999999999999, 7), [NotepadSegment]::Line(13.299999999999999, 11.5)))))))
-        $icons['wrapAround'] = [NotepadIcon]::new(16, 16, [NotepadShape[]]@(
-            [NotepadShape]::new('', 1, [NotepadFigure[]]@(
-                [NotepadFigure]::new(2.5, 8.5, $true, [NotepadSegment[]]@([NotepadSegment]::Arc(4.1, 4.6, 5.5, 5.5, 0, $True, $False), [NotepadSegment]::Line(2, 4.6), [NotepadSegment]::Line(2, 3), [NotepadSegment]::Line(6, 3), [NotepadSegment]::Line(6, 7), [NotepadSegment]::Line(4.5, 7), [NotepadSegment]::Line(4.5, 5.5), [NotepadSegment]::Arc(3.3, 8.3, 4, 4, 0, $True, $True), [NotepadSegment]::Line(2, 8.3), [NotepadSegment]::Line(2, 8.5)))))))
+class CodepadIcons {
+    static [Collections.Generic.Dictionary[string,CodepadIcon]] All() {
+        $icons = [Collections.Generic.Dictionary[string,CodepadIcon]]::new([StringComparer]::Ordinal)
+        $icons['app'] = [CodepadIcon]::new(24, 24, [CodepadShape[]]@(
+            [CodepadShape]::new('#0078d4', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(4, 2.5, $true, [CodepadSegment[]]@([CodepadSegment]::Cubic(4, 1.67, 4.67, 1, 5.5, 1), [CodepadSegment]::Line(18.5, 1), [CodepadSegment]::Cubic(19.33, 1, 20, 1.67, 20, 2.5), [CodepadSegment]::Line(20, 21.5), [CodepadSegment]::Cubic(20, 22.33, 19.33, 23, 18.5, 23), [CodepadSegment]::Line(5.5, 23), [CodepadSegment]::Cubic(4.67, 23, 4, 22.33, 4, 21.5), [CodepadSegment]::Line(4, 2.5))))),
+            [CodepadShape]::new('#60cdff', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(7, 6, $true, [CodepadSegment[]]@([CodepadSegment]::Line(17, 6), [CodepadSegment]::Line(17, 8), [CodepadSegment]::Line(7, 8))),
+                [CodepadFigure]::new(7, 10, $true, [CodepadSegment[]]@([CodepadSegment]::Line(17, 10), [CodepadSegment]::Line(17, 12), [CodepadSegment]::Line(7, 12))),
+                [CodepadFigure]::new(7, 14, $true, [CodepadSegment[]]@([CodepadSegment]::Line(13, 14), [CodepadSegment]::Line(13, 16), [CodepadSegment]::Line(7, 16))))),
+            [CodepadShape]::new('#ffffff', 0.8, [CodepadFigure[]]@(
+                [CodepadFigure]::new(7, 18, $true, [CodepadSegment[]]@([CodepadSegment]::Line(17, 18), [CodepadSegment]::Line(17, 19.5), [CodepadSegment]::Line(7, 19.5)))))))
+        $icons['minimize'] = [CodepadIcon]::new(10, 10, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(0, 5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(10, 5), [CodepadSegment]::Line(10, 6), [CodepadSegment]::Line(0, 6)))))))
+        $icons['maximize'] = [CodepadIcon]::new(10, 10, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(1, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Line(9, 1), [CodepadSegment]::Line(9, 9), [CodepadSegment]::Line(1, 9), [CodepadSegment]::Line(1, 1))),
+                [CodepadFigure]::new(2, 2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(2, 8), [CodepadSegment]::Line(8, 8), [CodepadSegment]::Line(8, 2), [CodepadSegment]::Line(2, 2)))))))
+        $icons['restore'] = [CodepadIcon]::new(10, 10, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(3, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Line(9, 1), [CodepadSegment]::Line(9, 7), [CodepadSegment]::Line(8, 7), [CodepadSegment]::Line(8, 2), [CodepadSegment]::Line(3, 2), [CodepadSegment]::Line(3, 1))),
+                [CodepadFigure]::new(1, 3, $true, [CodepadSegment[]]@([CodepadSegment]::Line(7, 3), [CodepadSegment]::Line(7, 9), [CodepadSegment]::Line(1, 9), [CodepadSegment]::Line(1, 3))),
+                [CodepadFigure]::new(2, 4, $true, [CodepadSegment[]]@([CodepadSegment]::Line(2, 8), [CodepadSegment]::Line(6, 8), [CodepadSegment]::Line(6, 4), [CodepadSegment]::Line(2, 4)))))))
+        $icons['close'] = [CodepadIcon]::new(10, 10, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(1.4, 0.7, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5, 4.3), [CodepadSegment]::Line(8.6, 0.7), [CodepadSegment]::Line(9.3, 1.4), [CodepadSegment]::Line(5.7, 5), [CodepadSegment]::Line(9.3, 8.6), [CodepadSegment]::Line(8.6, 9.3), [CodepadSegment]::Line(5, 5.7), [CodepadSegment]::Line(1.4, 9.3), [CodepadSegment]::Line(0.7, 8.6), [CodepadSegment]::Line(4.3, 5), [CodepadSegment]::Line(0.7, 1.4)))))))
+        $icons['plus'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(8, 2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8.75, 2.75, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8.75, 7.25), [CodepadSegment]::Line(13.25, 7.25), [CodepadSegment]::Arc(13.25, 8.75, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8.75, 8.75), [CodepadSegment]::Line(8.75, 13.25), [CodepadSegment]::Arc(7.25, 13.25, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(7.25, 8.75), [CodepadSegment]::Line(2.75, 8.75), [CodepadSegment]::Arc(2.75, 7.25, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(7.25, 7.25), [CodepadSegment]::Line(7.25, 2.75), [CodepadSegment]::Arc(8, 2, 0.75, 0.75, 0, $False, $True)))))))
+        $icons['back'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(13.5, 7.25, $true, [CodepadSegment[]]@([CodepadSegment]::Line(4.86, 7.25), [CodepadSegment]::Line(8.83, 3.28), [CodepadSegment]::Arc(7.77, 2.2199999999999998, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(2.5199999999999996, 7.47), [CodepadSegment]::Arc(2.5199999999999996, 8.53, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(7.77, 13.78), [CodepadSegment]::Arc(8.83, 12.719999999999999, 0.75, 0.75, 0, $True, $False), [CodepadSegment]::Line(4.86, 8.75), [CodepadSegment]::Line(13.5, 8.75), [CodepadSegment]::Arc(13.5, 7.25, 0.75, 0.75, 0, $False, $False)))))))
+        $icons['gear'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(7.07, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(6.09, 1.8, 1, 1, 0, $False, $False), [CodepadSegment]::Line(5.82, 3.14), [CodepadSegment]::Arc(4.54, 3.67, 5.03, 5.03, 0, $False, $False), [CodepadSegment]::Line(3.31, 3.05), [CodepadSegment]::Arc(2.0700000000000003, 3.36, 1, 1, 0, $False, $False), [CodepadSegment]::Line(1.13, 5.01), [CodepadSegment]::Arc(1.2799999999999998, 6.279999999999999, 1, 1, 0, $False, $False), [CodepadSegment]::Line(2.32, 7.159999999999999), [CodepadSegment]::Cubic(2.28, 7.4399999999999995, 2.25, 7.719999999999999, 2.25, 7.999999999999999), [CodepadSegment]::Cubic(2.25, 8.28, 2.28, 8.559999999999999, 2.32, 8.84), [CodepadSegment]::Line(1.2799999999999998, 9.72), [CodepadSegment]::Arc(1.13, 10.99, 1, 1, 0, $False, $False), [CodepadSegment]::Line(2.37, 12.64), [CodepadSegment]::Arc(3.6100000000000003, 12.950000000000001, 1, 1, 0, $False, $False), [CodepadSegment]::Line(4.84, 12.330000000000002), [CodepadSegment]::Cubic(5.24, 12.560000000000002, 5.67, 12.740000000000002, 6.12, 12.860000000000001), [CodepadSegment]::Line(6.390000000000001, 14.200000000000001), [CodepadSegment]::Arc(7.370000000000001, 15.000000000000002, 1, 1, 0, $False, $False), [CodepadSegment]::Line(9.430000000000001, 15.000000000000002), [CodepadSegment]::Arc(10.410000000000002, 14.200000000000001, 1, 1, 0, $False, $False), [CodepadSegment]::Line(10.680000000000001, 12.860000000000001), [CodepadSegment]::Cubic(11.13, 12.740000000000002, 11.560000000000002, 12.56, 11.96, 12.330000000000002), [CodepadSegment]::Line(13.190000000000001, 12.950000000000001), [CodepadSegment]::Arc(14.430000000000001, 12.64, 1, 1, 0, $False, $False), [CodepadSegment]::Line(15.670000000000002, 10.99), [CodepadSegment]::Arc(15.520000000000001, 9.72, 1, 1, 0, $False, $False), [CodepadSegment]::Line(14.48, 8.84), [CodepadSegment]::Cubic(14.52, 8.56, 14.55, 8.28, 14.55, 8), [CodepadSegment]::Cubic(14.55, 7.720000000000001, 14.520000000000001, 7.4399999999999995, 14.48, 7.16), [CodepadSegment]::Line(15.52, 6.28), [CodepadSegment]::Arc(15.67, 5.01, 1, 1, 0, $False, $False), [CodepadSegment]::Line(13.87, 3.36), [CodepadSegment]::Arc(12.629999999999999, 3.05, 1, 1, 0, $False, $False), [CodepadSegment]::Line(11.399999999999999, 3.67), [CodepadSegment]::Arc(10.12, 3.1399999999999997, 5.03, 5.03, 0, $False, $False), [CodepadSegment]::Line(9.85, 1.7999999999999996), [CodepadSegment]::Arc(8.87, 0.9999999999999996, 1, 1, 0, $False, $False), [CodepadSegment]::Line(7.07, 0.9999999999999996))),
+                [CodepadFigure]::new(8, 5.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 10.5, 2.5, 2.5, 0, $True, $True), [CodepadSegment]::Arc(8, 5.5, 2.5, 2.5, 0, $False, $True)))))))
+        $icons['megaphone'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(13, 2.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(11.94, 1.8199999999999998, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(4.62, 5.08), [CodepadSegment]::Arc(2, 7.75, 2.75, 2.75, 0, $False, $False), [CodepadSegment]::Line(2, 8.25), [CodepadSegment]::Cubic(2, 9.45, 2.7800000000000002, 10.47, 3.88, 10.83), [CodepadSegment]::Line(3.25, 13.030000000000001), [CodepadSegment]::Arc(4.2, 13.96, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(7.07, 13), [CodepadSegment]::Line(7.550000000000001, 12.84), [CodepadSegment]::Arc(8.020000000000001, 12.39, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(8.650000000000002, 10.5), [CodepadSegment]::Line(11.940000000000001, 10.5), [CodepadSegment]::Line(12.000000000000002, 10.51), [CodepadSegment]::Arc(12.800000000000002, 9.85, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(13.000000000000002, 8.459999999999999), [CodepadSegment]::Arc(15, 5.5, 2.99, 2.99, 0, $False, $False), [CodepadSegment]::Line(15, 5), [CodepadSegment]::Arc(13, 2.5, 2.5, 2.5, 0, $False, $False))),
+                [CodepadFigure]::new(14, 5.5, $true, [CodepadSegment[]]@([CodepadSegment]::Cubic(14, 6.33, 13.33, 7, 12.5, 7), [CodepadSegment]::Line(12, 7), [CodepadSegment]::Line(12, 4), [CodepadSegment]::Line(12.5, 4), [CodepadSegment]::Cubic(13.33, 4, 14, 4.67, 14, 5.5)))))))
+        $icons['check'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(13.78, 4.22, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(13.78, 5.279999999999999, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(6.529999999999999, 12.53), [CodepadSegment]::Arc(5.469999999999999, 12.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(2.22, 9.28), [CodepadSegment]::Arc(3.2800000000000002, 8.219999999999999, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(6, 10.94), [CodepadSegment]::Line(12.719999999999999, 4.22), [CodepadSegment]::Arc(13.78, 4.22, 0.75, 0.75, 0, $False, $True)))))))
+        $icons['chevronDown'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(3.2, 5.2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(4.26, 5.2, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8, 8.94), [CodepadSegment]::Line(11.74, 5.199999999999999), [CodepadSegment]::Arc(12.8, 6.26, 0.75, 0.75, 0, $True, $True), [CodepadSegment]::Line(8.530000000000001, 10.53), [CodepadSegment]::Arc(7.470000000000001, 10.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(3.2, 6.26), [CodepadSegment]::Arc(3.2, 5.199999999999999, 0.75, 0.75, 0, $False, $True)))))))
+        $icons['chevronRight'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(5.2, 3.2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(6.26, 3.2, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(10.53, 7.47), [CodepadSegment]::Arc(10.53, 8.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(6.26, 12.799999999999999), [CodepadSegment]::Arc(5.199999999999999, 11.739999999999998, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8.94, 8), [CodepadSegment]::Line(5.2, 4.26), [CodepadSegment]::Arc(5.2, 3.1999999999999997, 0.75, 0.75, 0, $False, $True)))))))
+        $icons['theme'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(8, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 15, 7, 7, 0, $True, $False), [CodepadSegment]::Arc(8, 1, 7, 7, 0, $False, $False))),
+                [CodepadFigure]::new(8, 2.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 13.5, 5.5, 5.5, 0, $True, $True), [CodepadSegment]::Arc(8, 2.5, 5.5, 5.5, 0, $False, $True))),
+                [CodepadFigure]::new(7.25, 4.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(7.25, 8.5), [CodepadSegment]::Cubic(7.25, 8.7, 7.33, 8.89, 7.47, 9.03), [CodepadSegment]::Line(9.969999999999999, 11.53), [CodepadSegment]::Line(11.03, 10.469999999999999), [CodepadSegment]::Line(8.75, 8.19), [CodepadSegment]::Line(8.75, 4.5), [CodepadSegment]::Line(7.25, 4.5)))))))
+        $icons['font'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(3.5, 13, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5.3, 13), [CodepadSegment]::Line(6.4, 10), [CodepadSegment]::Line(9.600000000000001, 10), [CodepadSegment]::Line(10.700000000000001, 13), [CodepadSegment]::Line(12.500000000000002, 13), [CodepadSegment]::Line(8.8, 2.5), [CodepadSegment]::Line(7.2, 2.5), [CodepadSegment]::Line(3.5, 13))),
+                [CodepadFigure]::new(6.9, 8.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(8, 5.3), [CodepadSegment]::Line(9.1, 8.5), [CodepadSegment]::Line(6.9, 8.5)))))))
+        $icons['wordWrap'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(2, 3.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(14, 3.5), [CodepadSegment]::Line(14, 5), [CodepadSegment]::Line(2, 5), [CodepadSegment]::Line(2, 3.5))),
+                [CodepadFigure]::new(2, 7.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(11, 7.5), [CodepadSegment]::Arc(11, 12.5, 2.5, 2.5, 0, $True, $True), [CodepadSegment]::Line(8.5, 12.5), [CodepadSegment]::Line(8.5, 11), [CodepadSegment]::Line(11, 11), [CodepadSegment]::Arc(11, 9, 1, 1, 0, $True, $False), [CodepadSegment]::Line(2, 9), [CodepadSegment]::Line(2, 7.5))),
+                [CodepadFigure]::new(2, 11.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(6.5, 11.5), [CodepadSegment]::Line(6.5, 13), [CodepadSegment]::Line(2, 13), [CodepadSegment]::Line(2, 11.5))))),
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(8, 10.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5.5, 12.5), [CodepadSegment]::Line(8, 14.5), [CodepadSegment]::Line(8, 10.5)))))))
+        $icons['formatting'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(12.8, 1.2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(11.4, 1.2, 1, 1, 0, $False, $False), [CodepadSegment]::Line(7.5, 5.1), [CodepadSegment]::Line(10.9, 8.5), [CodepadSegment]::Line(14.8, 4.6), [CodepadSegment]::Arc(14.8, 3.1999999999999997, 1, 1, 0, $False, $False), [CodepadSegment]::Line(12.8, 1.1999999999999997))),
+                [CodepadFigure]::new(6.8, 5.8, $true, [CodepadSegment[]]@([CodepadSegment]::Line(2.2, 10.4), [CodepadSegment]::Cubic(2, 10.6, 1.9000000000000001, 10.9, 1.9000000000000001, 11.200000000000001), [CodepadSegment]::Line(1.9000000000000001, 13.5), [CodepadSegment]::Cubic(1.9000000000000001, 13.8, 2.1, 14, 2.4000000000000004, 14), [CodepadSegment]::Line(4.7, 14), [CodepadSegment]::Cubic(5, 14, 5.3, 13.9, 5.5, 13.7), [CodepadSegment]::Line(10.1, 9.1), [CodepadSegment]::Line(6.8999999999999995, 5.8)))))))
+        $icons['openFiles'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(3, 2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(1, 4, 2, 2, 0, $False, $False), [CodepadSegment]::Line(1, 12), [CodepadSegment]::Arc(3, 14, 2, 2, 0, $False, $False), [CodepadSegment]::Line(11, 14), [CodepadSegment]::Arc(13, 12, 2, 2, 0, $False, $False), [CodepadSegment]::Line(13, 9.5), [CodepadSegment]::Line(11.5, 9.5), [CodepadSegment]::Line(11.5, 12), [CodepadSegment]::Arc(11, 12.5, 0.5, 0.5, 0, $False, $True), [CodepadSegment]::Line(3, 12.5), [CodepadSegment]::Arc(2.5, 12, 0.5, 0.5, 0, $False, $True), [CodepadSegment]::Line(2.5, 4), [CodepadSegment]::Arc(3, 3.5, 0.5, 0.5, 0, $False, $True), [CodepadSegment]::Line(5.5, 3.5), [CodepadSegment]::Line(5.5, 2), [CodepadSegment]::Line(3, 2))),
+                [CodepadFigure]::new(10, 2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(10, 3.5), [CodepadSegment]::Line(12.44, 3.5), [CodepadSegment]::Line(6.72, 9.22), [CodepadSegment]::Line(7.779999999999999, 10.280000000000001), [CodepadSegment]::Line(13.5, 4.56), [CodepadSegment]::Line(13.5, 7), [CodepadSegment]::Line(15, 7), [CodepadSegment]::Line(15, 2), [CodepadSegment]::Line(10, 2)))))))
+        $icons['tabsApp'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(2, 3, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(1, 4, 1, 1, 0, $False, $False), [CodepadSegment]::Line(1, 12), [CodepadSegment]::Arc(2, 13, 1, 1, 0, $False, $False), [CodepadSegment]::Line(14, 13), [CodepadSegment]::Arc(15, 12, 1, 1, 0, $False, $False), [CodepadSegment]::Line(15, 4), [CodepadSegment]::Arc(14, 3, 1, 1, 0, $False, $False), [CodepadSegment]::Line(2, 3))),
+                [CodepadFigure]::new(2, 4.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(14, 4.5), [CodepadSegment]::Line(14, 5.5), [CodepadSegment]::Line(2, 5.5), [CodepadSegment]::Line(2, 4.5))),
+                [CodepadFigure]::new(2, 7, $true, [CodepadSegment[]]@([CodepadSegment]::Line(14, 7), [CodepadSegment]::Line(14, 13), [CodepadSegment]::Line(2, 13), [CodepadSegment]::Line(2, 7)))))))
+        $icons['recentFiles'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(8, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 15, 7, 7, 0, $True, $False), [CodepadSegment]::Arc(8, 1, 7, 7, 0, $False, $False))),
+                [CodepadFigure]::new(8, 2.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 13.5, 5.5, 5.5, 0, $True, $True), [CodepadSegment]::Arc(8, 2.5, 5.5, 5.5, 0, $False, $True))),
+                [CodepadFigure]::new(7.25, 4.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(7.25, 8.5), [CodepadSegment]::Cubic(7.25, 8.7, 7.33, 8.89, 7.47, 9.03), [CodepadSegment]::Line(9.969999999999999, 11.53), [CodepadSegment]::Line(11.03, 10.469999999999999), [CodepadSegment]::Line(8.75, 8.19), [CodepadSegment]::Line(8.75, 4.5), [CodepadSegment]::Line(7.25, 4.5)))))))
+        $icons['spellCheck'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(2.5, 9, $true, [CodepadSegment[]]@([CodepadSegment]::Line(3.6, 9), [CodepadSegment]::Line(4.2, 7.2), [CodepadSegment]::Line(6.2, 7.2), [CodepadSegment]::Line(6.8, 9), [CodepadSegment]::Line(7.9, 9), [CodepadSegment]::Line(5.6, 2.5), [CodepadSegment]::Line(4.3, 2.5), [CodepadSegment]::Line(2.5, 9))),
+                [CodepadFigure]::new(4.5, 6.3, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5.2, 4.199999999999999), [CodepadSegment]::Line(5.9, 6.299999999999999), [CodepadSegment]::Line(4.5, 6.299999999999999))),
+                [CodepadFigure]::new(10.7, 9, $true, [CodepadSegment[]]@([CodepadSegment]::Line(12.299999999999999, 9), [CodepadSegment]::Cubic(13.399999999999999, 9, 14.1, 8.3, 14.1, 7.3), [CodepadSegment]::Cubic(14.1, 6.7, 13.799999999999999, 6.199999999999999, 13.2, 6), [CodepadSegment]::Cubic(13.6, 5.8, 13.899999999999999, 5.4, 13.899999999999999, 4.8), [CodepadSegment]::Cubic(13.899999999999999, 3.9, 13.2, 3.1999999999999997, 12.2, 3.1999999999999997), [CodepadSegment]::Line(10.7, 3.1999999999999997), [CodepadSegment]::Line(10.7, 9))),
+                [CodepadFigure]::new(11.7, 3.4000000000000004, $true, [CodepadSegment[]]@([CodepadSegment]::Line(12.299999999999999, 3.4000000000000004), [CodepadSegment]::Cubic(12.7, 3.4000000000000004, 12.999999999999998, 3.7, 12.999999999999998, 4.1000000000000005), [CodepadSegment]::Cubic(12.999999999999998, 4.500000000000001, 12.699999999999998, 4.800000000000001, 12.299999999999999, 4.800000000000001), [CodepadSegment]::Line(11.7, 4.800000000000001), [CodepadSegment]::Line(11.7, 3.4))),
+                [CodepadFigure]::new(11.7, 5.7, $true, [CodepadSegment[]]@([CodepadSegment]::Line(12.399999999999999, 5.7), [CodepadSegment]::Cubic(12.899999999999999, 5.7, 13.2, 6, 13.2, 6.5), [CodepadSegment]::Cubic(13.2, 7, 12.899999999999999, 7.3, 12.399999999999999, 7.3), [CodepadSegment]::Line(11.7, 7.3), [CodepadSegment]::Line(11.7, 5.7))),
+                [CodepadFigure]::new(10.8, 11.2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(8.200000000000001, 13.799999999999999), [CodepadSegment]::Line(7.100000000000001, 12.7), [CodepadSegment]::Line(6.400000000000001, 13.399999999999999), [CodepadSegment]::Line(8.200000000000001, 15.2), [CodepadSegment]::Line(11.5, 11.899999999999999), [CodepadSegment]::Line(10.8, 11.2)))))))
+        $icons['search'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(11.74, 10.68, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(10.68, 11.74, 6, 6, 0, $True, $False), [CodepadSegment]::Line(14.15, 15.21), [CodepadSegment]::Arc(15.21, 14.15, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(11.74, 10.68))),
+                [CodepadFigure]::new(11, 6.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(2, 6.5, 4.5, 4.5, 0, $True, $True), [CodepadSegment]::Arc(11, 6.5, 4.5, 4.5, 0, $False, $True)))))))
+        $icons['arrowUp'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(8, 3.2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(12.27, 7.47), [CodepadSegment]::Arc(11.209999999999999, 8.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8, 5.31), [CodepadSegment]::Line(4.79, 8.53), [CodepadSegment]::Arc(3.73, 7.469999999999999, 0.75, 0.75, 0, $True, $True), [CodepadSegment]::Line(8, 3.2)))))))
+        $icons['arrowDown'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(8, 12.8, $true, [CodepadSegment[]]@([CodepadSegment]::Line(3.73, 8.53), [CodepadSegment]::Arc(4.79, 7.469999999999999, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8, 10.69), [CodepadSegment]::Line(11.21, 7.469999999999999), [CodepadSegment]::Arc(12.270000000000001, 8.53, 0.75, 0.75, 0, $True, $True), [CodepadSegment]::Line(8, 12.8)))))))
+        $icons['caseSensitive'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(3.2, 11.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(4.5, 11.5), [CodepadSegment]::Line(5.3, 9.3), [CodepadSegment]::Line(7.699999999999999, 9.3), [CodepadSegment]::Line(8.5, 11.5), [CodepadSegment]::Line(9.8, 11.5), [CodepadSegment]::Line(6.8, 3.5), [CodepadSegment]::Line(5.2, 3.5), [CodepadSegment]::Line(3.2, 11.5))),
+                [CodepadFigure]::new(5.7, 8.2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(6.5, 5.8999999999999995), [CodepadSegment]::Line(7.3, 8.2), [CodepadSegment]::Line(5.7, 8.2))),
+                [CodepadFigure]::new(12.5, 11.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(13.7, 11.5), [CodepadSegment]::Line(13.7, 7), [CodepadSegment]::Cubic(13.7, 6.1, 13.1, 5.5, 12.2, 5.5), [CodepadSegment]::Cubic(11.299999999999999, 5.5, 10.7, 6.1, 10.7, 7), [CodepadSegment]::Line(10.7, 11.5), [CodepadSegment]::Line(11.899999999999999, 11.5), [CodepadSegment]::Line(11.899999999999999, 10.4), [CodepadSegment]::Cubic(12.099999999999998, 10.8, 12.499999999999998, 11, 12.899999999999999, 11), [CodepadSegment]::Cubic(13.599999999999998, 11, 13.999999999999998, 10.6, 13.999999999999998, 9.9), [CodepadSegment]::Line(13.999999999999998, 7.5), [CodepadSegment]::Line(12.499999999999998, 7.5), [CodepadSegment]::Line(12.499999999999998, 9.9), [CodepadSegment]::Cubic(12.499999999999998, 10.200000000000001, 12.699999999999998, 10.4, 12.999999999999998, 10.4), [CodepadSegment]::Cubic(13.299999999999999, 10.4, 13.499999999999998, 10.200000000000001, 13.499999999999998, 9.9), [CodepadSegment]::Line(13.499999999999998, 8.5), [CodepadSegment]::Line(12.299999999999999, 8.5), [CodepadSegment]::Line(12.299999999999999, 7), [CodepadSegment]::Cubic(12.299999999999999, 6.7, 12.499999999999998, 6.5, 12.799999999999999, 6.5), [CodepadSegment]::Cubic(13.1, 6.5, 13.299999999999999, 6.7, 13.299999999999999, 7), [CodepadSegment]::Line(13.299999999999999, 11.5)))))))
+        $icons['wrapAround'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
+            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
+                [CodepadFigure]::new(2.5, 8.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(4.1, 4.6, 5.5, 5.5, 0, $True, $False), [CodepadSegment]::Line(2, 4.6), [CodepadSegment]::Line(2, 3), [CodepadSegment]::Line(6, 3), [CodepadSegment]::Line(6, 7), [CodepadSegment]::Line(4.5, 7), [CodepadSegment]::Line(4.5, 5.5), [CodepadSegment]::Arc(3.3, 8.3, 4, 4, 0, $True, $True), [CodepadSegment]::Line(2, 8.3), [CodepadSegment]::Line(2, 8.5)))))))
         return $icons
     }
 }
@@ -2340,17 +2355,17 @@ class NotepadIcons {
 # Direct2D and DirectWrite through their COM interfaces: slots checked against Windows SDK 10.0.26100.0. Each COM
 # method is a pointer stub called with the slot's address and the object; each export is a library import. Every COM
 # object and temporary allocation has an explicit owner.
-class NotepadSpellingSpan {
+class CodepadSpellingSpan {
     [uint]$Start
     [uint]$Length
-    NotepadSpellingSpan([uint]$Start,[uint]$Length){$this.Start=$Start;$this.Length=$Length}
+    CodepadSpellingSpan([uint]$Start,[uint]$Length){$this.Start=$Start;$this.Length=$Length}
 }
 
-class NotepadGraphics {
+class CodepadGraphics {
     hidden [IntPtr]$scratch
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$brushes = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$formats = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
-    hidden [Collections.Generic.Dictionary[NotepadShape,IntPtr]]$geometries = [Collections.Generic.Dictionary[NotepadShape,IntPtr]]::new()
+    hidden [Collections.Generic.Dictionary[CodepadShape,IntPtr]]$geometries = [Collections.Generic.Dictionary[CodepadShape,IntPtr]]::new()
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$bitmaps = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$gradientBrushes = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
     hidden [Collections.Generic.HashSet[IntPtr]]$layouts = [Collections.Generic.HashSet[IntPtr]]::new()
@@ -2489,7 +2504,7 @@ class NotepadGraphics {
         return [Runtime.InteropServices.Marshal]::ReadIntPtr([Runtime.InteropServices.Marshal]::ReadIntPtr($object), $slot * [IntPtr]::Size)
     }
     hidden static [void] ReleaseCom([IntPtr]$object) {
-        if ($object -ne [IntPtr]::Zero) { $null = [NotepadGraphics]::Release([NotepadGraphics]::Slot($object, 2), $object) }
+        if ($object -ne [IntPtr]::Zero) { $null = [CodepadGraphics]::Release([CodepadGraphics]::Slot($object, 2), $object) }
     }
     hidden static [void] Check([int]$Result) {
         if ($Result -lt 0) { throw ('Native graphics HRESULT 0x{0:X8}' -f ($Result -band 0xffffffffL)) }
@@ -2505,15 +2520,15 @@ class NotepadGraphics {
         [Runtime.InteropServices.Marshal]::Copy(([Guid]$Value).ToByteArray(), 0, [IntPtr]::Add($this.scratch, $Offset), 16)
     }
 
-    NotepadGraphics([IntPtr]$Hwnd, [int]$Width, [int]$Height, [single]$Dpi) {
+    CodepadGraphics([IntPtr]$Hwnd, [int]$Width, [int]$Height, [single]$Dpi) {
         $this.scratch = [Runtime.InteropServices.Marshal]::AllocHGlobal(4096)
         for ($i = 0; $i -lt 4096; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
         $out = [IntPtr]::Add($this.scratch, 32)
         $this.Guid('06152247-6f50-465a-9245-118bfd3b6007', 0)
-        [NotepadGraphics]::Check([NotepadGraphics]::D2D1CreateFactory(0, $this.scratch, [IntPtr]::Zero, $out))
+        [CodepadGraphics]::Check([CodepadGraphics]::D2D1CreateFactory(0, $this.scratch, [IntPtr]::Zero, $out))
         $this.factory = [Runtime.InteropServices.Marshal]::ReadIntPtr($out)
         $this.Guid('b859ee5a-d838-4b5b-a2e8-1adc7d93db48', 0)
-        [NotepadGraphics]::Check([NotepadGraphics]::DWriteCreateFactory(0, $this.scratch, $out))
+        [CodepadGraphics]::Check([CodepadGraphics]::DWriteCreateFactory(0, $this.scratch, $out))
         $this.writeFactory = [Runtime.InteropServices.Marshal]::ReadIntPtr($out)
         $this.CreateTarget($Hwnd,$Width,$Height,$Dpi)
     }
@@ -2529,10 +2544,10 @@ class NotepadGraphics {
         [Runtime.InteropServices.Marshal]::WriteIntPtr($this.scratch, 32, $Hwnd)
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 40, $Width)
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 44, $Height)
-        [NotepadGraphics]::Check([NotepadGraphics]::CreateHwndRenderTarget([NotepadGraphics]::Slot($this.factory, 14), $this.factory, $this.scratch, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 64)))
+        [CodepadGraphics]::Check([CodepadGraphics]::CreateHwndRenderTarget([CodepadGraphics]::Slot($this.factory, 14), $this.factory, $this.scratch, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 64)))
         $this.target = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 64)
         # Grayscale text AA matches CSS antialiased more closely than ClearType.
-        [NotepadGraphics]::SetTextAntialiasMode([NotepadGraphics]::Slot($this.target, 34), $this.target, 2)
+        [CodepadGraphics]::SetTextAntialiasMode([CodepadGraphics]::Slot($this.target, 34), $this.target, 2)
     }
 
     hidden [IntPtr] Brush([string]$Color) {
@@ -2561,7 +2576,7 @@ class NotepadGraphics {
         }
         elseif ($Color -eq 'transparent') { $rgba[3] = 0 }
         $this.Floats($rgba)
-        [NotepadGraphics]::Check([NotepadGraphics]::CreateSolidColorBrush([NotepadGraphics]::Slot($this.target, 8), $this.target, $this.scratch, [IntPtr]::Zero, [IntPtr]::Add($this.scratch, 32)))
+        [CodepadGraphics]::Check([CodepadGraphics]::CreateSolidColorBrush([CodepadGraphics]::Slot($this.target, 8), $this.target, $this.scratch, [IntPtr]::Zero, [IntPtr]::Add($this.scratch, 32)))
         $brush = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 32)
         $this.brushes[$Color] = $brush
         return $brush
@@ -2569,49 +2584,49 @@ class NotepadGraphics {
 
     [void] Begin([string]$Color) { $this.Begin($Color, 1) }
     [void] Begin([string]$Color, [single]$Opacity) {
-        [NotepadGraphics]::BeginDraw([NotepadGraphics]::Slot($this.target, 48), $this.target)
+        [CodepadGraphics]::BeginDraw([CodepadGraphics]::Slot($this.target, 48), $this.target)
         # Clear requires a color pointer; brushes are not interchangeable.
         $null = $this.Brush($Color)
         $hex = $Color.TrimStart('#')
         $this.Floats([single[]]@(([Convert]::ToInt32($hex.Substring(0, 2), 16) / 255.0), ([Convert]::ToInt32($hex.Substring(2, 2), 16) / 255.0), ([Convert]::ToInt32($hex.Substring(4, 2), 16) / 255.0), $Opacity))
-        [NotepadGraphics]::Clear([NotepadGraphics]::Slot($this.target, 47), $this.target, $this.scratch)
+        [CodepadGraphics]::Clear([CodepadGraphics]::Slot($this.target, 47), $this.target, $this.scratch)
     }
     static [bool] TargetSucceeded([int]$Status) {
         if($Status -eq -2003238900){return $false} # D2DERR_RECREATE_TARGET, 0x8899000C
-        [NotepadGraphics]::Check($Status)
+        [CodepadGraphics]::Check($Status)
         return $true
     }
 
     [bool]$TargetLost
     [void] End() {
-        $this.TargetLost=![NotepadGraphics]::TargetSucceeded([NotepadGraphics]::EndDraw([NotepadGraphics]::Slot($this.target, 49), $this.target, [IntPtr]::Zero, [IntPtr]::Zero))
+        $this.TargetLost=![CodepadGraphics]::TargetSucceeded([CodepadGraphics]::EndDraw([CodepadGraphics]::Slot($this.target, 49), $this.target, [IntPtr]::Zero, [IntPtr]::Zero))
         if($this.TargetLost){return}
         # Drop cache references after submission; layouts retain brushes used for drawing effects.
         if($this.brushes.Count -gt 256){
-            foreach($brush in $this.brushes.Values){[NotepadGraphics]::ReleaseCom($brush)}
+            foreach($brush in $this.brushes.Values){[CodepadGraphics]::ReleaseCom($brush)}
             $this.brushes.Clear()
         }
         if($this.bitmaps.Count -gt 64){
-            foreach($bitmap in $this.bitmaps.Values){[NotepadGraphics]::ReleaseCom($bitmap)}
+            foreach($bitmap in $this.bitmaps.Values){[CodepadGraphics]::ReleaseCom($bitmap)}
             $this.bitmaps.Clear()
         }
         if($this.gradientBrushes.Count -gt 64){
-            foreach($brush in $this.gradientBrushes.Values){[NotepadGraphics]::ReleaseCom($brush)}
+            foreach($brush in $this.gradientBrushes.Values){[CodepadGraphics]::ReleaseCom($brush)}
             $this.gradientBrushes.Clear()
         }
     }
 
     [void] RecreateTarget([IntPtr]$Hwnd,[int]$Width,[int]$Height,[single]$Dpi) {
         # Drawing effects on DirectWrite layouts retain brushes from the old target.
-        foreach($layout in $this.layouts){[NotepadGraphics]::ReleaseCom($layout)}
+        foreach($layout in $this.layouts){[CodepadGraphics]::ReleaseCom($layout)}
         $this.layouts.Clear()
-        foreach($bitmap in $this.bitmaps.Values){[NotepadGraphics]::ReleaseCom($bitmap)}
+        foreach($bitmap in $this.bitmaps.Values){[CodepadGraphics]::ReleaseCom($bitmap)}
         $this.bitmaps.Clear()
-        foreach($brush in $this.gradientBrushes.Values){[NotepadGraphics]::ReleaseCom($brush)}
+        foreach($brush in $this.gradientBrushes.Values){[CodepadGraphics]::ReleaseCom($brush)}
         $this.gradientBrushes.Clear()
-        foreach($brush in $this.brushes.Values){[NotepadGraphics]::ReleaseCom($brush)}
+        foreach($brush in $this.brushes.Values){[CodepadGraphics]::ReleaseCom($brush)}
         $this.brushes.Clear()
-        [NotepadGraphics]::ReleaseCom($this.target)
+        [CodepadGraphics]::ReleaseCom($this.target)
         $this.target=[IntPtr]::Zero
         $this.CreateTarget($Hwnd,$Width,$Height,$Dpi)
     }
@@ -2619,9 +2634,9 @@ class NotepadGraphics {
     [void] Resize([int]$Width, [int]$Height, [single]$Dpi) {
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 0, [Math]::Max(1, $Width))
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 4, [Math]::Max(1, $Height))
-        $this.TargetLost=![NotepadGraphics]::TargetSucceeded([NotepadGraphics]::ResizeTarget([NotepadGraphics]::Slot($this.target, 58), $this.target, $this.scratch))
+        $this.TargetLost=![CodepadGraphics]::TargetSucceeded([CodepadGraphics]::ResizeTarget([CodepadGraphics]::Slot($this.target, 58), $this.target, $this.scratch))
         if($this.TargetLost){return}
-        [NotepadGraphics]::SetDpi([NotepadGraphics]::Slot($this.target, 51), $this.target, $Dpi, $Dpi)
+        [CodepadGraphics]::SetDpi([CodepadGraphics]::Slot($this.target, 51), $this.target, $Dpi, $Dpi)
     }
     [void] Fill([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color) { $this.Fill($X, $Y, $W, $H, $Color, 0) }
     [void] Fill([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color, [single]$Radius) {
@@ -2629,8 +2644,8 @@ class NotepadGraphics {
         if (-not $this.curved -and $Radius -lt 9) { $Radius = 0 }
         $brush = $this.Brush($Color)
         $this.Floats([single[]]@($X, $Y, ($X + $W), ($Y + $H), $Radius, $Radius))
-        if ($Radius -gt 0) { [NotepadGraphics]::FillRoundedRectangle([NotepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $brush) }
-        else { [NotepadGraphics]::FillRectangle([NotepadGraphics]::Slot($this.target, 17), $this.target, $this.scratch, $brush) }
+        if ($Radius -gt 0) { [CodepadGraphics]::FillRoundedRectangle([CodepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $brush) }
+        else { [CodepadGraphics]::FillRectangle([CodepadGraphics]::Slot($this.target, 17), $this.target, $this.scratch, $brush) }
     }
     [void] Stroke([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color) { $this.Stroke($X, $Y, $W, $H, $Color, 0, 1) }
     [void] Stroke([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color, [single]$Radius) { $this.Stroke($X, $Y, $W, $H, $Color, $Radius, 1) }
@@ -2638,14 +2653,14 @@ class NotepadGraphics {
         if (-not $this.curved -and $Radius -lt 9) { $Radius = 0 }
         $brush = $this.Brush($Color)
         $this.Floats([single[]]@(($X + $Thickness / 2), ($Y + $Thickness / 2), ($X + $W - $Thickness / 2), ($Y + $H - $Thickness / 2), $Radius, $Radius))
-        if ($Radius -gt 0) { [NotepadGraphics]::DrawRoundedRectangle([NotepadGraphics]::Slot($this.target, 18), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
-        else { [NotepadGraphics]::DrawRectangle([NotepadGraphics]::Slot($this.target, 16), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
+        if ($Radius -gt 0) { [CodepadGraphics]::DrawRoundedRectangle([CodepadGraphics]::Slot($this.target, 18), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
+        else { [CodepadGraphics]::DrawRectangle([CodepadGraphics]::Slot($this.target, 16), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
     }
     [void] Clip([single]$X, [single]$Y, [single]$W, [single]$H) {
         $this.Floats([single[]]@($X, $Y, ($X + $W), ($Y + $H)))
-        [NotepadGraphics]::PushAxisAlignedClip([NotepadGraphics]::Slot($this.target, 45), $this.target, $this.scratch, 0)
+        [CodepadGraphics]::PushAxisAlignedClip([CodepadGraphics]::Slot($this.target, 45), $this.target, $this.scratch, 0)
     }
-    [void] Unclip() { [NotepadGraphics]::PopAxisAlignedClip([NotepadGraphics]::Slot($this.target, 46), $this.target) }
+    [void] Unclip() { [CodepadGraphics]::PopAxisAlignedClip([CodepadGraphics]::Slot($this.target, 46), $this.target) }
     [void] FourCorner([single]$X, [single]$Y, [single]$W, [single]$H, [string[]]$Colors) { $this.FourCorner($X, $Y, $W, $H, $Colors, 1) }
     [void] FourCorner([single]$X, [single]$Y, [single]$W, [single]$H, [string[]]$Colors, [single]$Opacity) {
         if ($W -le 0 -or $H -le 0) { return }
@@ -2662,17 +2677,17 @@ class NotepadGraphics {
             }
             [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $this.scratch, 16)
             [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 32, 87); [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 36, 1); $this.Floats([single[]]@(96, 96), 40)
-            [NotepadGraphics]::Check([NotepadGraphics]::CreateBitmap([NotepadGraphics]::Slot($this.target, 4), $this.target, [ulong]8589934594, $this.scratch, [uint]8, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 56)))
+            [CodepadGraphics]::Check([CodepadGraphics]::CreateBitmap([CodepadGraphics]::Slot($this.target, 4), $this.target, [ulong]8589934594, $this.scratch, [uint]8, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 56)))
             $this.bitmaps[$key] = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 56)
         }
         $this.Floats([single[]]@($X, $Y, ($X + $W), ($Y + $H)), 64); $this.Floats([single[]]@(0.5, 0.5, 1.5, 1.5), 80)
-        [NotepadGraphics]::DrawBitmap([NotepadGraphics]::Slot($this.target, 26), $this.target, $this.bitmaps[$key], [IntPtr]::Add($this.scratch, 64), [single]1, 1, [IntPtr]::Add($this.scratch, 80))
+        [CodepadGraphics]::DrawBitmap([CodepadGraphics]::Slot($this.target, 26), $this.target, $this.bitmaps[$key], [IntPtr]::Add($this.scratch, 64), [single]1, 1, [IntPtr]::Add($this.scratch, 80))
     }
     hidden [void] EnsureWicFactory() {
         if ($this.wicFactory -ne [IntPtr]::Zero) { return }
         $this.Guid('cacaf262-9370-4615-a13b-9f5539da4c0a', 0)
         $this.Guid('ec5ec8a9-c395-4314-9c77-54d7a935ff70', 16)
-        [NotepadGraphics]::Check([NotepadGraphics]::CoCreateInstance($this.scratch, [IntPtr]::Zero, [uint]1, [IntPtr]::Add($this.scratch, 16), [IntPtr]::Add($this.scratch, 40)))
+        [CodepadGraphics]::Check([CodepadGraphics]::CoCreateInstance($this.scratch, [IntPtr]::Zero, [uint]1, [IntPtr]::Add($this.scratch, 16), [IntPtr]::Add($this.scratch, 40)))
         $this.wicFactory = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 40)
     }
     [bool] OpenSpelling([string]$Language) {
@@ -2684,68 +2699,68 @@ class NotepadGraphics {
             $this.Guid('7ab36653-1796-484b-bdfa-e74f1db7c1dc',0)
             $this.Guid('8e018a9d-2415-4677-bf08-794ea61f94bb',16)
             $out=[IntPtr]::Add($this.scratch,32)
-            [NotepadGraphics]::Check([NotepadGraphics]::CoCreateInstance($this.scratch,[IntPtr]::Zero,[uint]1,[IntPtr]::Add($this.scratch,16),$out))
+            [CodepadGraphics]::Check([CodepadGraphics]::CoCreateInstance($this.scratch,[IntPtr]::Zero,[uint]1,[IntPtr]::Add($this.scratch,16),$out))
             $spellFactory=[Runtime.InteropServices.Marshal]::ReadIntPtr($out)
-            [NotepadGraphics]::Check([NotepadGraphics]::ComTwoPointers([NotepadGraphics]::Slot($spellFactory,4),$spellFactory,$name,$out))
+            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($spellFactory,4),$spellFactory,$name,$out))
             if([Runtime.InteropServices.Marshal]::ReadInt32($out) -eq 0){$this.spellUnavailable=$true;return $false}
-            [NotepadGraphics]::Check([NotepadGraphics]::ComTwoPointers([NotepadGraphics]::Slot($spellFactory,5),$spellFactory,$name,$out))
+            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($spellFactory,5),$spellFactory,$name,$out))
             $this.spellChecker=[Runtime.InteropServices.Marshal]::ReadIntPtr($out)
             return $this.spellChecker -ne [IntPtr]::Zero
         }catch{$this.spellUnavailable=$true;return $false}
-        finally{[NotepadGraphics]::ReleaseCom($spellFactory);[Runtime.InteropServices.Marshal]::FreeHGlobal($name)}
+        finally{[CodepadGraphics]::ReleaseCom($spellFactory);[Runtime.InteropServices.Marshal]::FreeHGlobal($name)}
     }
-    [NotepadSpellingSpan[]] CheckSpelling([string]$Text) {
-        $spans=[Collections.Generic.List[NotepadSpellingSpan]]::new()
+    [CodepadSpellingSpan[]] CheckSpelling([string]$Text) {
+        $spans=[Collections.Generic.List[CodepadSpellingSpan]]::new()
         $textPointer=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Text)
         $errors=[IntPtr]::Zero
         try{
-            [NotepadGraphics]::Check([NotepadGraphics]::ComTwoPointers([NotepadGraphics]::Slot($this.spellChecker,4),$this.spellChecker,$textPointer,$this.scratch))
+            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($this.spellChecker,4),$this.spellChecker,$textPointer,$this.scratch))
             $errors=[Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
             while($errors -ne [IntPtr]::Zero){
-                $next=[NotepadGraphics]::ShellLinkString([NotepadGraphics]::Slot($errors,3),$errors,$this.scratch)
+                $next=[CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($errors,3),$errors,$this.scratch)
                 if($next -eq 1){break}
-                [NotepadGraphics]::Check($next)
+                [CodepadGraphics]::Check($next)
                 $item=[Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
                 if($item -eq [IntPtr]::Zero){break}
                 try{
-                    [NotepadGraphics]::Check([NotepadGraphics]::ShellLinkString([NotepadGraphics]::Slot($item,3),$item,$this.scratch))
+                    [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($item,3),$item,$this.scratch))
                     $start=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
-                    [NotepadGraphics]::Check([NotepadGraphics]::ShellLinkString([NotepadGraphics]::Slot($item,4),$item,$this.scratch))
+                    [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($item,4),$item,$this.scratch))
                     $length=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
-                    if($start -ge 0 -and $length -gt 0 -and $start -le $Text.Length-$length){$spans.Add([NotepadSpellingSpan]::new([uint]$start,[uint]$length))}
-                }finally{[NotepadGraphics]::ReleaseCom($item)}
+                    if($start -ge 0 -and $length -gt 0 -and $start -le $Text.Length-$length){$spans.Add([CodepadSpellingSpan]::new([uint]$start,[uint]$length))}
+                }finally{[CodepadGraphics]::ReleaseCom($item)}
             }
-        }finally{[NotepadGraphics]::ReleaseCom($errors);[Runtime.InteropServices.Marshal]::FreeHGlobal($textPointer)}
+        }finally{[CodepadGraphics]::ReleaseCom($errors);[Runtime.InteropServices.Marshal]::FreeHGlobal($textPointer)}
         return $spans.ToArray()
     }
     [void] ExportIcon([IntPtr]$Handle, [string]$Path) {
         $this.EnsureWicFactory()
-        [NotepadGraphics]::Check([NotepadGraphics]::CreateBitmapFromHICON([NotepadGraphics]::Slot($this.wicFactory, 22), $this.wicFactory, $Handle, $this.scratch))
+        [CodepadGraphics]::Check([CodepadGraphics]::CreateBitmapFromHICON([CodepadGraphics]::Slot($this.wicFactory, 22), $this.wicFactory, $Handle, $this.scratch))
         $source = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
         $converter = [IntPtr]::Zero
         $pixels = [IntPtr]::Zero
         try {
-            [NotepadGraphics]::Check([NotepadGraphics]::CreateFormatConverter([NotepadGraphics]::Slot($this.wicFactory, 10), $this.wicFactory, $this.scratch))
+            [CodepadGraphics]::Check([CodepadGraphics]::CreateFormatConverter([CodepadGraphics]::Slot($this.wicFactory, 10), $this.wicFactory, $this.scratch))
             $converter = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
             # WIC 32bpp BGRA, with straight alpha as required by the ICO bitmap.
             $this.Guid('6fddc324-4e03-4bfe-b185-3d77768dc90f', 0)
-            [NotepadGraphics]::Check([NotepadGraphics]::InitializeConverter([NotepadGraphics]::Slot($converter, 8), $converter, $source, $this.scratch, 0, [IntPtr]::Zero, [double]0, 0))
-            [NotepadGraphics]::Check([NotepadGraphics]::ComTwoPointers([NotepadGraphics]::Slot($converter, 3), $converter, $this.scratch, [IntPtr]::Add($this.scratch, 4)))
+            [CodepadGraphics]::Check([CodepadGraphics]::InitializeConverter([CodepadGraphics]::Slot($converter, 8), $converter, $source, $this.scratch, 0, [IntPtr]::Zero, [double]0, 0))
+            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($converter, 3), $converter, $this.scratch, [IntPtr]::Add($this.scratch, 4)))
             $width = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
             $height = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 4)
             if ($width -lt 1 -or $width -gt 256 -or $height -lt 1 -or $height -gt 256) { throw 'Unsupported icon size.' }
             $stride = $width * 4
             $length = $stride * $height
             $pixels = [Runtime.InteropServices.Marshal]::AllocHGlobal($length)
-            [NotepadGraphics]::Check([NotepadGraphics]::CopyIconPixels([NotepadGraphics]::Slot($converter, 7), $converter, [IntPtr]::Zero, [uint]$stride, [uint]$length, $pixels))
+            [CodepadGraphics]::Check([CodepadGraphics]::CopyIconPixels([CodepadGraphics]::Slot($converter, 7), $converter, [IntPtr]::Zero, [uint]$stride, [uint]$length, $pixels))
             $bytes = [byte[]]::new($length)
             [Runtime.InteropServices.Marshal]::Copy($pixels, $bytes, 0, $length)
-            [NotepadGraphics]::WriteIcon($Path, $width, $height, $bytes)
+            [CodepadGraphics]::WriteIcon($Path, $width, $height, $bytes)
         }
         finally {
             [Runtime.InteropServices.Marshal]::FreeHGlobal($pixels)
-            [NotepadGraphics]::ReleaseCom($converter)
-            [NotepadGraphics]::ReleaseCom($source)
+            [CodepadGraphics]::ReleaseCom($converter)
+            [CodepadGraphics]::ReleaseCom($source)
         }
     }
     static [void] WriteIcon([string]$Path, [int]$Width, [int]$Height, [byte[]]$Pixels) {
@@ -2786,7 +2801,7 @@ class NotepadGraphics {
         if ([IO.File]::Exists($Path)) { $eventId = 0x2000 }
         $this.Guid('00021401-0000-0000-c000-000000000046', 0)
         $this.Guid('000214f9-0000-0000-c000-000000000046', 16)
-        [NotepadGraphics]::Check([NotepadGraphics]::CoCreateInstance($this.scratch, [IntPtr]::Zero, [uint]1, [IntPtr]::Add($this.scratch, 16), [IntPtr]::Add($this.scratch, 40)))
+        [CodepadGraphics]::Check([CodepadGraphics]::CoCreateInstance($this.scratch, [IntPtr]::Zero, [uint]1, [IntPtr]::Add($this.scratch, 16), [IntPtr]::Add($this.scratch, 40)))
         $link = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 40)
         $persist = [IntPtr]::Zero
         $targetText = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Target)
@@ -2794,19 +2809,19 @@ class NotepadGraphics {
         $iconText = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Icon)
         $linkText = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Path)
         try {
-            [NotepadGraphics]::Check([NotepadGraphics]::ShellLinkString([NotepadGraphics]::Slot($link, 20), $link, $targetText))
-            [NotepadGraphics]::Check([NotepadGraphics]::ShellLinkString([NotepadGraphics]::Slot($link, 11), $link, $argsText))
-            [NotepadGraphics]::Check([NotepadGraphics]::ShellLinkIcon([NotepadGraphics]::Slot($link, 17), $link, $iconText, 0))
+            [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($link, 20), $link, $targetText))
+            [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($link, 11), $link, $argsText))
+            [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkIcon([CodepadGraphics]::Slot($link, 17), $link, $iconText, 0))
             $this.Guid('0000010b-0000-0000-c000-000000000046', 0)
-            [NotepadGraphics]::Check([NotepadGraphics]::ComTwoPointers([NotepadGraphics]::Slot($link, 0), $link, $this.scratch, [IntPtr]::Add($this.scratch, 40)))
+            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($link, 0), $link, $this.scratch, [IntPtr]::Add($this.scratch, 40)))
             $persist = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 40)
-            [NotepadGraphics]::Check([NotepadGraphics]::ShellLinkIcon([NotepadGraphics]::Slot($persist, 6), $persist, $linkText, 1))
+            [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkIcon([CodepadGraphics]::Slot($persist, 6), $persist, $linkText, 1))
             # SHCNE_CREATE or SHCNE_UPDATEITEM, scoped to this Unicode shortcut path.
-            [NotepadWindow]::SHChangeNotify($eventId, [uint]5, $linkText, [IntPtr]::Zero)
+            [CodepadWindow]::SHChangeNotify($eventId, [uint]5, $linkText, [IntPtr]::Zero)
         }
         finally {
-            [NotepadGraphics]::ReleaseCom($persist)
-            [NotepadGraphics]::ReleaseCom($link)
+            [CodepadGraphics]::ReleaseCom($persist)
+            [CodepadGraphics]::ReleaseCom($link)
             [Runtime.InteropServices.Marshal]::FreeHGlobal($linkText)
             [Runtime.InteropServices.Marshal]::FreeHGlobal($iconText)
             [Runtime.InteropServices.Marshal]::FreeHGlobal($argsText)
@@ -2817,49 +2832,49 @@ class NotepadGraphics {
         $cacheKey = 'icon:' + $Key
         if (-not $this.bitmaps.ContainsKey($cacheKey)) {
             $this.EnsureWicFactory()
-            [NotepadGraphics]::Check([NotepadGraphics]::CreateBitmapFromHICON([NotepadGraphics]::Slot($this.wicFactory, 22), $this.wicFactory, $Handle, $this.scratch))
+            [CodepadGraphics]::Check([CodepadGraphics]::CreateBitmapFromHICON([CodepadGraphics]::Slot($this.wicFactory, 22), $this.wicFactory, $Handle, $this.scratch))
             $source = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
             $converter = [IntPtr]::Zero
             try {
-                [NotepadGraphics]::Check([NotepadGraphics]::CreateFormatConverter([NotepadGraphics]::Slot($this.wicFactory, 10), $this.wicFactory, $this.scratch)); $converter = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
+                [CodepadGraphics]::Check([CodepadGraphics]::CreateFormatConverter([CodepadGraphics]::Slot($this.wicFactory, 10), $this.wicFactory, $this.scratch)); $converter = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
                 $this.Guid('6fddc324-4e03-4bfe-b185-3d77768dc910', 0)
-                [NotepadGraphics]::Check([NotepadGraphics]::InitializeConverter([NotepadGraphics]::Slot($converter, 8), $converter, $source, $this.scratch, 0, [IntPtr]::Zero, [double]0, 0))
-                [NotepadGraphics]::Check([NotepadGraphics]::CreateBitmapFromWicBitmap([NotepadGraphics]::Slot($this.target, 5), $this.target, $converter, [IntPtr]::Zero, [IntPtr]::Add($this.scratch, 32)))
+                [CodepadGraphics]::Check([CodepadGraphics]::InitializeConverter([CodepadGraphics]::Slot($converter, 8), $converter, $source, $this.scratch, 0, [IntPtr]::Zero, [double]0, 0))
+                [CodepadGraphics]::Check([CodepadGraphics]::CreateBitmapFromWicBitmap([CodepadGraphics]::Slot($this.target, 5), $this.target, $converter, [IntPtr]::Zero, [IntPtr]::Add($this.scratch, 32)))
                 $this.bitmaps[$cacheKey] = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 32)
             }
-            finally { [NotepadGraphics]::ReleaseCom($converter); [NotepadGraphics]::ReleaseCom($source) }
+            finally { [CodepadGraphics]::ReleaseCom($converter); [CodepadGraphics]::ReleaseCom($source) }
         }
         $this.Floats([single[]]@($X, $Y, ($X + $Size), ($Y + $Size)))
-        [NotepadGraphics]::DrawBitmap([NotepadGraphics]::Slot($this.target, 26), $this.target, $this.bitmaps[$cacheKey], $this.scratch, [single]1, 1, [IntPtr]::Zero)
+        [CodepadGraphics]::DrawBitmap([CodepadGraphics]::Slot($this.target, 26), $this.target, $this.bitmaps[$cacheKey], $this.scratch, [single]1, 1, [IntPtr]::Zero)
     }
     hidden [IntPtr] GradientBrush([string]$Key, [single[]]$Stops) {
         $cached = [IntPtr]::Zero
         if ($this.gradientBrushes.TryGetValue($Key, [ref]$cached)) { return $cached }
         $this.Floats($Stops)
-        [NotepadGraphics]::Check([NotepadGraphics]::CreateGradientStopCollection([NotepadGraphics]::Slot($this.target, 9), $this.target, $this.scratch, [uint]($Stops.Length / 5), 0, 0, [IntPtr]::Add($this.scratch, 2048)))
+        [CodepadGraphics]::Check([CodepadGraphics]::CreateGradientStopCollection([CodepadGraphics]::Slot($this.target, 9), $this.target, $this.scratch, [uint]($Stops.Length / 5), 0, 0, [IntPtr]::Add($this.scratch, 2048)))
         $collection = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 2048)
         try {
             $this.Floats([single[]]@(0, 0, 1, 1))
-            [NotepadGraphics]::Check([NotepadGraphics]::CreateLinearGradientBrush([NotepadGraphics]::Slot($this.target, 10), $this.target, $this.scratch, [IntPtr]::Zero, $collection, [IntPtr]::Add($this.scratch, 2048)))
+            [CodepadGraphics]::Check([CodepadGraphics]::CreateLinearGradientBrush([CodepadGraphics]::Slot($this.target, 10), $this.target, $this.scratch, [IntPtr]::Zero, $collection, [IntPtr]::Add($this.scratch, 2048)))
             $this.gradientBrushes[$Key] = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 2048)
         }
-        finally { [NotepadGraphics]::ReleaseCom($collection) }
+        finally { [CodepadGraphics]::ReleaseCom($collection) }
         return $this.gradientBrushes[$Key]
     }
     [void] ColorSpectrum([single]$X, [single]$Y, [single]$Size) {
         $hue = $this.GradientBrush('picker-hue', [single[]]@(0, 1, 0, 0, 1, (1 / 6), 1, 1, 0, 1, (2 / 6), 0, 1, 0, 1, 0.5, 0, 1, 1, 1, (4 / 6), 0, 0, 1, 1, (5 / 6), 1, 0, 1, 1, 1, 1, 0, 0, 1))
         $white = $this.GradientBrush('picker-saturation', [single[]]@(0, 1, 1, 1, 0, 1, 1, 1, 1, 1))
-        [NotepadGraphics]::SetPoint([NotepadGraphics]::Slot($hue, 8), $hue, [NotepadGraphics]::Point($X, $Y)); [NotepadGraphics]::SetPoint([NotepadGraphics]::Slot($hue, 9), $hue, [NotepadGraphics]::Point(($X + $Size), $Y))
-        [NotepadGraphics]::SetPoint([NotepadGraphics]::Slot($white, 8), $white, [NotepadGraphics]::Point($X, $Y)); [NotepadGraphics]::SetPoint([NotepadGraphics]::Slot($white, 9), $white, [NotepadGraphics]::Point($X, ($Y + $Size)))
+        [CodepadGraphics]::SetPoint([CodepadGraphics]::Slot($hue, 8), $hue, [CodepadGraphics]::Point($X, $Y)); [CodepadGraphics]::SetPoint([CodepadGraphics]::Slot($hue, 9), $hue, [CodepadGraphics]::Point(($X + $Size), $Y))
+        [CodepadGraphics]::SetPoint([CodepadGraphics]::Slot($white, 8), $white, [CodepadGraphics]::Point($X, $Y)); [CodepadGraphics]::SetPoint([CodepadGraphics]::Slot($white, 9), $white, [CodepadGraphics]::Point($X, ($Y + $Size)))
         $this.Floats([single[]]@($X, $Y, ($X + $Size), ($Y + $Size), 4, 4))
-        [NotepadGraphics]::FillRoundedRectangle([NotepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $hue)
-        [NotepadGraphics]::FillRoundedRectangle([NotepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $white)
+        [CodepadGraphics]::FillRoundedRectangle([CodepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $hue)
+        [CodepadGraphics]::FillRoundedRectangle([CodepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $white)
     }
     [void] Circle([single]$X, [single]$Y, [single]$Radius, [string]$Color) { $this.Circle($X, $Y, $Radius, $Color, 0) }
     [void] Circle([single]$X, [single]$Y, [single]$Radius, [string]$Color, [single]$Thickness) {
         $brush = $this.Brush($Color); $this.Floats([single[]]@($X, $Y, $Radius, $Radius))
-        if ($Thickness -gt 0) { [NotepadGraphics]::DrawEllipse([NotepadGraphics]::Slot($this.target, 20), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
-        else { [NotepadGraphics]::FillEllipse([NotepadGraphics]::Slot($this.target, 21), $this.target, $this.scratch, $brush) }
+        if ($Thickness -gt 0) { [CodepadGraphics]::DrawEllipse([CodepadGraphics]::Slot($this.target, 20), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
+        else { [CodepadGraphics]::FillEllipse([CodepadGraphics]::Slot($this.target, 21), $this.target, $this.scratch, $brush) }
     }
 
     [IntPtr] Layout([string]$Text, [string]$Family, [single]$Size, [single]$Width) { return $this.Layout($Text, $Family, $Size, $Width, $false, 400, $false, 0) }
@@ -2872,20 +2887,20 @@ class NotepadGraphics {
             $familyPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Family)
             $localePtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('en-us')
             try {
-                [NotepadGraphics]::Check([NotepadGraphics]::CreateTextFormat([NotepadGraphics]::Slot($this.writeFactory, 15), $this.writeFactory, $familyPtr, [IntPtr]::Zero, $Weight, ([int]$Italic * 2), 5, $Size, $localePtr, $this.scratch))
+                [CodepadGraphics]::Check([CodepadGraphics]::CreateTextFormat([CodepadGraphics]::Slot($this.writeFactory, 15), $this.writeFactory, $familyPtr, [IntPtr]::Zero, $Weight, ([int]$Italic * 2), 5, $Size, $localePtr, $this.scratch))
                 $format = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
                 $wrapping = 1
                 if ($Wrap) { $wrapping = 0 }
-                [NotepadGraphics]::Check([NotepadGraphics]::SetFormatInteger([NotepadGraphics]::Slot($format, 5), $format, $wrapping))
-                if ($LineHeight -gt 0) { [NotepadGraphics]::Check([NotepadGraphics]::SetLineSpacing([NotepadGraphics]::Slot($format, 10), $format, 1, $LineHeight, ($Size * 0.95))) }
-                [NotepadGraphics]::Check([NotepadGraphics]::SetFormatSingle([NotepadGraphics]::Slot($format, 8), $format, ($Size * 0.55 * 4)))
+                [CodepadGraphics]::Check([CodepadGraphics]::SetFormatInteger([CodepadGraphics]::Slot($format, 5), $format, $wrapping))
+                if ($LineHeight -gt 0) { [CodepadGraphics]::Check([CodepadGraphics]::SetLineSpacing([CodepadGraphics]::Slot($format, 10), $format, 1, $LineHeight, ($Size * 0.95))) }
+                [CodepadGraphics]::Check([CodepadGraphics]::SetFormatSingle([CodepadGraphics]::Slot($format, 8), $format, ($Size * 0.55 * 4)))
                 $this.formats[$key] = $format
             }
             finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($familyPtr); [Runtime.InteropServices.Marshal]::FreeHGlobal($localePtr) }
         }
         $textPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Text)
         try {
-            [NotepadGraphics]::Check([NotepadGraphics]::CreateTextLayout([NotepadGraphics]::Slot($this.writeFactory, 18), $this.writeFactory, $textPtr, [uint]$Text.Length, $this.formats[$key], [single][Math]::Max(1, $Width), [single]1000000, $this.scratch))
+            [CodepadGraphics]::Check([CodepadGraphics]::CreateTextLayout([CodepadGraphics]::Slot($this.writeFactory, 18), $this.writeFactory, $textPtr, [uint]$Text.Length, $this.formats[$key], [single][Math]::Max(1, $Width), [single]1000000, $this.scratch))
             $layout = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
             $null = $this.layouts.Add($layout)
             return $layout
@@ -2893,81 +2908,81 @@ class NotepadGraphics {
         finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($textPtr) }
     }
     [void] ReadRightToLeft([IntPtr]$Layout) {
-        [NotepadGraphics]::Check([NotepadGraphics]::SetFormatInteger([NotepadGraphics]::Slot($Layout, 6), $Layout, 1))
+        [CodepadGraphics]::Check([CodepadGraphics]::SetFormatInteger([CodepadGraphics]::Slot($Layout, 6), $Layout, 1))
     }
-    [void] ReleaseLayout([IntPtr]$Layout) { if ($this.layouts.Remove($Layout)) { [NotepadGraphics]::ReleaseCom($Layout) } }
+    [void] ReleaseLayout([IntPtr]$Layout) { if ($this.layouts.Remove($Layout)) { [CodepadGraphics]::ReleaseCom($Layout) } }
     [void] DrawLayout([IntPtr]$Layout, [single]$X, [single]$Y, [string]$Color) {
         $brush = $this.Brush($Color)
-        [NotepadGraphics]::DrawTextLayout([NotepadGraphics]::Slot($this.target, 28), $this.target, [NotepadGraphics]::Point($X, $Y), $Layout, $brush, 4)
+        [CodepadGraphics]::DrawTextLayout([CodepadGraphics]::Slot($this.target, 28), $this.target, [CodepadGraphics]::Point($X, $Y), $Layout, $brush, 4)
     }
     [void] SetLayoutColor([IntPtr]$Layout, [uint]$Start, [uint]$Length, [string]$Color) {
         $range = ([ulong]$Length -shl 32) -bor [ulong]$Start
         $brush = $this.Brush($Color)
-        [NotepadGraphics]::Check([NotepadGraphics]::SetDrawingEffect([NotepadGraphics]::Slot($Layout, 38), $Layout, $brush, $range))
+        [CodepadGraphics]::Check([CodepadGraphics]::SetDrawingEffect([CodepadGraphics]::Slot($Layout, 38), $Layout, $brush, $range))
     }
     [bool] HasLayoutColor([IntPtr]$Layout, [uint]$Position) {
-        [NotepadGraphics]::Check([NotepadGraphics]::GetLayoutRangeValue([NotepadGraphics]::Slot($Layout, 53), $Layout, $Position, $this.scratch, [IntPtr]::Zero))
+        [CodepadGraphics]::Check([CodepadGraphics]::GetLayoutRangeValue([CodepadGraphics]::Slot($Layout, 53), $Layout, $Position, $this.scratch, [IntPtr]::Zero))
         $effect = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
-        [NotepadGraphics]::ReleaseCom($effect)
+        [CodepadGraphics]::ReleaseCom($effect)
         return $effect -ne [IntPtr]::Zero
     }
     [void] SetInlineFormat([IntPtr]$Layout,[uint]$Start,[uint]$Length,[bool]$Bold,[bool]$Italic,[bool]$Strike){
         $range=([ulong]$Length -shl 32) -bor [ulong]$Start
         $weight=if($Bold){700}else{400}
         $style=if($Italic){2}else{0}
-        [NotepadGraphics]::Check([NotepadGraphics]::SetLayoutRangeInteger([NotepadGraphics]::Slot($Layout,32),$Layout,$weight,$range))
-        [NotepadGraphics]::Check([NotepadGraphics]::SetLayoutRangeInteger([NotepadGraphics]::Slot($Layout,33),$Layout,$style,$range))
-        [NotepadGraphics]::Check([NotepadGraphics]::SetLayoutRangeInteger([NotepadGraphics]::Slot($Layout,37),$Layout,[int]$Strike,$range))
+        [CodepadGraphics]::Check([CodepadGraphics]::SetLayoutRangeInteger([CodepadGraphics]::Slot($Layout,32),$Layout,$weight,$range))
+        [CodepadGraphics]::Check([CodepadGraphics]::SetLayoutRangeInteger([CodepadGraphics]::Slot($Layout,33),$Layout,$style,$range))
+        [CodepadGraphics]::Check([CodepadGraphics]::SetLayoutRangeInteger([CodepadGraphics]::Slot($Layout,37),$Layout,[int]$Strike,$range))
     }
     [int] InlineFormat([IntPtr]$Layout,[uint]$Position){
-        [NotepadGraphics]::Check([NotepadGraphics]::GetLayoutRangeValue([NotepadGraphics]::Slot($Layout,47),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
+        [CodepadGraphics]::Check([CodepadGraphics]::GetLayoutRangeValue([CodepadGraphics]::Slot($Layout,47),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
         $weight=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
-        [NotepadGraphics]::Check([NotepadGraphics]::GetLayoutRangeValue([NotepadGraphics]::Slot($Layout,48),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
+        [CodepadGraphics]::Check([CodepadGraphics]::GetLayoutRangeValue([CodepadGraphics]::Slot($Layout,48),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
         $style=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
-        [NotepadGraphics]::Check([NotepadGraphics]::GetLayoutRangeValue([NotepadGraphics]::Slot($Layout,52),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
+        [CodepadGraphics]::Check([CodepadGraphics]::GetLayoutRangeValue([CodepadGraphics]::Slot($Layout,52),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
         $strike=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
         return [int]($weight -ge 700) -bor ([int]($style -eq 2) -shl 1) -bor ([int]($strike -ne 0) -shl 2)
     }
-    [NotepadTextMetrics] Metrics([IntPtr]$Layout) {
-        [NotepadGraphics]::Check([NotepadGraphics]::GetMetrics([NotepadGraphics]::Slot($Layout, 60), $Layout, $this.scratch))
-        $metrics = [NotepadTextMetrics]::new()
+    [CodepadTextMetrics] Metrics([IntPtr]$Layout) {
+        [CodepadGraphics]::Check([CodepadGraphics]::GetMetrics([CodepadGraphics]::Slot($Layout, 60), $Layout, $this.scratch))
+        $metrics = [CodepadTextMetrics]::new()
         $metrics.Width = $this.ReadFloat(8); $metrics.TrailingWidth = $this.ReadFloat(12); $metrics.Height = $this.ReadFloat(16)
         $metrics.Lines = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 32)
         return $metrics
     }
-    [NotepadCaret] Caret([IntPtr]$Layout, [uint]$Position) { return $this.Caret($Layout, $Position, $false) }
-    [NotepadCaret] Caret([IntPtr]$Layout, [uint]$Position, [bool]$Trailing) {
-        [NotepadGraphics]::Check([NotepadGraphics]::HitTestTextPosition([NotepadGraphics]::Slot($Layout, 65), $Layout, $Position, [int]$Trailing, $this.scratch, [IntPtr]::Add($this.scratch, 4), [IntPtr]::Add($this.scratch, 16)))
-        $caret = [NotepadCaret]::new()
+    [CodepadCaret] Caret([IntPtr]$Layout, [uint]$Position) { return $this.Caret($Layout, $Position, $false) }
+    [CodepadCaret] Caret([IntPtr]$Layout, [uint]$Position, [bool]$Trailing) {
+        [CodepadGraphics]::Check([CodepadGraphics]::HitTestTextPosition([CodepadGraphics]::Slot($Layout, 65), $Layout, $Position, [int]$Trailing, $this.scratch, [IntPtr]::Add($this.scratch, 4), [IntPtr]::Add($this.scratch, 16)))
+        $caret = [CodepadCaret]::new()
         $caret.X = $this.ReadFloat(0); $caret.Y = $this.ReadFloat(4); $caret.Width = $this.ReadFloat(32); $caret.Height = $this.ReadFloat(36)
         return $caret
     }
-    [NotepadHit] HitText([IntPtr]$Layout, [single]$X, [single]$Y) {
-        [NotepadGraphics]::Check([NotepadGraphics]::HitTestPoint([NotepadGraphics]::Slot($Layout, 64), $Layout, $X, $Y, $this.scratch, [IntPtr]::Add($this.scratch, 4), [IntPtr]::Add($this.scratch, 16)))
+    [CodepadHit] HitText([IntPtr]$Layout, [single]$X, [single]$Y) {
+        [CodepadGraphics]::Check([CodepadGraphics]::HitTestPoint([CodepadGraphics]::Slot($Layout, 64), $Layout, $X, $Y, $this.scratch, [IntPtr]::Add($this.scratch, 4), [IntPtr]::Add($this.scratch, 16)))
         $start = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 16)
         $length = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 20)
-        $hit = [NotepadHit]::new()
+        $hit = [CodepadHit]::new()
         $hit.Trailing = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch) -ne 0
         $hit.Position = $start
         if ($hit.Trailing) { $hit.Position = $start + $length }
         $hit.ClusterStart = $start
         return $hit
     }
-    [NotepadRect[]] Selection([IntPtr]$Layout, [int]$Start, [int]$Length) {
-        if ($Length -le 0) { return [NotepadRect[]]::new(0) }
+    [CodepadRect[]] Selection([IntPtr]$Layout, [int]$Start, [int]$Length) {
+        if ($Length -le 0) { return [CodepadRect[]]::new(0) }
         $countPtr = [Runtime.InteropServices.Marshal]::AllocHGlobal(4)
         [Runtime.InteropServices.Marshal]::WriteInt32($countPtr, 0)
         try {
-            $result = [NotepadGraphics]::HitTestTextRange([NotepadGraphics]::Slot($Layout, 66), $Layout, [uint]$Start, [uint]$Length, [single]0, [single]0, [IntPtr]::Zero, [uint]0, $countPtr)
+            $result = [CodepadGraphics]::HitTestTextRange([CodepadGraphics]::Slot($Layout, 66), $Layout, [uint]$Start, [uint]$Length, [single]0, [single]0, [IntPtr]::Zero, [uint]0, $countPtr)
             $count = [Runtime.InteropServices.Marshal]::ReadInt32($countPtr)
-            if ($count -eq 0) { [NotepadGraphics]::Check($result); return [NotepadRect[]]::new(0) }
+            if ($count -eq 0) { [CodepadGraphics]::Check($result); return [CodepadRect[]]::new(0) }
             $memory = [Runtime.InteropServices.Marshal]::AllocHGlobal($count * 36)
             try {
-                [NotepadGraphics]::Check([NotepadGraphics]::HitTestTextRange([NotepadGraphics]::Slot($Layout, 66), $Layout, [uint]$Start, [uint]$Length, [single]0, [single]0, $memory, [uint]$count, $countPtr))
-                $rects = [NotepadRect[]]::new($count)
+                [CodepadGraphics]::Check([CodepadGraphics]::HitTestTextRange([CodepadGraphics]::Slot($Layout, 66), $Layout, [uint]$Start, [uint]$Length, [single]0, [single]0, $memory, [uint]$count, $countPtr))
+                $rects = [CodepadRect[]]::new($count)
                 for ($i = 0; $i -lt $count; $i++) {
                     $values = [single[]]::new(4); [Runtime.InteropServices.Marshal]::Copy([IntPtr]::Add($memory, $i * 36 + 8), $values, 0, 4)
-                    $rect = [NotepadRect]::new(); $rect.X = $values[0]; $rect.Y = $values[1]; $rect.Width = $values[2]; $rect.Height = $values[3]
+                    $rect = [CodepadRect]::new(); $rect.X = $values[0]; $rect.Y = $values[1]; $rect.Width = $values[2]; $rect.Height = $values[3]
                     $rects[$i] = $rect
                 }
                 return $rects
@@ -2987,72 +3002,72 @@ class NotepadGraphics {
     # SVG endpoint arcs map directly to D2D1_ARC_SEGMENT; no raster fallback.
     # A shape's Direct2D path geometry, built once per shape: its figures filled nonzero (D2D1_FILL_MODE_WINDING),
     # each begun filled and ended closed or open.
-    hidden [IntPtr] Geometry([NotepadShape]$Shape) {
+    hidden [IntPtr] Geometry([CodepadShape]$Shape) {
         $cached = [IntPtr]::Zero
         if ($this.geometries.TryGetValue($Shape, [ref]$cached)) { return $cached }
-        [NotepadGraphics]::Check([NotepadGraphics]::CreatePathGeometry([NotepadGraphics]::Slot($this.factory, 10), $this.factory, $this.scratch))
+        [CodepadGraphics]::Check([CodepadGraphics]::CreatePathGeometry([CodepadGraphics]::Slot($this.factory, 10), $this.factory, $this.scratch))
         $geometry = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
-        [NotepadGraphics]::Check([NotepadGraphics]::OpenSink([NotepadGraphics]::Slot($geometry, 17), $geometry, $this.scratch))
+        [CodepadGraphics]::Check([CodepadGraphics]::OpenSink([CodepadGraphics]::Slot($geometry, 17), $geometry, $this.scratch))
         $sink = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
-        $line = [NotepadGraphics]::Slot($sink, 10)
+        $line = [CodepadGraphics]::Slot($sink, 10)
         try {
-            [NotepadGraphics]::SetFillMode([NotepadGraphics]::Slot($sink, 3), $sink, 1)
+            [CodepadGraphics]::SetFillMode([CodepadGraphics]::Slot($sink, 3), $sink, 1)
             foreach ($figure in $Shape.Figures) {
-                [NotepadGraphics]::BeginFigure([NotepadGraphics]::Slot($sink, 5), $sink, [NotepadGraphics]::Point($figure.StartX, $figure.StartY), 0)
+                [CodepadGraphics]::BeginFigure([CodepadGraphics]::Slot($sink, 5), $sink, [CodepadGraphics]::Point($figure.StartX, $figure.StartY), 0)
                 foreach ($segment in $figure.Segments) {
-                    if ($segment.Kind -eq [NotepadSegmentKind]::Line) { [NotepadGraphics]::AddLine($line, $sink, [NotepadGraphics]::Point($segment.X, $segment.Y)) }
-                    elseif ($segment.Kind -eq [NotepadSegmentKind]::Cubic) {
+                    if ($segment.Kind -eq [CodepadSegmentKind]::Line) { [CodepadGraphics]::AddLine($line, $sink, [CodepadGraphics]::Point($segment.X, $segment.Y)) }
+                    elseif ($segment.Kind -eq [CodepadSegmentKind]::Cubic) {
                         $this.Floats([single[]]@($segment.X1, $segment.Y1, $segment.X2, $segment.Y2, $segment.X, $segment.Y))
-                        [NotepadGraphics]::AddSegment([NotepadGraphics]::Slot($sink, 11), $sink, $this.scratch)
+                        [CodepadGraphics]::AddSegment([CodepadGraphics]::Slot($sink, 11), $sink, $this.scratch)
                     }
-                    elseif ($segment.Kind -eq [NotepadSegmentKind]::Quadratic) {
+                    elseif ($segment.Kind -eq [CodepadSegmentKind]::Quadratic) {
                         $this.Floats([single[]]@($segment.X1, $segment.Y1, $segment.X, $segment.Y))
-                        [NotepadGraphics]::AddSegment([NotepadGraphics]::Slot($sink, 12), $sink, $this.scratch)
+                        [CodepadGraphics]::AddSegment([CodepadGraphics]::Slot($sink, 12), $sink, $this.scratch)
                     }
                     else {
                         # D2D1_ARC_SEGMENT: point, size, rotation, then the sweep direction and the arc size.
                         $this.Floats([single[]]@($segment.X, $segment.Y, $segment.X1, $segment.Y1, $segment.Rotation))
                         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 20, $(if ($segment.Clockwise) { 1 } else { 0 }))
                         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 24, $(if ($segment.Large) { 1 } else { 0 }))
-                        [NotepadGraphics]::AddSegment([NotepadGraphics]::Slot($sink, 14), $sink, $this.scratch)
+                        [CodepadGraphics]::AddSegment([CodepadGraphics]::Slot($sink, 14), $sink, $this.scratch)
                     }
                 }
-                [NotepadGraphics]::EndFigure([NotepadGraphics]::Slot($sink, 8), $sink, $(if ($figure.Closed) { 1 } else { 0 }))
+                [CodepadGraphics]::EndFigure([CodepadGraphics]::Slot($sink, 8), $sink, $(if ($figure.Closed) { 1 } else { 0 }))
             }
-            [NotepadGraphics]::Check([NotepadGraphics]::CloseSink([NotepadGraphics]::Slot($sink, 9), $sink))
+            [CodepadGraphics]::Check([CodepadGraphics]::CloseSink([CodepadGraphics]::Slot($sink, 9), $sink))
             $this.geometries[$Shape] = $geometry
             return $geometry
         }
-        catch { [NotepadGraphics]::ReleaseCom($geometry); throw }
-        finally { [NotepadGraphics]::ReleaseCom($sink) }
+        catch { [CodepadGraphics]::ReleaseCom($geometry); throw }
+        finally { [CodepadGraphics]::ReleaseCom($sink) }
     }
-    [void] Icon([NotepadIcon]$Icon, [single]$X, [single]$Y, [single]$Size, [string]$Color) { $this.Icon($Icon, $X, $Y, $Size, $Color, 0) }
+    [void] Icon([CodepadIcon]$Icon, [single]$X, [single]$Y, [single]$Size, [string]$Color) { $this.Icon($Icon, $X, $Y, $Size, $Color, 0) }
     # Draws an icon at (X, Y), Size wide, its shapes without a colour of their own in Color; turned 180 degrees when
     # asked.
-    [void] Icon([NotepadIcon]$Icon, [single]$X, [single]$Y, [single]$Size, [string]$Color, [double]$Rotation) {
+    [void] Icon([CodepadIcon]$Icon, [single]$X, [single]$Y, [single]$Size, [string]$Color, [double]$Rotation) {
         $scale = $Size / $Icon.Width
         foreach ($shape in $Icon.Shapes) {
             $geometry = $this.Geometry($shape)
             $fill = $Color
             if ($shape.Fill.Length -gt 0) { $fill = $shape.Fill }
             $brush = $this.Brush($fill)
-            [NotepadGraphics]::SetOpacity([NotepadGraphics]::Slot($brush, 4), $brush, $shape.Opacity)
+            [CodepadGraphics]::SetOpacity([CodepadGraphics]::Slot($brush, 4), $brush, $shape.Opacity)
             if ($Rotation -eq 180) { $this.Floats([single[]]@(-$scale, 0, 0, -$scale, ($X + $Size), ($Y + $Size))) } else { $this.Floats([single[]]@($scale, 0, 0, $scale, $X, $Y)) }
-            [NotepadGraphics]::SetTransform([NotepadGraphics]::Slot($this.target, 30), $this.target, $this.scratch)
-            [NotepadGraphics]::FillGeometry([NotepadGraphics]::Slot($this.target, 23), $this.target, $geometry, $brush, [IntPtr]::Zero)
-            [NotepadGraphics]::SetOpacity([NotepadGraphics]::Slot($brush, 4), $brush, [single]1)
+            [CodepadGraphics]::SetTransform([CodepadGraphics]::Slot($this.target, 30), $this.target, $this.scratch)
+            [CodepadGraphics]::FillGeometry([CodepadGraphics]::Slot($this.target, 23), $this.target, $geometry, $brush, [IntPtr]::Zero)
+            [CodepadGraphics]::SetOpacity([CodepadGraphics]::Slot($brush, 4), $brush, [single]1)
         }
-        $this.Floats([single[]]@(1, 0, 0, 1, 0, 0)); [NotepadGraphics]::SetTransform([NotepadGraphics]::Slot($this.target, 30), $this.target, $this.scratch)
+        $this.Floats([single[]]@(1, 0, 0, 1, 0, 0)); [CodepadGraphics]::SetTransform([CodepadGraphics]::Slot($this.target, 30), $this.target, $this.scratch)
     }
     [void] CornerStyle([bool]$Curved) { $this.curved = $Curved }
     [void] Dispose() {
-        foreach ($layout in [IntPtr[]]@($this.layouts)) { [NotepadGraphics]::ReleaseCom($layout) }; $this.layouts.Clear()
-        foreach ($item in $this.geometries.Values) { [NotepadGraphics]::ReleaseCom($item) }
-        foreach ($item in $this.bitmaps.Values) { [NotepadGraphics]::ReleaseCom($item) }
-        foreach ($item in $this.gradientBrushes.Values) { [NotepadGraphics]::ReleaseCom($item) }
-        foreach ($item in $this.formats.Values) { [NotepadGraphics]::ReleaseCom($item) }
-        foreach ($item in $this.brushes.Values) { [NotepadGraphics]::ReleaseCom($item) }
-        foreach ($item in [IntPtr[]]@($this.target, $this.writeFactory, $this.factory, $this.wicFactory, $this.spellChecker)) { [NotepadGraphics]::ReleaseCom($item) }
+        foreach ($layout in [IntPtr[]]@($this.layouts)) { [CodepadGraphics]::ReleaseCom($layout) }; $this.layouts.Clear()
+        foreach ($item in $this.geometries.Values) { [CodepadGraphics]::ReleaseCom($item) }
+        foreach ($item in $this.bitmaps.Values) { [CodepadGraphics]::ReleaseCom($item) }
+        foreach ($item in $this.gradientBrushes.Values) { [CodepadGraphics]::ReleaseCom($item) }
+        foreach ($item in $this.formats.Values) { [CodepadGraphics]::ReleaseCom($item) }
+        foreach ($item in $this.brushes.Values) { [CodepadGraphics]::ReleaseCom($item) }
+        foreach ($item in [IntPtr[]]@($this.target, $this.writeFactory, $this.factory, $this.wicFactory, $this.spellChecker)) { [CodepadGraphics]::ReleaseCom($item) }
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.scratch)
     }
 }
@@ -3061,7 +3076,7 @@ function Invoke-Graphics.Windows {
 [CmdletBinding()]
 param([Parameter(Mandatory)][IntPtr]$Hwnd, [int]$Width, [int]$Height, [single]$Dpi = 96)
 if ($MyInvocation.InvocationName -eq '.') { throw 'Invoke Graphics.Windows.ps1 with &.' }
-[NotepadGraphics]::new($Hwnd, $Width, $Height, $Dpi)
+[CodepadGraphics]::new($Hwnd, $Width, $Height, $Dpi)
 }
 
 # Folded from src\Design.ps1
@@ -3070,7 +3085,7 @@ function Invoke-Design {
 # PSD1-compatible literal data inline in PS1. Invoke with &, never dot-source.
 [CmdletBinding()]
 param()
-if ($MyInvocation.InvocationName -eq '.') { throw 'Invoke Notepad.Design.ps1 with &.' }
+if ($MyInvocation.InvocationName -eq '.') { throw 'Invoke Codepad.Design.ps1 with &.' }
 $Design = data {
 @{
     'Provenance' = @{
@@ -8812,7 +8827,7 @@ html, body {
     }
     'Document' = @{
         'Language' = 'en'
-        'Title' = 'Notepad'
+        'Title' = 'Codepad'
         'InitialTheme' = 'dark'
         'FaviconHref' = 'data:image/svg+xml,%3Csvg xmlns=''http://www.w3.org/2000/svg'' viewBox=''0 0 24 24''%3E%3Cpath fill=''%230078d4'' d=''M4 2.5C4 1.67 4.67 1 5.5 1h13c.83 0 1.5.67 1.5 1.5v19c0 .83-.67 1.5-1.5 1.5h-13c-.83 0-1.5-.67-1.5-1.5v-19z''/%3E%3Cpath fill=''%2360cdff'' d=''M7 6h10v2H7zm0 4h10v2H7zm0 4h6v2H7z''/%3E%3C/svg%3E'
     }
@@ -8840,7 +8855,7 @@ html, body {
                                     'Tag' = 'div'
                                     'Attributes' = @{
                                         'class' = 'notepad-app-icon'
-                                        'title' = 'Notepad'
+                                        'title' = 'Codepad'
                                     }
                                     'Children' = @(
                                         @{
@@ -10622,7 +10637,7 @@ html, body {
                                             }
                                             'Children' = @(
                                                 @{
-                                                    'Text' = 'Notepad'
+                                                    'Text' = 'Codepad'
                                                 }
                                             )
                                         }
@@ -11451,7 +11466,7 @@ html, body {
                                                     }
                                                     'Children' = @(
                                                         @{
-                                                            'Text' = 'Opening Notepad'
+                                                            'Text' = 'Opening Codepad'
                                                         }
                                                     )
                                                 }
@@ -11603,7 +11618,7 @@ html, body {
                                                                                     }
                                                                                     'Children' = @(
                                                                                         @{
-                                                                                            'Text' = 'When Notepad starts'
+                                                                                            'Text' = 'When Codepad starts'
                                                                                         }
                                                                                     )
                                                                                 }
@@ -12082,7 +12097,7 @@ html, body {
                                     }
                                     'Children' = @(
                                         @{
-                                            'Text' = 'Notepad'
+                                            'Text' = 'Codepad'
                                         }
                                     )
                                 }
@@ -12182,7 +12197,7 @@ html, body {
         <!-- Titlebar with Tabs & Window Controls -->
         <header class="notepad-titlebar">
           <div class="titlebar-left">
-            <div class="notepad-app-icon" title="Notepad">${ICONS.app}</div>
+            <div class="notepad-app-icon" title="Codepad">${ICONS.app}</div>
             <div class="notepad-tabs-container" id="tabs-container"></div>
             <button class="add-tab-btn" id="btn-add-tab" title="New tab (Ctrl+N)">${ICONS.plus}</button>
           </div>
@@ -12434,7 +12449,7 @@ html, body {
             <button class="settings-back-btn" id="settings-btn-back" title="Back">${ICONS.back}</button>
             <div class="settings-titlebar-name">
               <div class="notepad-app-icon">${ICONS.app}</div>
-              <span>Notepad</span>
+              <span>Codepad</span>
             </div>
             <div class="window-controls">
               <button class="win-btn win-minimize">${ICONS.minimize}</button>
@@ -12556,8 +12571,8 @@ html, body {
                   </div>
                 </div>
 
-                <!-- Opening Notepad -->
-                <div class="settings-section-header">Opening Notepad</div>
+                <!-- Opening Codepad -->
+                <div class="settings-section-header">Opening Codepad</div>
 
                 <!-- Opening Files Dropdown Card -->
                 <div class="settings-card">
@@ -12576,13 +12591,13 @@ html, body {
                   </div>
                 </div>
 
-                <!-- When Notepad Starts Accordion Card (Default Closed) -->
+                <!-- When Codepad Starts Accordion Card (Default Closed) -->
                 <div class="settings-card expandable" id="card-startup-setting">
                   <div class="settings-card-header" id="header-startup-setting">
                     <div class="card-info-left">
                       <div class="card-icon">${ICONS.tabsApp}</div>
                       <div class="card-text-titles">
-                        <div class="card-primary-title">When Notepad starts</div>
+                        <div class="card-primary-title">When Codepad starts</div>
                       </div>
                     </div>
                     <button class="accordion-toggle-btn" id="btn-startup-accordion">${ICONS.chevronDown}</button>
@@ -12660,7 +12675,7 @@ html, body {
         <!-- Semantic Fluent Modal Dialog Container -->
         <div class="modal-overlay" id="notepad-modal">
           <div class="fluent-dialog" id="fluent-dialog-box">
-            <div class="dialog-title" id="dialog-title-text">Notepad</div>
+            <div class="dialog-title" id="dialog-title-text">Codepad</div>
             <div class="dialog-message" id="dialog-message-text">Do you want to save changes?</div>
             <div id="dialog-custom-body"></div>
             <div class="dialog-buttons" id="dialog-btn-container"></div>
@@ -12910,15 +12925,15 @@ $root=Split-Path $(Join-Path $PSScriptRoot 'tests')
 $native=Invoke-Native
 $window=$null;$graphics=$null
 try{
-    $window=Invoke-Window.Windows -Width 960 -Height 540 -Title 'Notepad PS graphics smoke'
+    $window=Invoke-Window.Windows -Width 960 -Height 540 -Title 'Codepad PS graphics smoke'
     $info=$window.Info()
     $graphics=Invoke-Graphics.Windows -Hwnd $window.Handle() -Width $info.Width -Height $info.Height -Dpi $info.Dpi
     $window.Show()
     $graphics.Begin('#1f1f1f')
     $graphics.Fill(0,78,960,434,'#282828',0)
-    $graphics.Text('Notepad • direct PowerShell',40,12,500,'#ffffff',13,'Segoe UI',400)
+    $graphics.Text('Codepad • direct PowerShell',40,12,500,'#ffffff',13,'Segoe UI',400)
     $i=0
-    foreach($icon in [NotepadIcons]::All().Values){$graphics.Icon($icon,(20+($i%12)*52),(100+[Math]::Floor($i/12)*52),20,'#ffffff',0);$i++}
+    foreach($icon in [CodepadIcons]::All().Values){$graphics.Icon($icon,(20+($i%12)*52),(100+[Math]::Floor($i/12)*52),20,'#ffffff',0);$i++}
     $layout=$graphics.Layout("Alpha`tβeta`nSecond line 😀",'Consolas',([single](11*96/72)),500,$true,400,$false,([single](11*96/72*1.45)))
     $metrics=$graphics.Metrics($layout)
     $graphics.DrawLayout($layout,20,300,'#ffffff')
@@ -12956,7 +12971,7 @@ try{
         $graphics.ReleaseLayout($colored)
         $graphics.ReleaseLayout($plain)
     }
-    $mapped=[NotepadInlineLine]::Map('**_~~Hello~~_** end')
+    $mapped=[CodepadInlineLine]::Map('**_~~Hello~~_** end')
     if($mapped.Text -cne 'Hello end' -or $mapped.Styles[0] -ne 7 -or $mapped.Styles[4] -ne 7 -or $mapped.Styles[5] -ne 0 -or
         $mapped.SourceAtVisible[0] -ne 5 -or $mapped.VisibleAtSource[13] -ne 5){
         throw 'Markdown projection did not preserve text and nested-style offsets.'
@@ -12994,38 +13009,38 @@ try{
         if($underline.Count -eq 0){throw 'A spelling range could not be mapped to layout geometry.'}
         $spelling='verified'
     }
-    $tokens=[Collections.Generic.List[NotepadSourceSpan]]::new()
-    $state=[NotepadCLexer]::Scan('/* a comment',0,$null)
-    $state=[NotepadCLexer]::Scan('continued */ int value = 42;',$state,$tokens)
+    $tokens=[Collections.Generic.List[CodepadSourceSpan]]::new()
+    $state=[CodepadCLexer]::Scan('/* a comment',0,$null)
+    $state=[CodepadCLexer]::Scan('continued */ int value = 42;',$state,$tokens)
     if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[0].Palette -ne 8 -or $tokens[1].Palette -ne 14 -or $tokens[2].Palette -ne 11){
         throw 'C lexer did not resume after a multiline comment.'
     }
     $tokens.Clear()
-    $state=[NotepadCLexer]::Scan('#define VALUE \',0,$null)
-    $state=[NotepadCLexer]::Scan('identifier',$state,$tokens)
+    $state=[CodepadCLexer]::Scan('#define VALUE \',0,$null)
+    $state=[CodepadCLexer]::Scan('identifier',$state,$tokens)
     if($state -ne 0 -or $tokens.Count -ne 1 -or $tokens[0].Palette -ne 9){throw 'C lexer lost continued directive state.'}
     $tokens.Clear()
-    $state=[NotepadCLexer]::Scan('"/* string, not comment */" // comment',0,$tokens)
+    $state=[CodepadCLexer]::Scan('"/* string, not comment */" // comment',0,$tokens)
     if($state -ne 0 -or $tokens.Count -ne 2 -or $tokens[0].Palette -ne 10 -or $tokens[1].Palette -ne 8){
         throw 'C lexer misclassified a quoted comment delimiter.'
     }
     foreach($opening in @('@"',"@'")){
         $tokens.Clear()
-        $state=[NotepadPowerShellLexer]::Scan(('$value = '+$opening),0,$null)
-        $bodyState=[NotepadPowerShellLexer]::Scan('<# stays inside the here-string',$state,$tokens)
+        $state=[CodepadPowerShellLexer]::Scan(('$value = '+$opening),0,$null)
+        $bodyState=[CodepadPowerShellLexer]::Scan('<# stays inside the here-string',$state,$tokens)
         if($state -lt 2 -or $state -gt 3 -or $bodyState -ne $state -or $tokens.Count -ne 1 -or $tokens[0].Palette -ne 10){
             throw 'PowerShell lexer lost here-string state.'
         }
         $closing=[string]$opening[1]+'@'
         $tokens.Clear()
-        $state=[NotepadPowerShellLexer]::Scan(($closing+'; return $script:value'),$bodyState,$tokens)
+        $state=[CodepadPowerShellLexer]::Scan(($closing+'; return $script:value'),$bodyState,$tokens)
         if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[1].Palette -ne 13 -or $tokens[2].Palette -ne 12){
             throw 'PowerShell lexer did not resume after a here-string.'
         }
     }
     $tokens.Clear()
-    $state=[NotepadPowerShellLexer]::Scan('<# opening comment',0,$null)
-    $state=[NotepadPowerShellLexer]::Scan('comment #> if ($x -eq 42) {}',$state,$tokens)
+    $state=[CodepadPowerShellLexer]::Scan('<# opening comment',0,$null)
+    $state=[CodepadPowerShellLexer]::Scan('comment #> if ($x -eq 42) {}',$state,$tokens)
     if($state -ne 0 -or $tokens.Count -ne 5 -or $tokens[0].Palette -ne 8 -or $tokens[3].Palette -ne 14){
         throw 'PowerShell lexer did not resume after a block comment.'
     }
@@ -13037,11 +13052,11 @@ try{
 }finally{if($graphics){$graphics.Dispose()};if($window){$window.Dispose()};$native.Dispose()}
 }
 
-# Window behaviour Windows 11 provides to every top-level window, observed on Notepad running as its own process and
+# Window behaviour Windows 11 provides to every top-level window, observed on Codepad running as its own process and
 # driven from outside as Windows and a person drive it: each backdrop as DWM reports it; the title bar and caption
 # buttons following the edge during a live resize; the minimum size under a drag; the maximize button as Snap Layouts
 # finds it; maximize filling the work area; restore and minimize returning the window; Win+Left, Win+Up and Win+Down.
-# The mouse is moved and pressed during the resize. Keys are sent only while Notepad is the foreground window.
+# The mouse is moved and pressed during the resize. Keys are sent only while Codepad is the foreground window.
 function Invoke-Window.Verify {
 [CmdletBinding()]
 param([switch]$Interactive)
@@ -13101,7 +13116,7 @@ function Chord([byte[]]$Keys){foreach($k in $Keys){$key.DynamicInvoke($k,[byte]0
 $expectedBackdrop=@{mica=2;acrylic=3;reverseMica=4}
 try{
     foreach($material in 'mica','acrylic','reverseMica'){
-        $process=Start-Process -FilePath ([Environment]::ProcessPath) -ArgumentList @('-NoProfile','-STA','-File',('"'+[IO.Path]::Join($PSScriptRoot,'Start Notepad from Source.ps1')+'"'),'-NoSession','-NoAnimation','-RunSeconds','90','-Backdrop',$material) -WindowStyle Hidden -PassThru
+        $process=Start-Process -FilePath ([Environment]::ProcessPath) -ArgumentList @('-NoProfile','-STA','-File',('"'+[IO.Path]::Join($PSScriptRoot,'Start Codepad from Source.ps1')+'"'),'-NoSession','-NoAnimation','-RunSeconds','90','-Backdrop',$material) -WindowStyle Hidden -PassThru
         try{
             $until=[DateTime]::UtcNow.AddSeconds(90)
             $hwnd=[IntPtr]::Zero
@@ -13112,7 +13127,7 @@ try{
                 if($candidate -ne [IntPtr]::Zero){
                     $length=$getClassName.DynamicInvoke($candidate,$scratch,128)
                     $class=[Runtime.InteropServices.Marshal]::PtrToStringUni($scratch,$length)
-                    if($class.StartsWith([NotepadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)){$hwnd=$candidate}
+                    if($class.StartsWith([CodepadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)){$hwnd=$candidate}
                 }
             }
             if($hwnd -eq [IntPtr]::Zero){Record "$material window" 'a window' 'none' $false;continue}
@@ -13182,8 +13197,8 @@ try{
             $null=$show.DynamicInvoke($hwnd,9);Start-Sleep -Milliseconds 600
             $after=Rect $hwnd;Record 'restore after minimize returns the window' ($before -join ',') ($after -join ',') ((-not $isIconic.DynamicInvoke($hwnd)) -and (Near $after $before))
             if($Interactive){
-                # Snap with the keyboard, only while Notepad is the foreground window.
-                if($foreground.DynamicInvoke() -ne $hwnd){Record 'Win+Left, Win+Up, Win+Down' 'Notepad in the foreground' 'another window was in the foreground; no keys sent' $null}
+                # Snap with the keyboard, only while Codepad is the foreground window.
+                if($foreground.DynamicInvoke() -ne $hwnd){Record 'Win+Left, Win+Up, Win+Down' 'Codepad in the foreground' 'another window was in the foreground; no keys sent' $null}
                 else{
                     $before=Rect $hwnd
                     Chord @(0x5B,0x25)
@@ -13195,7 +13210,7 @@ try{
                         Chord @(0x5B,0x26);Record 'Win+Up maximizes the snapped window' $true $isZoomed.DynamicInvoke($hwnd) ($isZoomed.DynamicInvoke($hwnd) -eq $true)
                         Chord @(0x5B,0x28);Chord @(0x5B,0x28)
                         $after=Rect $hwnd;Record 'Win+Down twice returns the window from snap' ($before -join ',') ($after -join ',') (Near $after $before)
-                    }else{Record 'Win+Up, Win+Down' 'Notepad in the foreground' 'another window was in the foreground after Snap Assist; no keys sent' $null}
+                    }else{Record 'Win+Up, Win+Down' 'Codepad in the foreground' 'another window was in the foreground after Snap Assist; no keys sent' $null}
                 }
             }else{Record 'keyboard snapping' 'interactive desktop opt-in' 'skipped' $null}
         }finally{
@@ -13211,24 +13226,24 @@ try{
 # Folded from src\Services.Windows.ps1
 
 
-if($MyInvocation.InvocationName -eq '.'){throw 'Invoke Notepad.ps1 with &, not dot-sourcing.'}
+if($MyInvocation.InvocationName -eq '.'){throw 'Invoke Codepad.ps1 with &, not dot-sourcing.'}
 $ErrorActionPreference='Stop'
 if(-not $IsWindows){throw 'This direct Windows implementation requires PowerShell 7 on Windows.'}
-# Notepad's own conformance checks: the document model, and the native window, Direct2D and DirectWrite.
+# Codepad's own conformance checks: the document model, and the native window, Direct2D and DirectWrite.
 if($VerifyModel){Invoke-Model.Verify;return}
 if($VerifyWindow){Invoke-Window.Verify -Interactive:$InteractiveWindowVerification;return}
-if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Launch with pwsh -STA -File Notepad.ps1.'}
+if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Launch with pwsh -STA -File Codepad.ps1.'}
 if($VerifyGraphics){if($RunSeconds -gt 0){Invoke-Graphics.Smoke -Seconds $RunSeconds}else{Invoke-Graphics.Smoke};return}
 
 # Document core: a piece table. The original text is read-only, typed text is appended to an add buffer, and the
 # document is a list of pieces referring into the two. Edits split and replace pieces and are recorded in a journal;
 # undo and redo walk the journal. Saving streams the pieces out in order. Lowered by PSC; CoreLib only.
-class NotepadPiece {
+class CodepadPiece {
     [int] $Buffer
     [int] $Start
     [int] $Length
     [int] $LineBreaks
-    NotepadPiece([int] $buffer, [int] $start, [int] $length, [int] $lineBreaks) {
+    CodepadPiece([int] $buffer, [int] $start, [int] $length, [int] $lineBreaks) {
         $this.Buffer = $buffer
         $this.Start = $start
         $this.Length = $length
@@ -13236,26 +13251,26 @@ class NotepadPiece {
     }
 }
 
-class NotepadEdit {
+class CodepadEdit {
     [int] $Position
-    [NotepadPiece[]] $Removed
-    [NotepadPiece[]] $Inserted
+    [CodepadPiece[]] $Removed
+    [CodepadPiece[]] $Inserted
     # Edits sharing a group undo and redo together (a burst of typing).
     [int] $Group
-    NotepadEdit([int] $position, [NotepadPiece[]] $removed, [NotepadPiece[]] $inserted) {
+    CodepadEdit([int] $position, [CodepadPiece[]] $removed, [CodepadPiece[]] $inserted) {
         $this.Position = $position
         $this.Removed = $removed
         $this.Inserted = $inserted
     }
 }
 
-class NotepadDocument {
+class CodepadDocument {
     # Buffer 0 is the original text, buffer 1 the append-only add buffer.
     [char[]] $Original
     [char[]] $Added
     [int] $AddedLength
-    [System.Collections.Generic.List[NotepadPiece]] $Pieces
-    [System.Collections.Generic.List[NotepadEdit]] $Journal
+    [System.Collections.Generic.List[CodepadPiece]] $Pieces
+    [System.Collections.Generic.List[CodepadEdit]] $Journal
     [int] $JournalPosition
     [int] $SavedJournalPosition
     [int] $Length
@@ -13264,12 +13279,12 @@ class NotepadDocument {
     [int] $Group
     static [int] $ChunkLength = 65536
 
-    NotepadDocument([string] $text) {
+    CodepadDocument([string] $text) {
         $this.Original = $text.ToCharArray()
         $this.Added = [char[]]::new(4096)
         $this.AddedLength = 0
-        $this.Pieces = [System.Collections.Generic.List[NotepadPiece]]::new()
-        $this.Journal = [System.Collections.Generic.List[NotepadEdit]]::new()
+        $this.Pieces = [System.Collections.Generic.List[CodepadPiece]]::new()
+        $this.Journal = [System.Collections.Generic.List[CodepadEdit]]::new()
         $this.JournalPosition = 0
         $this.SavedJournalPosition = 0
         $this.Revision = 0
@@ -13277,8 +13292,8 @@ class NotepadDocument {
         [int] $total = $this.Original.Length
         [int] $at = 0
         while ($at -lt $total) {
-            [int] $take = [Math]::Min([NotepadDocument]::ChunkLength, $total - $at)
-            $this.Pieces.Add([NotepadPiece]::new(0, $at, $take, $this.CountBreaks(0, $at, $take)))
+            [int] $take = [Math]::Min([CodepadDocument]::ChunkLength, $total - $at)
+            $this.Pieces.Add([CodepadPiece]::new(0, $at, $take, $this.CountBreaks(0, $at, $take)))
             $at = $at + $take
         }
         $this.Length = $total
@@ -13324,13 +13339,13 @@ class NotepadDocument {
     [int] SplitAt([int] $position) {
         [int] $offset = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [NotepadPiece] $piece = $this.Pieces[$index]
+            [CodepadPiece] $piece = $this.Pieces[$index]
             if ($position -eq $offset) { return $index }
             if ($position -lt $offset + $piece.Length) {
                 [int] $leftLength = $position - $offset
                 [int] $leftBreaks = $this.CountBreaks($piece.Buffer, $piece.Start, $leftLength)
-                [NotepadPiece] $left = [NotepadPiece]::new($piece.Buffer, $piece.Start, $leftLength, $leftBreaks)
-                [NotepadPiece] $right = [NotepadPiece]::new($piece.Buffer, $piece.Start + $leftLength, $piece.Length - $leftLength, $piece.LineBreaks - $leftBreaks)
+                [CodepadPiece] $left = [CodepadPiece]::new($piece.Buffer, $piece.Start, $leftLength, $leftBreaks)
+                [CodepadPiece] $right = [CodepadPiece]::new($piece.Buffer, $piece.Start + $leftLength, $piece.Length - $leftLength, $piece.LineBreaks - $leftBreaks)
                 $this.Pieces[$index] = $left
                 $this.Pieces.Insert($index + 1, $right)
                 return $index + 1
@@ -13341,11 +13356,11 @@ class NotepadDocument {
     }
 
     # Replaces removeLength characters at position with the given pieces; returns the pieces removed.
-    [NotepadPiece[]] ReplacePieces([int] $position, [int] $removeLength, [NotepadPiece[]] $insert) {
+    [CodepadPiece[]] ReplacePieces([int] $position, [int] $removeLength, [CodepadPiece[]] $insert) {
         if ($position -lt 0 -or $removeLength -lt 0 -or $position + $removeLength -gt $this.Length) { throw [System.ArgumentOutOfRangeException]::new('position') }
         [int] $first = $this.SplitAt($position)
         [int] $last = $this.SplitAt($position + $removeLength)
-        [NotepadPiece[]] $removed = $this.Pieces.GetRange($first, $last - $first).ToArray()
+        [CodepadPiece[]] $removed = $this.Pieces.GetRange($first, $last - $first).ToArray()
         $this.Pieces.RemoveRange($first, $last - $first)
         for ([int] $i = 0; $i -lt $insert.Length; $i++) { $this.Pieces.Insert($first + $i, $insert[$i]) }
         [int] $insertedLength = 0
@@ -13355,7 +13370,7 @@ class NotepadDocument {
         return $removed
     }
 
-    [void] Record([NotepadEdit] $edit) {
+    [void] Record([CodepadEdit] $edit) {
         if ($this.JournalPosition -lt $this.Journal.Count) { $this.Journal.RemoveRange($this.JournalPosition, $this.Journal.Count - $this.JournalPosition) }
         $edit.Group = $this.Group
         $this.Journal.Add($edit)
@@ -13367,31 +13382,31 @@ class NotepadDocument {
     [void] Insert([int] $position, [string] $text) {
         if ($text.Length -eq 0) { return }
         [int] $start = $this.AppendText($text)
-        [NotepadPiece[]] $inserted = [NotepadPiece[]]::new(1)
-        $inserted[0] = [NotepadPiece]::new(1, $start, $text.Length, $this.CountBreaks(1, $start, $text.Length))
-        [NotepadPiece[]] $removed = $this.ReplacePieces($position, 0, $inserted)
-        $this.Record([NotepadEdit]::new($position, $removed, $inserted))
+        [CodepadPiece[]] $inserted = [CodepadPiece[]]::new(1)
+        $inserted[0] = [CodepadPiece]::new(1, $start, $text.Length, $this.CountBreaks(1, $start, $text.Length))
+        [CodepadPiece[]] $removed = $this.ReplacePieces($position, 0, $inserted)
+        $this.Record([CodepadEdit]::new($position, $removed, $inserted))
     }
 
     [void] Delete([int] $position, [int] $length) {
         if ($length -eq 0) { return }
-        [NotepadPiece[]] $none = [NotepadPiece[]]::new(0)
-        [NotepadPiece[]] $removed = $this.ReplacePieces($position, $length, $none)
-        $this.Record([NotepadEdit]::new($position, $removed, $none))
+        [CodepadPiece[]] $none = [CodepadPiece[]]::new(0)
+        [CodepadPiece[]] $removed = $this.ReplacePieces($position, $length, $none)
+        $this.Record([CodepadEdit]::new($position, $removed, $none))
     }
 
     [void] Replace([int] $position, [int] $length, [string] $text) {
-        [NotepadPiece[]] $inserted = [NotepadPiece[]]::new(0)
+        [CodepadPiece[]] $inserted = [CodepadPiece[]]::new(0)
         if ($text.Length -gt 0) {
             [int] $start = $this.AppendText($text)
-            $inserted = [NotepadPiece[]]::new(1)
-            $inserted[0] = [NotepadPiece]::new(1, $start, $text.Length, $this.CountBreaks(1, $start, $text.Length))
+            $inserted = [CodepadPiece[]]::new(1)
+            $inserted[0] = [CodepadPiece]::new(1, $start, $text.Length, $this.CountBreaks(1, $start, $text.Length))
         }
-        [NotepadPiece[]] $removed = $this.ReplacePieces($position, $length, $inserted)
-        $this.Record([NotepadEdit]::new($position, $removed, $inserted))
+        [CodepadPiece[]] $removed = $this.ReplacePieces($position, $length, $inserted)
+        $this.Record([CodepadEdit]::new($position, $removed, $inserted))
     }
 
-    [int] PiecesLength([NotepadPiece[]] $pieces) {
+    [int] PiecesLength([CodepadPiece[]] $pieces) {
         [int] $total = 0
         for ([int] $i = 0; $i -lt $pieces.Length; $i++) { $total = $total + $pieces[$i].Length }
         return $total
@@ -13404,11 +13419,11 @@ class NotepadDocument {
         [int] $undoing = $this.Journal[$this.JournalPosition - 1].Group
         while ($this.JournalPosition -gt 0 -and $this.Journal[$this.JournalPosition - 1].Group -eq $undoing) {
             $this.JournalPosition = $this.JournalPosition - 1
-            [NotepadEdit] $edit = $this.Journal[$this.JournalPosition]
-            [NotepadPiece[]] $ignored = $this.ReplacePieces($edit.Position, $this.PiecesLength($edit.Inserted), $edit.Removed)
+            [CodepadEdit] $edit = $this.Journal[$this.JournalPosition]
+            [CodepadPiece[]] $ignored = $this.ReplacePieces($edit.Position, $this.PiecesLength($edit.Inserted), $edit.Removed)
         }
         # The group's first edit, now at the journal position, holds where the restored text ends.
-        [NotepadEdit] $earliest = $this.Journal[$this.JournalPosition]
+        [CodepadEdit] $earliest = $this.Journal[$this.JournalPosition]
         return $earliest.Position + $this.PiecesLength($earliest.Removed)
     }
 
@@ -13418,12 +13433,12 @@ class NotepadDocument {
         if ($this.JournalPosition -eq $this.Journal.Count) { return -1 }
         [int] $redoing = $this.Journal[$this.JournalPosition].Group
         while ($this.JournalPosition -lt $this.Journal.Count -and $this.Journal[$this.JournalPosition].Group -eq $redoing) {
-            [NotepadEdit] $edit = $this.Journal[$this.JournalPosition]
-            [NotepadPiece[]] $ignored = $this.ReplacePieces($edit.Position, $this.PiecesLength($edit.Removed), $edit.Inserted)
+            [CodepadEdit] $edit = $this.Journal[$this.JournalPosition]
+            [CodepadPiece[]] $ignored = $this.ReplacePieces($edit.Position, $this.PiecesLength($edit.Removed), $edit.Inserted)
             $this.JournalPosition = $this.JournalPosition + 1
         }
         # The group's last edit, just before the journal position, holds where the inserted text ends.
-        [NotepadEdit] $latest = $this.Journal[$this.JournalPosition - 1]
+        [CodepadEdit] $latest = $this.Journal[$this.JournalPosition - 1]
         return $latest.Position + $this.PiecesLength($latest.Inserted)
     }
 
@@ -13431,7 +13446,7 @@ class NotepadDocument {
     [char] At([int] $position) {
         [int] $offset = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [NotepadPiece] $piece = $this.Pieces[$index]
+            [CodepadPiece] $piece = $this.Pieces[$index]
             if ($position -lt $offset + $piece.Length) { return $this.CharAt($piece.Buffer, $piece.Start + ($position - $offset)) }
             $offset = $offset + $piece.Length
         }
@@ -13444,7 +13459,7 @@ class NotepadDocument {
         $starts.Add(0)
         [int] $offset = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [NotepadPiece] $piece = $this.Pieces[$index]
+            [CodepadPiece] $piece = $this.Pieces[$index]
             if ($piece.LineBreaks -gt 0) {
                 [int] $end = $piece.Start + $piece.Length
                 [int] $at = $this.NextBreak($piece.Buffer, $piece.Start, $end)
@@ -13469,7 +13484,7 @@ class NotepadDocument {
         [int] $offset = 0
         [int] $seen = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [NotepadPiece] $piece = $this.Pieces[$index]
+            [CodepadPiece] $piece = $this.Pieces[$index]
             if ($seen + $piece.LineBreaks -ge $line) {
                 [int] $end = $piece.Start + $piece.Length
                 [int] $at = $this.NextBreak($piece.Buffer, $piece.Start, $end)
@@ -13489,7 +13504,7 @@ class NotepadDocument {
         [int] $offset = 0
         [int] $line = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [NotepadPiece] $piece = $this.Pieces[$index]
+            [CodepadPiece] $piece = $this.Pieces[$index]
             if ($position -lt $offset + $piece.Length) {
                 [int] $end = $piece.Start + ($position - $offset)
                 return $line + $this.CountBreaks($piece.Buffer, $piece.Start, $end - $piece.Start)
@@ -13507,7 +13522,7 @@ class NotepadDocument {
         [int] $offset = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
             if ($written -eq $length) { break }
-            [NotepadPiece] $piece = $this.Pieces[$index]
+            [CodepadPiece] $piece = $this.Pieces[$index]
             [int] $pieceEnd = $offset + $piece.Length
             if ($pieceEnd -gt $position) {
                 [int] $from = [Math]::Max($position, $offset)
@@ -13528,7 +13543,7 @@ class NotepadDocument {
         [System.IO.StreamWriter] $writer = [System.IO.StreamWriter]::new($temporary, $false, [System.Text.UTF8Encoding]::new($false))
         try {
             for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-                [NotepadPiece] $piece = $this.Pieces[$index]
+                [CodepadPiece] $piece = $this.Pieces[$index]
                 if ($piece.Buffer -eq 0) { $writer.Write($this.Original, $piece.Start, $piece.Length) }
                 else { $writer.Write($this.Added, $piece.Start, $piece.Length) }
             }
@@ -13539,7 +13554,7 @@ class NotepadDocument {
     }
 }
 
-function Invoke-NotepadComparison {
+function Invoke-CodepadComparison {
 param(
     [string] $UIAutomationTestDataDirectory = (Join-Path $PSScriptRoot 'UIAutomation-TestData'),
     [switch] $KeepProbeOpen,
@@ -13572,7 +13587,7 @@ New-Item -ItemType Directory -Path $UIAutomationTestDataDirectory -Force | Out-N
 function New-NativeDelegateType {
     param([string] $Name, [type] $ReturnType, [type[]] $ParameterTypes)
     if (-not $script:NativeModule) {
-        $assemblyName = [Reflection.AssemblyName]::new('NotepadComparisonNative')
+        $assemblyName = [Reflection.AssemblyName]::new('CodepadComparisonNative')
         $assembly = [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly(
             $assemblyName, [Reflection.Emit.AssemblyBuilderAccess]::Run)
         $script:NativeModule = $assembly.DefineDynamicModule('Interop')
@@ -13671,8 +13686,8 @@ function Get-CdpValue {
 
 function Get-BrowserAppState {
     param($Connection)
-    $prototype = Invoke-Cdp $Connection 'Runtime.evaluate' @{ expression = 'window.NotepadApp.prototype' }
-    if (-not $prototype.result.objectId) { throw 'NotepadApp prototype is unavailable.' }
+    $prototype = Invoke-Cdp $Connection 'Runtime.evaluate' @{ expression = 'window.CodepadApp.prototype' }
+    if (-not $prototype.result.objectId) { throw 'CodepadApp prototype is unavailable.' }
     $instances = Invoke-Cdp $Connection 'Runtime.queryObjects' @{ prototypeObjectId = $prototype.result.objectId }
     $state = Invoke-Cdp $Connection 'Runtime.callFunctionOn' @{
         objectId = $instances.objects.objectId
@@ -14000,7 +14015,7 @@ function Get-NativeAppWindowHandle {
                 try {
                     $pidValue = Get-UiaProperty $child 30002
                     $nameValue = Get-UiaProperty $child 30005
-                    if ($pidValue -eq $ProcessId -and $nameValue -eq ([NotepadIdentity]::Name())) {
+                    if ($pidValue -eq $ProcessId -and $nameValue -eq ([CodepadIdentity]::Name())) {
                         return [IntPtr](Get-UiaProperty $child 30020)
                     }
                     $next = Get-ComElementOut $walker 6 $child
@@ -14282,7 +14297,7 @@ if ($VerifyNativeFeatures) {
     $livePath=Join-Path $UIAutomationTestDataDirectory 'native-feature-replay-live.json'
     if(Test-Path $livePath){Remove-Item -LiteralPath $livePath}
     $startupErrors=Join-Path $UIAutomationTestDataDirectory 'native-feature-startup.stderr.log'
-    $nativeReplay=Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList @('-NoProfile','-STA','-File',('"'+(Join-Path $PSScriptRoot 'Start Notepad from Source.ps1')+'"'),'-NoSession','-Width','1000','-Height','720','-RunSeconds','120','-DiagnosticPath',('"'+$livePath+'"')) -WindowStyle Hidden -RedirectStandardError $startupErrors -PassThru
+    $nativeReplay=Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList @('-NoProfile','-STA','-File',('"'+(Join-Path $PSScriptRoot 'Start Codepad from Source.ps1')+'"'),'-NoSession','-Width','1000','-Height','720','-RunSeconds','120','-DiagnosticPath',('"'+$livePath+'"')) -WindowStyle Hidden -RedirectStandardError $startupErrors -PassThru
     $replayStates=[Collections.Generic.List[object]]::new();$replayChecks=[Collections.Generic.List[object]]::new()
     $replayRoot=[IntPtr]::Zero;$replayWalker=[IntPtr]::Zero;$replayUia=[IntPtr]::Zero;$replayUnknown=[IntPtr]::Zero
     # SendMessage virtualizes mouse coordinates when the sender and target use different DPI contexts.
@@ -14518,7 +14533,7 @@ if ($VerifyNativeFeatures) {
         Click-Replay 'format-table';Click-Replay 'flyout-table-add-column'
         $changedTable=(Read-Replay).Session.Tabs[-1].Text
         $newRows=$changedTable.Split([char]10)
-        $structure=$newRows.Length -eq 4 -and ([NotepadTableRow]::Parse($newRows[0])).Pipes.Length -eq 4
+        $structure=$newRows.Length -eq 4 -and ([CodepadTableRow]::Parse($newRows[0])).Pipes.Length -eq 4
         $replayChecks.Add([pscustomobject]@{Property='Table menu adds a row and a column';Expected='4 source rows × 3 columns';Observed=$changedTable;Verdict=if($structure){'TRUE'}else{'FALSE'}})
         Click-Replay 'menu-btn-edit';Click-Replay 'flyout-edit-0'
         Click-Replay 'menu-btn-edit';Click-Replay 'flyout-edit-0'
@@ -14573,12 +14588,12 @@ if ($VerifyNativeFeatures) {
                 else{[Windows.Forms.Clipboard]::SetDataObject($priorClipboard,$true,5,20)}
             }
         }
-        [pscustomobject]@{Machine=$env:COMPUTERNAME;WindowsBuild=[Environment]::OSVersion.Version.ToString();TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'Notepad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()} | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay.clixml')
+        [pscustomobject]@{Machine=$env:COMPUTERNAME;WindowsBuild=[Environment]::OSVersion.Version.ToString();TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'Codepad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()} | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay.clixml')
         $replayChecks | Format-Table -AutoSize
         if(@($replayChecks|Where-Object Verdict -eq 'FALSE').Count){throw 'The native feature replay found a defect.'}
     }finally{
         if($previousReplayDpi -ne [IntPtr]::Zero){$null=$setReplayDpi.DynamicInvoke($previousReplayDpi)}
-        [pscustomobject]@{TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'Notepad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()}|Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay-last-attempt.clixml')
+        [pscustomobject]@{TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'Codepad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()}|Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay-last-attempt.clixml')
         foreach($pointer in @($replayRoot,$replayWalker,$replayUia,$replayUnknown)){if($pointer -ne [IntPtr]::Zero){[void][Runtime.InteropServices.Marshal]::Release($pointer)}}
         $nativeReplay.Refresh();if(-not $nativeReplay.HasExited){$nativeReplay.Kill()}
     }
@@ -14621,12 +14636,12 @@ $name = [IO.Path]::GetFileName($probeFile)
 $probe = $null
 for ($attempt = 0; $attempt -lt 50; $attempt++) {
     Start-Sleep -Milliseconds 100
-    $probe = Get-Process Notepad -ErrorAction SilentlyContinue |
+    $probe = Get-Process Codepad -ErrorAction SilentlyContinue |
         Where-Object { $_.MainWindowTitle.StartsWith($name) } |
         Select-Object -First 1
     if ($probe) { break }
 }
-if (-not $probe) { throw "The new Notepad window for $name did not appear." }
+if (-not $probe) { throw "The new Codepad window for $name did not appear." }
 
 try {
     $uiaClass = [type]::GetTypeFromCLSID([guid]'ff48dba4-60ef-4201-aa87-54103eef594e')
@@ -14649,11 +14664,11 @@ try {
             $foreground = Get-NativeFunction 'user32.dll' 'SetForegroundWindow' $script:SetForegroundType
             [void]$foreground.DynamicInvoke([object[]]@([IntPtr]$probe.MainWindowHandle))
             $editor = Find-UiaElement $root $walker 'Text editor'
-            if ($editor -eq [IntPtr]::Zero) { throw 'The fresh Notepad editor was not found via UIA.' }
+            if ($editor -eq [IntPtr]::Zero) { throw 'The fresh Codepad editor was not found via UIA.' }
             try { $null = Invoke-ComSlot $editor 3 $script:ComNoArgType @() }
             finally { [void][Runtime.InteropServices.Marshal]::Release($editor) }
             $realCommands = @(
-                [pscustomobject]@{ Name='typed'; Text='Notepad comparison sample'; Chord=$null },
+                [pscustomobject]@{ Name='typed'; Text='Codepad comparison sample'; Chord=$null },
                 [pscustomobject]@{ Name='selected'; Text=$null; Chord=[uint16[]]@($vk.Control, $vk.A) },
                 [pscustomobject]@{ Name='undo'; Text=$null; Chord=[uint16[]]@($vk.Control, $vk.Z) },
                 [pscustomobject]@{ Name='redo'; Text=$null; Chord=[uint16[]]@($vk.Control, $vk.Y) }
@@ -14664,7 +14679,7 @@ try {
                 $states.Add((Capture-RealState $root $walker $probe.MainWindowHandle $command.Name $UIAutomationTestDataDirectory))
             }
             Send-KeyboardInput -Chord $vk.Control, $vk.S
-            # Saving can move keyboard focus away from the editor in recent Notepad builds.
+            # Saving can move keyboard focus away from the editor in recent Codepad builds.
             [void]$foreground.DynamicInvoke([object[]]@([IntPtr]$probe.MainWindowHandle))
             $editor = Find-UiaElement $root $walker 'Text editor'
             if ($editor -eq [IntPtr]::Zero) { throw 'The probe editor was lost after save.' }
@@ -15097,7 +15112,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
                 button = 'left'; clickCount = 1
             }
         }
-        $null = Invoke-Cdp $browser 'Input.insertText' @{ text = 'Notepad comparison sample' }
+        $null = Invoke-Cdp $browser 'Input.insertText' @{ text = 'Codepad comparison sample' }
         $states.Add((Save-BrowserState $browser 'original-typed' $UIAutomationTestDataDirectory))
         Add-BrowserReplayStates $browser 'original' $UIAutomationTestDataDirectory $states
         $browserEvidence = [pscustomobject]@{
@@ -15135,7 +15150,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
                     button = 'left'; clickCount = 1
                 }
             }
-            $null = Invoke-Cdp $built 'Input.insertText' @{ text = 'Notepad comparison sample' }
+            $null = Invoke-Cdp $built 'Input.insertText' @{ text = 'Codepad comparison sample' }
             $builtStates.Add((Save-BrowserState $built 'built-typed' $UIAutomationTestDataDirectory))
             Add-BrowserReplayStates $built 'built' $UIAutomationTestDataDirectory $builtStates
             $builtStates.ToArray() | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'built-edge.clixml')
@@ -15208,7 +15223,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
             $traceStates = [Collections.Generic.List[object]]::new()
             $traceStates.Add((Save-BrowserState $traced 'trace-empty' $UIAutomationTestDataDirectory))
             Click-CdpSelector $traced 'textarea'
-            $null = Invoke-Cdp $traced 'Input.insertText' @{ text = 'Notepad comparison sample' }
+            $null = Invoke-Cdp $traced 'Input.insertText' @{ text = 'Codepad comparison sample' }
             $traceStates.Add((Save-BrowserState $traced 'trace-typed' $UIAutomationTestDataDirectory))
             Add-BrowserReplayStates $traced 'trace' $UIAutomationTestDataDirectory $traceStates
             $traceStates.ToArray() | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'trace-edge.clixml')
@@ -15276,7 +15291,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
             $designStates = [Collections.Generic.List[object]]::new()
             $designStates.Add((Save-BrowserState $designBrowser 'design-empty' $UIAutomationTestDataDirectory))
             Click-CdpSelector $designBrowser 'textarea'
-            $null = Invoke-Cdp $designBrowser 'Input.insertText' @{ text='Notepad comparison sample' }
+            $null = Invoke-Cdp $designBrowser 'Input.insertText' @{ text='Codepad comparison sample' }
             $designStates.Add((Save-BrowserState $designBrowser 'design-typed' $UIAutomationTestDataDirectory))
             Add-BrowserReplayStates $designBrowser 'design' $UIAutomationTestDataDirectory $designStates
             [pscustomobject]@{
@@ -15339,7 +15354,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
                 Button = $fileModeButton
                 DialogTitle = $fileModeDialog.title
                 BrowserPreviewNotice = $fileModeDialog.text
-                Verdict = if ($fileModeState.settings.copyMode -eq 'file' -and $fileModeButton -eq 'Copy whole document as .txt file' -and $fileModeDialog.text -like '*native Notepad-PS1 renderer*') { 'TRUE' } else { 'FALSE' }
+                Verdict = if ($fileModeState.settings.copyMode -eq 'file' -and $fileModeButton -eq 'Copy whole document as .txt file' -and $fileModeDialog.text -like '*native Codepad-PS1 renderer*') { 'TRUE' } else { 'FALSE' }
             }
             $fileModeResult | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'design-copy-file-mode-probe.clixml')
             @($copyTextCapture, $copyFileCapture) | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'design-copy-captures.clixml')
@@ -15351,7 +15366,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
 }
 
 $nativeProcess = Start-Process -FilePath 'C:\bin\pwsh\pwsh.exe' -ArgumentList @(
-    '-NoProfile', '-STA', '-File', ('"' + (Join-Path $PSScriptRoot 'Notepad.ps1') + '"'),
+    '-NoProfile', '-STA', '-File', ('"' + (Join-Path $PSScriptRoot 'Codepad.ps1') + '"'),
     '-NoSession', '-NoAnimation', '-RunSeconds', '15', '-Width', '768', '-Height', '478'
 ) -PassThru
 try {
@@ -15359,16 +15374,16 @@ try {
     for ($attempt = 0; $attempt -lt 100; $attempt++) {
         Start-Sleep -Milliseconds 100
         $nativeProcess.Refresh()
-        if ($nativeProcess.HasExited) { throw "Notepad.ps1 exited with $($nativeProcess.ExitCode)." }
+        if ($nativeProcess.HasExited) { throw "Codepad.ps1 exited with $($nativeProcess.ExitCode)." }
         $nativeHandle = Get-NativeAppWindowHandle $nativeProcess.Id
         if ($nativeHandle -ne [IntPtr]::Zero) { break }
     }
-    if ($nativeHandle -eq [IntPtr]::Zero) { throw 'Notepad.ps1 did not expose its native app window through UIA.' }
+    if ($nativeHandle -eq [IntPtr]::Zero) { throw 'Codepad.ps1 did not expose its native app window through UIA.' }
     $nativeImage = Join-Path $UIAutomationTestDataDirectory 'ps1-empty.png'
     Save-WindowImage $nativeHandle $nativeImage 768 478
     $nativeEvidence = [pscustomobject]@{
         Metadata = [pscustomobject]@{
-            SourceSHA256 = (Get-FileHash (Join-Path $PSScriptRoot 'Notepad.ps1') -Algorithm SHA256).Hash
+            SourceSHA256 = (Get-FileHash (Join-Path $PSScriptRoot 'Codepad.ps1') -Algorithm SHA256).Hash
             TimeUtc = [datetime]::UtcNow
             WidthRequested = 768
             HeightRequested = 478
@@ -15421,7 +15436,7 @@ $rows | Format-Table -AutoSize
 }
 if ($Compare) {
     if ([string]::IsNullOrEmpty($UIAutomationTestDataDirectory)) { $UIAutomationTestDataDirectory = Join-Path $PSScriptRoot 'UIAutomation-TestData' }
-    Invoke-NotepadComparison -UIAutomationTestDataDirectory $UIAutomationTestDataDirectory -RefreshReal:$RefreshReal -SkipBrowser:$SkipBrowser -KeepProbeOpen:$KeepProbeOpen -ExtractTypeScript:$ExtractTypeScript -BuildTypeScript:$BuildTypeScript -BuildDesign:$BuildDesign -VerifyNativeFeatures:$VerifyNativeFeatures -CatalogIcons:$CatalogIcons
+    Invoke-CodepadComparison -UIAutomationTestDataDirectory $UIAutomationTestDataDirectory -RefreshReal:$RefreshReal -SkipBrowser:$SkipBrowser -KeepProbeOpen:$KeepProbeOpen -ExtractTypeScript:$ExtractTypeScript -BuildTypeScript:$BuildTypeScript -BuildDesign:$BuildDesign -VerifyNativeFeatures:$VerifyNativeFeatures -CatalogIcons:$CatalogIcons
     return
 }
 # The user's settings, one typed property per setting, named as the saved JSON names them. Get and Set reach a
@@ -15682,7 +15697,7 @@ class FluentTheme {
     }
 }
 
-class NotepadSettings {
+class CodepadSettings {
     [string]$theme
     [string]$fontFamily
     [string]$fontStyle
@@ -15766,7 +15781,7 @@ class NotepadSettings {
             'backgroundOpacity' { $this.backgroundOpacity = $Value; return }
             'gradientEnabled' { $this.gradientEnabled = $Value; return }
             'gradientStrength' { $this.gradientStrength = $Value; return }
-            'colors' { $this.colors = [NotepadSettings]::ColorTable($Value); return }
+            'colors' { $this.colors = [CodepadSettings]::ColorTable($Value); return }
             'ansiColors' { $this.ansiColors = $Value; return }
             'windowIcon' { $this.windowIcon = $Value; return }
             'entranceAnimation' { $this.entranceAnimation = $Value; return }
@@ -15775,8 +15790,8 @@ class NotepadSettings {
     }
 
     # An independent copy: the colour table and the ANSI colours are copied, not shared.
-    [NotepadSettings] Copy() {
-        $copy = [NotepadSettings]::new()
+    [CodepadSettings] Copy() {
+        $copy = [CodepadSettings]::new()
         foreach ($name in $this.SettingNames()) {
             $value = $this.Get($name)
             if ($value -is [string[]]) { $value = ([string[]]$value).Clone() }
@@ -15800,22 +15815,22 @@ class NotepadSettings {
     # Writes config.ini: every setting, the ones that differ from -Defaults as key=value and the rest commented out
     # as ;key=value, so the file shows every setting while only changes take effect. The colour table and the ANSI
     # colours have sections of their own, entry by entry.
-    [void] WriteIni([IO.TextWriter]$Writer, [NotepadSettings]$Defaults) {
-        $Writer.WriteLine('; Notepad settings. Lines starting with ; are defaults; remove the ; to change one.')
-        $Writer.WriteLine('[Notepad]')
+    [void] WriteIni([IO.TextWriter]$Writer, [CodepadSettings]$Defaults) {
+        $Writer.WriteLine('; Codepad settings. Lines starting with ; are defaults; remove the ; to change one.')
+        $Writer.WriteLine('[Codepad]')
         foreach ($name in $this.SettingNames()) {
             if ($name -in 'colors', 'ansiColors') { continue }
-            $value = [NotepadSettings]::IniText($this.Get($name))
-            $prefix = if ([string]::Equals($value, [NotepadSettings]::IniText($Defaults.Get($name)), [StringComparison]::Ordinal)) { ';' } else { '' }
+            $value = [CodepadSettings]::IniText($this.Get($name))
+            $prefix = if ([string]::Equals($value, [CodepadSettings]::IniText($Defaults.Get($name)), [StringComparison]::Ordinal)) { ';' } else { '' }
             $Writer.WriteLine($prefix + $name + '=' + $value)
         }
         $Writer.WriteLine()
         $Writer.WriteLine('[Colors]')
         # The Settings page's roles in its order, then any other role the table holds (one added by hand), by name.
         $roles = [Collections.Generic.List[string]]::new()
-        foreach ($role in [NotepadSettings]::ColorRoles()) { if ($this.colors.ContainsKey($role)) { $roles.Add($role) } }
+        foreach ($role in [CodepadSettings]::ColorRoles()) { if ($this.colors.ContainsKey($role)) { $roles.Add($role) } }
         $others = [Collections.Generic.List[string]]::new()
-        foreach ($role in $this.colors.Keys) { if ($role -notin [NotepadSettings]::ColorRoles()) { $others.Add($role) } }
+        foreach ($role in $this.colors.Keys) { if ($role -notin [CodepadSettings]::ColorRoles()) { $others.Add($role) } }
         $others.Sort([StringComparer]::OrdinalIgnoreCase)
         $roles.AddRange($others)
         foreach ($role in $roles) {
@@ -15861,7 +15876,7 @@ class NotepadSettings {
                 if ($index -lt $this.ansiColors.Length -and [Text.RegularExpressions.Regex]::IsMatch($value,'^#[0-9a-fA-F]{6}$')) { $this.ansiColors[$index] = $value }
                 continue
             }
-            if ($section -ne 'Notepad' -or $key -notin $this.SettingNames() -or $key -in 'colors', 'ansiColors') { continue }
+            if (($section -ne 'Codepad' -and $section -ne 'Notepad') -or $key -notin $this.SettingNames() -or $key -in 'colors', 'ansiColors') { continue }
             $current = $this.Get($key)
             if ($current -is [bool]) { $this.Set($key, [bool]::Parse($value)) }
             elseif ($current -is [int]) { $this.Set($key, [int]::Parse($value, [Globalization.NumberStyles]::AllowLeadingSign, $culture)) }
@@ -15869,24 +15884,28 @@ class NotepadSettings {
         }
     }
 }
-# Notepad's icons, typed geometry built once.
-[Collections.Generic.Dictionary[string,NotepadIcon]]$icons=[NotepadIcons]::All()
-[NotepadSettings]$settings=[NotepadSettings]::new()
+# Codepad's icons, typed geometry built once.
+[Collections.Generic.Dictionary[string,CodepadIcon]]$icons=[CodepadIcons]::All()
+[CodepadSettings]$settings=[CodepadSettings]::new()
 $settings.theme='dark';$settings.fontFamily='Consolas';$settings.fontStyle='Regular';$settings.fontSize='11';$settings.wordWrap=$true;$settings.formatting=$true
 $settings.openingFiles='newTab';$settings.startupOption='continueSession';$settings.recentFilesEnabled=$false;$settings.spellCheck=$true;$settings.showStatusBar=$true;$settings.zoom=100
 $settings.backdrop='solid';$settings.entranceAnimation='fade';$settings.cornerStyle='curved';$settings.copyAsFile=$false
 $settings.backgroundOpacity=85;$settings.gradientEnabled=$false;$settings.gradientStrength=30
-$settings.colors=[NotepadSettings]::ColorTable(@{foreground='';tabs='';cursor='';selectionBackground='';topLeft='#272727';topRight='#272727';bottomLeft='#272727';bottomRight='#272727';chrome=''})
+$settings.colors=[CodepadSettings]::ColorTable(@{foreground='';tabs='';cursor='';selectionBackground='';topLeft='#272727';topRight='#272727';bottomLeft='#272727';bottomRight='#272727';chrome=''})
 $settings.ansiColors=@('#0C0C0C','#C50F1F','#13A10E','#C19C00','#0037DA','#881798','#3A96DD','#CCCCCC','#767676','#E74856','#16C60C','#F9F1A5','#3B78FF','#B4009E','#61D6D6','#F2F2F2')
 $settings.windowIcon='default'
-$store=[NotepadIdentity]::Storage()
+$store=[CodepadIdentity]::Storage()
 if(!$NoSession){
     $legacyStore=[IO.Path]::Join([Environment]::GetFolderPath('LocalApplicationData'),'NotepadPS1')
-    try{[NotepadIdentity]::Migrate($legacyStore,$store)}
+    $previousStore=[IO.Path]::Join([Environment]::GetFolderPath('LocalApplicationData'),'MansfieldPlumbing','Notepad')
+    try{
+        [CodepadIdentity]::Migrate($previousStore,$store)
+        [CodepadIdentity]::Migrate($legacyStore,$store)
+    }
     catch{[Console]::Error.WriteLine('Could not migrate legacy Notepad data: '+$_.Exception.Message)}
 }
 # Settings live in config.ini beside the program; the open tabs in session.bin in the user's application data.
-[NotepadSettings]$defaultSettings=$settings.Copy()
+[CodepadSettings]$defaultSettings=$settings.Copy()
 [string]$configPath=[IO.Path]::Join($PSScriptRoot,'config.ini')
 [string]$userConfigPath=[IO.Path]::Join($store,'config.ini')
 [string]$configReadPath=$configPath
@@ -15897,16 +15916,16 @@ $sessionPath=[IO.Path]::Join($store,'session.bin')
 $recentPath=[IO.Path]::Join($store,'recent.txt')
 # Where the window was left, beside the session.
 $placementPath=[IO.Path]::Join($store,'window.bin')
-[NotepadPlacement]$placement=$null
+[CodepadPlacement]$placement=$null
 if(-not $NoSession -and -not $SeparateWindow -and [IO.Path]::Exists($placementPath)){
-    try{$placementReader=[IO.BinaryReader]::new([IO.File]::OpenRead($placementPath));try{$placement=[NotepadPlacement]::Read($placementReader)}finally{$placementReader.Dispose()}}catch{}
+    try{$placementReader=[IO.BinaryReader]::new([IO.File]::OpenRead($placementPath));try{$placement=[CodepadPlacement]::Read($placementReader)}finally{$placementReader.Dispose()}}catch{}
 }
 if(-not $NoSession -and [IO.Path]::Exists($configReadPath)){
     try{$configReader=[IO.StreamReader]::new($configReadPath);try{$settings.ReadIni($configReader)}finally{$configReader.Dispose()}}catch{}
 }
 if($Backdrop){$settings.backdrop=$Backdrop};if($CornerStyle){$settings.cornerStyle=$CornerStyle}
-[NotepadModel]$model=Invoke-Model -Settings $settings
-[NotepadModelState]$state=$model.State()
+[CodepadModel]$model=Invoke-Model -Settings $settings
+[CodepadModelState]$state=$model.State()
 if(-not $NoSession -and -not $SeparateWindow -and !$DetachedSession -and $settings.startupOption -eq 'continueSession' -and [IO.Path]::Exists($sessionPath)){
     try{$sessionReader=[IO.BinaryReader]::new([IO.File]::OpenRead($sessionPath));try{$model.ReadSession($sessionReader)}finally{$sessionReader.Dispose()}}catch{}
 }
@@ -15929,32 +15948,32 @@ if($Path){
         if($state.Tabs[0].Document.Length -eq 0 -and $state.Tabs.Count -eq 2){$model.CloseTab($state.Tabs[0].Id)}
     }catch{$startupOpenError=$_.Exception.Message}
 }
-[NotepadWindow]$window=$null;[NotepadGraphics]$graphics=$null
+[CodepadWindow]$window=$null;[CodepadGraphics]$graphics=$null
 # A choice in a dropdown: the text shown and the setting value it stands for.
-class NotepadOption {
+class CodepadOption {
     [string]$Text
     [string]$Value
 }
 # A choice made in a dropdown: the setting it is for and the value chosen.
-class NotepadSettingChoice {
+class CodepadSettingChoice {
     [string]$Key
     [string]$Value
 }
 # An open dropdown: the setting it chooses, its choices, and the control it hangs from.
-class NotepadDropdown {
+class CodepadDropdown {
     [string]$Key
-    [NotepadOption[]]$Options
+    [CodepadOption[]]$Options
     [double[]]$Rect
     [string]$Id
 }
 # A modal dialog button: the command it runs and that command's data (a tab id, or none).
-class NotepadModalButton {
+class CodepadModalButton {
     [string]$Text
     [FluentAction]$Action
     [Nullable[int]]$Data
     [bool]$Primary
 }
-class NotepadPowerShell {
+class CodepadPowerShell {
     [Diagnostics.Process]$Process
     [Threading.Tasks.Task[string]]$OutputRead
     [Threading.Tasks.Task[string]]$ErrorRead
@@ -16045,10 +16064,10 @@ class NotepadPowerShell {
 }
 
 # A modal dialog. Markdown is $null unless the dialog previews a document.
-class NotepadModal {
+class CodepadModal {
     [string]$Title
     [string]$Message
-    [NotepadModalButton[]]$Buttons
+    [CodepadModalButton[]]$Buttons
     [bool]$PowerShell
     [bool]$Link
     [string]$LinkText
@@ -16059,7 +16078,7 @@ class NotepadModal {
     [string]$Markdown
 }
 # The canvas color picker: the color in HSV and RGB, the text in its inputs, and where it is drawn.
-class NotepadColorPicker {
+class CodepadColorPicker {
     [string]$Role
     [int]$Ansi
     [double]$H
@@ -16083,7 +16102,7 @@ class NotepadColorPicker {
 }
 # A hit-test node: a rectangle drawn this frame, the command it runs and that command's data, the cursor over it, the
 # frame that drew it, and the clip it was drawn under ($null when unclipped).
-class NotepadHitNode {
+class CodepadHitNode {
     [string]$Id
     [double[]]$Rect
     [FluentAction]$Action
@@ -16092,20 +16111,20 @@ class NotepadHitNode {
     [int]$Generation
     [double[]]$Clip
     # A shallow copy: the copy shares Rect, Clip and Data with this node.
-    [NotepadHitNode] Copy() {
-        return [NotepadHitNode]@{Id=$this.Id;Rect=$this.Rect;Action=$this.Action;Data=$this.Data;Cursor=$this.Cursor;Generation=$this.Generation;Clip=$this.Clip}
+    [CodepadHitNode] Copy() {
+        return [CodepadHitNode]@{Id=$this.Id;Rect=$this.Rect;Action=$this.Action;Data=$this.Data;Cursor=$this.Cursor;Generation=$this.Generation;Clip=$this.Clip}
     }
 }
 # An icon the window can show: a Windows system icon (standard, LoadIconW) or shell stock icon (stock), and its key.
-class NotepadIconChoice {
+class CodepadIconChoice {
     [string]$Key
     [string]$Kind
     [int]$Id
-    NotepadIconChoice([string]$Kind, [int]$Id) { $this.Kind = $Kind; $this.Id = $Id; $this.Key = $Kind + ':' + $Id }
+    CodepadIconChoice([string]$Kind, [int]$Id) { $this.Kind = $Kind; $this.Id = $Id; $this.Key = $Kind + ':' + $Id }
 }
 # A menu row: a command (Action, with its Data) shown as Text with its Shortcut; or a separator; or a submenu, which
 # Submenu names and Rows fills. Checked is $null on a row that shows no check mark.
-class NotepadMenuRow {
+class CodepadMenuRow {
     [string]$Text
     [FluentAction]$Action
     [object]$Data
@@ -16113,21 +16132,21 @@ class NotepadMenuRow {
     [double]$FontSize = 13
     [string]$Glyph
     [string]$Submenu
-    [NotepadMenuRow[]]$Rows
+    [CodepadMenuRow[]]$Rows
     [Nullable[bool]]$Checked
     [bool]$Disabled
     [bool]$Separator
 }
 # A card on the Settings page: a section heading, or a setting shown with a toggle, a choice, a button, the opacity
 # slider or an accordion that opens more below it.
-class NotepadSettingCard {
+class CodepadSettingCard {
     [string]$Section
     [string]$Title
     [string]$Subtitle
     [string]$Icon
     [string]$Key
     [bool]$Toggle
-    [NotepadOption[]]$Select
+    [CodepadOption[]]$Select
     [double]$SelectWidth
     [string]$Accordion
     [FluentAction]$Button
@@ -16135,44 +16154,44 @@ class NotepadSettingCard {
     [bool]$Slider
 }
 # A font setting's row in the Font accordion: its label, the setting, the choices and the dropdown's width.
-class NotepadFontRow {
+class CodepadFontRow {
     [string]$Label
     [string]$Key
     [string[]]$Options
     [double]$Width
 }
 # A status-bar item: its hit-test id, text, width and the command it runs ('none' for none).
-class NotepadStatusItem {
+class CodepadStatusItem {
     [string]$Id
     [string]$Text
     [double]$Width
     [FluentAction]$Action
 }
 # A button on the find bar: its hit region's id, its icon and the action it asks for.
-class NotepadFindButton {
+class CodepadFindButton {
     [string]$Id
     [string]$Icon
     [FluentAction]$Action
 }
 # A menu-bar button: the menu it opens, its text and width.
-class NotepadMenuEntry {
+class CodepadMenuEntry {
     [string]$Name
     [string]$Text
     [double]$Width
 }
 # One line of the document as the editor's gate drew it this frame: its line number, where it starts in the text,
 # its length without the line break, its top in window coordinates, its laid-out height and its text layout.
-class NotepadSourceSpan {
+class CodepadSourceSpan {
     [int]$Start
     [int]$Length
     [int]$Palette
-    NotepadSourceSpan([int]$Start,[int]$Length,[int]$Palette){
+    CodepadSourceSpan([int]$Start,[int]$Length,[int]$Palette){
         $this.Start=$Start;$this.Length=$Length;$this.Palette=$Palette
     }
 }
 
-class NotepadCLexer {
-    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[NotepadSourceSpan]]$Spans){
+class CodepadCLexer {
+    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
         $i=0
         $length=$Text.Length
         $block=($State -band 1) -ne 0
@@ -16222,7 +16241,7 @@ class NotepadCLexer {
                 $i++
                 if($directive -and ![char]::IsWhiteSpace($c)){$color=9}
             }
-            if($null -ne $Spans -and $color -ge 0){$Spans.Add([NotepadSourceSpan]::new($start,$i-$start,$color))}
+            if($null -ne $Spans -and $color -ge 0){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$color))}
         }
         $continued=$Text.EndsWith('\',[StringComparison]::Ordinal)
         $exit=0
@@ -16233,18 +16252,18 @@ class NotepadCLexer {
     }
 }
 
-class NotepadPowerShellLexer {
-    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[NotepadSourceSpan]]$Spans){
+class CodepadPowerShellLexer {
+    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
         $end=$Text.Length
         $i=0
         $stateNow=$State
         if($stateNow -eq 2 -or $stateNow -eq 3){
             $closing=if($stateNow -eq 2){'"@'}else{"'@"}
             if(!$Text.StartsWith($closing,[StringComparison]::Ordinal)){
-                if($null -ne $Spans -and $end -gt 0){$Spans.Add([NotepadSourceSpan]::new(0,$end,10))}
+                if($null -ne $Spans -and $end -gt 0){$Spans.Add([CodepadSourceSpan]::new(0,$end,10))}
                 return $stateNow
             }
-            if($null -ne $Spans){$Spans.Add([NotepadSourceSpan]::new(0,2,10))}
+            if($null -ne $Spans){$Spans.Add([CodepadSourceSpan]::new(0,2,10))}
             $i=2;$stateNow=0
         }
         while($i -lt $end){
@@ -16300,13 +16319,13 @@ class NotepadPowerShellLexer {
                     elseif($word -in @('-eq','-ne','-lt','-le','-gt','-ge','-ceq','-cne','-like','-notlike','-match','-notmatch','-replace','-contains','-notcontains','-in','-notin','-is','-isnot','-as','-and','-or','-xor','-not','-band','-bor','-bxor','-bnot','-shl','-shr','-split','-join','-f')){$color=14}
                 }
             }else{$i++}
-            if($null -ne $Spans -and $color -ge 0){$Spans.Add([NotepadSourceSpan]::new($start,$i-$start,$color))}
+            if($null -ne $Spans -and $color -ge 0){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$color))}
         }
         return $stateNow
     }
 }
 
-class NotepadInlineLine {
+class CodepadInlineLine {
     [string]$Text
     [int[]]$VisibleAtSource
     [int[]]$SourceAtVisible
@@ -16335,8 +16354,8 @@ class NotepadInlineLine {
         return $builder.ToString()
     }
 
-    static [NotepadInlineLine] Map([string]$Source){
-        $line=[NotepadInlineLine]::new()
+    static [CodepadInlineLine] Map([string]$Source){
+        $line=[CodepadInlineLine]::new()
         $length=$Source.Length
         $markers=[int[]]::new($length)
         $effects=[int[]]::new($length+1)
@@ -16396,8 +16415,8 @@ class NotepadInlineLine {
         return $line
     }
 
-    static [NotepadInlineLine] MapBlock([string]$Source){
-        $block=[NotepadInlineLine]::new()
+    static [CodepadInlineLine] MapBlock([string]$Source){
+        $block=[CodepadInlineLine]::new()
         $block.VisibleAtSource=[int[]]::new($Source.Length+1)
         $textBuilder=[Text.StringBuilder]::new()
         $offsets=[Collections.Generic.List[int]]::new()
@@ -16407,7 +16426,7 @@ class NotepadInlineLine {
         do{
             $rawEnd=$Source.IndexOf([char]10,$rawStart)
             if($rawEnd -lt 0){$rawEnd=$Source.Length}
-            $line=[NotepadInlineLine]::Map($Source.Substring($rawStart,$rawEnd-$rawStart))
+            $line=[CodepadInlineLine]::Map($Source.Substring($rawStart,$rawEnd-$rawStart))
             $visibleStart=$textBuilder.Length
             for($i=0;$i -lt $line.VisibleAtSource.Length;$i++){
                 $block.VisibleAtSource[$rawStart+$i]=$visibleStart+$line.VisibleAtSource[$i]
@@ -16437,7 +16456,7 @@ class NotepadInlineLine {
             $length=$end-$start
             $lineFlags=[int[]]::new($length)
             [Array]::Copy($Flags,$start,$lineFlags,0,$length)
-            $null=$builder.Append([NotepadInlineLine]::Serialize($Visible.Substring($start,$length),$lineFlags))
+            $null=$builder.Append([CodepadInlineLine]::Serialize($Visible.Substring($start,$length),$lineFlags))
             if($end -lt $Visible.Length){$null=$builder.Append([char]10)}
             $start=$end+1
         }
@@ -16470,11 +16489,11 @@ class NotepadInlineLine {
     }
 }
 
-class NotepadTableRow {
+class CodepadTableRow {
     [string]$Source
     [int[]]$Pipes
 
-    static [NotepadTableRow] Parse([string]$SourceText){
+    static [CodepadTableRow] Parse([string]$SourceText){
         if($SourceText.Length -lt 2 -or $SourceText[0] -ne '|' -or $SourceText[-1] -ne '|'){return $null}
         $positions=[Collections.Generic.List[int]]::new()
         for($i=0;$i -lt $SourceText.Length;$i++){
@@ -16482,7 +16501,7 @@ class NotepadTableRow {
             if($SourceText[$i] -eq '|'){$positions.Add($i)}
         }
         if($positions.Count -lt 2 -or $positions[$positions.Count-1] -ne $SourceText.Length-1){return $null}
-        $row=[NotepadTableRow]::new();$row.Source=$SourceText;$row.Pipes=$positions.ToArray()
+        $row=[CodepadTableRow]::new();$row.Source=$SourceText;$row.Pipes=$positions.ToArray()
         return $row
     }
 
@@ -16495,11 +16514,11 @@ class NotepadTableRow {
         return $true
     }
 
-    [NotepadInlineLine] Cell([int]$Column){
+    [CodepadInlineLine] Cell([int]$Column){
         $from=$this.Pipes[$Column]+1
         $end=$this.Pipes[$Column+1]
         $sourceText=$this.Source.Substring($from,$end-$from)
-        $original=[NotepadInlineLine]::Map($sourceText)
+        $original=[CodepadInlineLine]::Map($sourceText)
         if(!$original.Text.Contains('\|')){return $original}
         $visible=[Text.StringBuilder]::new()
         $positions=[Collections.Generic.List[int]]::new()
@@ -16535,8 +16554,8 @@ class NotepadTableRow {
         return $original
     }
 
-    [NotepadInlineLine] Project([int[]]$Widths,[int[]]$Alignment,[bool]$Divider){
-        $mapped=[NotepadInlineLine]::new()
+    [CodepadInlineLine] Project([int[]]$Widths,[int[]]$Alignment,[bool]$Divider){
+        $mapped=[CodepadInlineLine]::new()
         $mapped.VisibleAtSource=[int[]]::new($this.Source.Length+1)
         $builder=[Text.StringBuilder]::new()
         $positions=[Collections.Generic.List[int]]::new()
@@ -16585,18 +16604,18 @@ class NotepadTableRow {
     }
 }
 
-class NotepadTableView {
+class CodepadTableView {
     [int]$FirstLine
     [int]$LastLine
     [int[]]$Widths
     [int[]]$Alignment
 
-    static [NotepadTableView] Resolve([string[]]$Rows,[int]$First){
+    static [CodepadTableView] Resolve([string[]]$Rows,[int]$First){
         if($Rows.Length -lt 2 -or $Rows.Length -gt 128){return $null}
-        $header=[NotepadTableRow]::Parse($Rows[0])
-        $divider=[NotepadTableRow]::Parse($Rows[1])
+        $header=[CodepadTableRow]::Parse($Rows[0])
+        $divider=[CodepadTableRow]::Parse($Rows[1])
         if(!$header -or $header.IsDivider() -or !$divider -or $divider.Pipes.Length -ne $header.Pipes.Length -or !$divider.IsDivider()){return $null}
-        $view=[NotepadTableView]::new()
+        $view=[CodepadTableView]::new()
         $view.FirstLine=$First;$view.LastLine=$First+$Rows.Length-1
         $view.Widths=[int[]]::new($header.Pipes.Length-1)
         $view.Alignment=[int[]]::new($view.Widths.Length)
@@ -16609,7 +16628,7 @@ class NotepadTableView {
             }
         }
         foreach($line in $Rows){
-            $candidate=[NotepadTableRow]::Parse($line)
+            $candidate=[CodepadTableRow]::Parse($line)
             if(!$candidate -or $candidate.Pipes.Length -ne $header.Pipes.Length){return $null}
             for($column=0;$column -lt $view.Widths.Length;$column++){
                 $cell=$candidate.Cell($column)
@@ -16620,20 +16639,20 @@ class NotepadTableView {
     }
 }
 
-class NotepadGateLine {
+class CodepadGateLine {
     [int]$Line
     [int]$Start
     [int]$Length
     [double]$Top
     [double]$Height
     [IntPtr]$Layout
-    [NotepadInlineLine]$Inline
-    [NotepadTableRow]$TableRow
+    [CodepadInlineLine]$Inline
+    [CodepadTableRow]$TableRow
     [bool]$TableDivider
 }
 
 # The interface state. A value-type member that starts unset is Nullable: it reads $null until first set.
-class NotepadUi {
+class CodepadUi {
     [Collections.Generic.HashSet[int]]$MarkdownFormattedTabs=[Collections.Generic.HashSet[int]]::new()
     [Collections.Generic.Dictionary[int,int]]$InlineTyping=[Collections.Generic.Dictionary[int,int]]::new()
     [bool]$Dirty
@@ -16671,8 +16690,8 @@ class NotepadUi {
     [double]$SettingsScroll
     [bool]$Find
     [bool]$Replace
-    [NotepadModal]$Modal
-    [NotepadDropdown]$Dropdown
+    [CodepadModal]$Modal
+    [CodepadDropdown]$Dropdown
     [bool]$Drag
     [bool]$Blink
     [datetime]$LastBlink
@@ -16681,15 +16700,15 @@ class NotepadUi {
     [double]$Height
     [double]$Dpi
     [int]$Generation
-    [Collections.Generic.Dictionary[string,NotepadHitNode]]$Nodes
-    [Collections.Generic.List[NotepadHitNode]]$Hits
-    [Collections.Generic.List[NotepadHitNode]]$NextHits
+    [Collections.Generic.Dictionary[string,CodepadHitNode]]$Nodes
+    [Collections.Generic.List[CodepadHitNode]]$Hits
+    [Collections.Generic.List[CodepadHitNode]]$NextHits
     [Collections.Generic.Dictionary[string,IntPtr]]$TextCache
     [IntPtr]$EditorLayout
     [string]$EditorKey
     [double[]]$EditorOrigin
     [double[]]$EditorRect
-    [NotepadTextMetrics]$EditorMetrics
+    [CodepadTextMetrics]$EditorMetrics
     [bool]$EnsureCaret
     [int]$InputAnchor
     [int]$InputFocus
@@ -16699,7 +16718,7 @@ class NotepadUi {
     [Nullable[int]]$ClickSequence
     [Nullable[int]]$ScrollSequence
     [string]$EntranceStatus
-    [Collections.Generic.List[NotepadEntranceSample]]$EntranceSamples
+    [Collections.Generic.List[CodepadEntranceSample]]$EntranceSamples
     [Nullable[datetime]]$HoverSince
     [Nullable[bool]]$TooltipShown
     [Nullable[bool]]$Minimized
@@ -16727,9 +16746,9 @@ class NotepadUi {
     [Collections.Generic.List[int]]$SyntaxEntryStates
     [Collections.Generic.Dictionary[string,IntPtr]]$LineLayouts
     [Collections.Generic.HashSet[string]]$LineLayoutsUsed
-    [Collections.Generic.List[NotepadGateLine]]$GateLines
-    [Collections.Generic.Dictionary[string,NotepadSpellingSpan[]]]$Spelling=[Collections.Generic.Dictionary[string,NotepadSpellingSpan[]]]::new([StringComparer]::Ordinal)
-    [Collections.Generic.List[NotepadGateLine]]$SpellingGate
+    [Collections.Generic.List[CodepadGateLine]]$GateLines
+    [Collections.Generic.Dictionary[string,CodepadSpellingSpan[]]]$Spelling=[Collections.Generic.Dictionary[string,CodepadSpellingSpan[]]]::new([StringComparer]::Ordinal)
+    [Collections.Generic.List[CodepadGateLine]]$SpellingGate
     [int]$SpellingLine
     [bool]$SpellingUnavailable
     # A selection drag: the pointer's last position and the time of the last kinetic scroll step.
@@ -16742,20 +16761,20 @@ class NotepadUi {
     # Windows' text size as a factor on interface text (not the editor's own font), read at start and when Windows
     # reports a setting change.
     [double]$TextScale = 1.0
-    [NotepadColorPicker]$ColorPicker
+    [CodepadColorPicker]$ColorPicker
     [string]$ColorDrag
     [string]$Theme
-    [NotepadAppearance]$Appearance
+    [CodepadAppearance]$Appearance
     [string]$AppearanceError
     # Why config.ini could not be written, shown on the Settings page; '' when it was.
     [string]$PersistError
-    [NotepadEntrance]$Entrance
-    [NotepadEntranceRestore]$EntranceRestore
+    [CodepadEntrance]$Entrance
+    [CodepadEntranceRestore]$EntranceRestore
     [Nullable[bool]]$BackdropActive
-    [NotepadPowerShell]$PowerShell = [NotepadPowerShell]::new()
-    [NotepadIconChoice[]]$IconCatalog
+    [CodepadPowerShell]$PowerShell = [CodepadPowerShell]::new()
+    [CodepadIconChoice[]]$IconCatalog
     [datetime]$IconPressAt
-    [string[]]$IconColors = @([NotepadIdentity]::DefaultIconColor(),'#448BDA','#A270C5','#40A990','#EC6763','#F69B44','#E9C64D','#7FAE53','#46C2CD','#5876D1','#7551B4','#DC7BB3','#C64C6E','#C98970','#A58A62','#BCC6D1','#80909F','#536375','#E0EAF1')
+    [string[]]$IconColors = @([CodepadIdentity]::DefaultIconColor(),'#448BDA','#A270C5','#40A990','#EC6763','#F69B44','#E9C64D','#7FAE53','#46C2CD','#5876D1','#7551B4','#DC7BB3','#C64C6E','#C98970','#A58A62','#BCC6D1','#80909F','#536375','#E0EAF1','#000000','#FFFFFF')
     [double]$WheelStep = 3.0
     [Nullable[IntPtr]]$WindowIconHandle
     [double[]]$OpacityTrack
@@ -16763,13 +16782,13 @@ class NotepadUi {
     [Nullable[int]]$SettingsExtent
     [Nullable[datetime]]$EntranceStart
 }
-[NotepadUi]$ui=@{Dirty=$true;Running=$true;Hover='';Pressed='';Focus='editor-area';Menu='';Submenu='';Settings=$false;Expanded=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);SettingsScroll=0.0;Find=$false;Replace=$false;Modal=$null;Dropdown=$null;Drag=$false;Blink=$true;LastBlink=[DateTime]::UtcNow;LastSession=[DateTime]::UtcNow;Width=0.0;Height=0.0;Dpi=96.0;Generation=0;Nodes=[Collections.Generic.Dictionary[string,NotepadHitNode]]::new([StringComparer]::Ordinal);Hits=[Collections.Generic.List[NotepadHitNode]]::new();NextHits=$null;TextCache=[Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase);EditorLayout=[IntPtr]::Zero;EditorKey='';EditorOrigin=@(16.0,92.0);EditorRect=@(0,78,1280,614);EnsureCaret=$true;InputAnchor=0;InputFocus=0;InputBuffers=@{};PendingHigh='';Focused=$true}
+[CodepadUi]$ui=@{Dirty=$true;Running=$true;Hover='';Pressed='';Focus='editor-area';Menu='';Submenu='';Settings=$false;Expanded=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);SettingsScroll=0.0;Find=$false;Replace=$false;Modal=$null;Dropdown=$null;Drag=$false;Blink=$true;LastBlink=[DateTime]::UtcNow;LastSession=[DateTime]::UtcNow;Width=0.0;Height=0.0;Dpi=96.0;Generation=0;Nodes=[Collections.Generic.Dictionary[string,CodepadHitNode]]::new([StringComparer]::Ordinal);Hits=[Collections.Generic.List[CodepadHitNode]]::new();NextHits=$null;TextCache=[Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase);EditorLayout=[IntPtr]::Zero;EditorKey='';EditorOrigin=@(16.0,92.0);EditorRect=@(0,78,1280,614);EnsureCaret=$true;InputAnchor=0;InputFocus=0;InputBuffers=@{};PendingHigh='';Focused=$true}
 # The theme's colours by CSS custom property, as the design's declarations give them (all text); case-insensitive keys,
 # as the hashtable's were. A property the theme does not declare reads $null.
 [Collections.Generic.Dictionary[string,string]]$script:palette=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 $ui.ClickSequence=0
 $ui.ScrollSequence=0
-$ui.EntranceStatus='Pending';$ui.EntranceSamples=[Collections.Generic.List[NotepadEntranceSample]]::new()
+$ui.EntranceStatus='Pending';$ui.EntranceSamples=[Collections.Generic.List[CodepadEntranceSample]]::new()
 $ui.HoverSince=[DateTime]::UtcNow;$ui.TooltipShown=$false
 $ui.Minimized=$false
 $ui.SliderDrag=$false
@@ -16802,10 +16821,10 @@ function Entrance-Easing([double]$Progress){
 }
 function Resolve-Theme {
     $theme=$settings.theme
-    if($theme -eq 'system'){$theme=if([NotepadWindow]::AppsUseLightTheme()){'light'}else{'dark'}}
+    if($theme -eq 'system'){$theme=if([CodepadWindow]::AppsUseLightTheme()){'light'}else{'dark'}}
     [bool]$lightTheme=$theme -eq 'light'
     [FluentTheme]$themeColors=if($lightTheme){[FluentTheme]::Light()}elseif($theme -eq 'dark'){[FluentTheme]::Dark()}else{[FluentTheme]::new()}
-    $themeColors.UseAccent([NotepadWindow]::AccentPalette(),$lightTheme)
+    $themeColors.UseAccent([CodepadWindow]::AccentPalette(),$lightTheme)
     $script:palette=$themeColors.Tokens()
     $ui.Theme=$theme;$ui.Dirty=$true
 }
@@ -16822,27 +16841,42 @@ function Initialize-IconCatalog {
     if($ui.IconCatalog){return}
     # Windows' seven documented system icons (LoadIconW), then its shell stock icons SIID 0 to 180, in that order: the
     # catalog the comparison tooling recorded for this machine, built here instead of read from its evidence.
-    $choices=[Collections.Generic.List[NotepadIconChoice]]::new()
-    foreach($id in [int[]]@(32512,32516,32515,32513,32514,32517,32518)){$choices.Add([NotepadIconChoice]::new('standard',$id))}
-    for($id=0;$id -le 180;$id++){$choices.Add([NotepadIconChoice]::new('stock',$id))}
+    $choices=[Collections.Generic.List[CodepadIconChoice]]::new()
+    foreach($id in [int[]]@(32512,32516,32515,32513,32514,32517,32518)){$choices.Add([CodepadIconChoice]::new('standard',$id))}
+    for($id=0;$id -le 180;$id++){$choices.Add([CodepadIconChoice]::new('stock',$id))}
     $ui.IconCatalog=$choices.ToArray()
+}
+function Get-NotebookInk([string]$Color) {
+    if($Color -eq [CodepadIdentity]::DefaultIconColor()){return '#FFFFFF'}
+    $red=[Convert]::ToInt32($Color.Substring(1,2),16)
+    $green=[Convert]::ToInt32($Color.Substring(3,2),16)
+    $blue=[Convert]::ToInt32($Color.Substring(5,2),16)
+    if(299*$red+587*$green+114*$blue -ge 150000){return '#000000'}
+    return '#FFFFFF'
 }
 function Write-ColorIcon([string]$Path,[string]$Color) {
     $pixels=[byte[]]::new(32*32*4)
+    $ink=Get-NotebookInk $Color
     for($y=0;$y -lt 32;$y++){
         for($x=0;$x -lt 32;$x++){
-            $ink=''
-            if($x -ge 4 -and $x -lt 28 -and $y -ge 4 -and $y -lt 30){$ink=$Color}
-            if(($y -in @(14,15,18,19,22,23) -and $x -ge 8 -and $x -lt 24) -or ($y -lt 7 -and $x -in @(8,9,14,15,20,21))){$ink='#274658'}
-            if(!$ink){continue}
+            $pixel=''
+            if($x -ge 4 -and $x -lt 28 -and $y -ge 4 -and $y -lt 30){$pixel=$Color}
+            if($y -ge 11 -and $y -le 23){
+                $bend=[Math]::Abs($y-17)
+                $left=7+[int][Math]::Floor($bend/2.0)
+                $right=23-[int][Math]::Floor($bend/2.0)
+                $slash=19-[int][Math]::Floor(($y-11)/3.0)
+                if(($x -ge $left -and $x -le $left+1) -or ($x -ge $right -and $x -le $right+1) -or ($x -ge $slash-1 -and $x -le $slash)){$pixel=$ink}
+            }
+            if(!$pixel){continue}
             $offset=($y*32+$x)*4
-            $pixels[$offset]=[Convert]::ToByte($ink.Substring(5,2),16)
-            $pixels[$offset+1]=[Convert]::ToByte($ink.Substring(3,2),16)
-            $pixels[$offset+2]=[Convert]::ToByte($ink.Substring(1,2),16)
+            $pixels[$offset]=[Convert]::ToByte($pixel.Substring(5,2),16)
+            $pixels[$offset+1]=[Convert]::ToByte($pixel.Substring(3,2),16)
+            $pixels[$offset+2]=[Convert]::ToByte($pixel.Substring(1,2),16)
             $pixels[$offset+3]=255
         }
     }
-    [NotepadGraphics]::WriteIcon($Path,32,32,$pixels)
+    [CodepadGraphics]::WriteIcon($Path,32,32,$pixels)
 }
 function Update-IconShortcut([string]$IconPath){
     if($NoSession -or $SeparateWindow){return}
@@ -16850,19 +16884,19 @@ function Update-IconShortcut([string]$IconPath){
     $launchArgs=''
     $hostName=[IO.Path]::GetFileNameWithoutExtension($target)
     if($hostName -eq 'pwsh'){
-        $launchArgs='-NoProfile -STA -WindowStyle Hidden -File "'+[IO.Path]::Join($PSScriptRoot,'Start Notepad from Source.ps1')+'"'
+        $launchArgs='-NoProfile -STA -WindowStyle Hidden -File "'+[IO.Path]::Join($PSScriptRoot,'Start Codepad from Source.ps1')+'"'
     }elseif($hostName -eq 'dotnet'){
         $launchArgs='"'+[Reflection.Assembly]::GetEntryAssembly().Location+'"'
     }
-    $graphics.WriteShortcut([NotepadIdentity]::Shortcut(),$target,$launchArgs,$IconPath)
+    $graphics.WriteShortcut([CodepadIdentity]::Shortcut(),$target,$launchArgs,$IconPath)
 }
 function Apply-WindowIcon([bool]$UpdateShortcut=$false) {
     if(-not $window -or -not $graphics){return}
     $ui.WindowIconHandle=[IntPtr]::Zero
-    $iconDirectory=[IO.Path]::Join([NotepadIdentity]::Storage(),'Icons')
+    $iconDirectory=[IO.Path]::Join([CodepadIdentity]::Storage(),'Icons')
     $match=[Text.RegularExpressions.Regex]::Match($settings.windowIcon,'^color-([0-9]{1,2})$')
     $isPalette=$settings.windowIcon -eq 'default' -or $match.Success
-    [NotepadIconChoice]$entry=$null
+    [CodepadIconChoice]$entry=$null
     if(!$isPalette){
         Initialize-IconCatalog
         foreach($choice in $ui.IconCatalog){if($choice.Key -eq $settings.windowIcon){$entry=$choice;break}}
@@ -16875,7 +16909,7 @@ function Apply-WindowIcon([bool]$UpdateShortcut=$false) {
         try{
             $null=[IO.Directory]::CreateDirectory($iconDirectory)
             if(![IO.File]::Exists($iconPath)){Write-ColorIcon $iconPath $ui.IconColors[$index]}
-            $null=$window.SelectIcon('file',0,$iconPath)
+            $ui.WindowIconHandle=$window.SelectIcon('file',0,$iconPath)
         }catch{
             [Console]::Error.WriteLine(('Could not apply the Windows icon. '+$_.Exception.Message))
             return
@@ -16889,7 +16923,7 @@ function Apply-WindowIcon([bool]$UpdateShortcut=$false) {
             $null=[IO.Directory]::CreateDirectory($iconDirectory)
             if(![IO.File]::Exists($iconPath)){$graphics.ExportIcon([IntPtr]$ui.WindowIconHandle,$iconPath)}
             Update-IconShortcut $iconPath
-        }catch{[Console]::Error.WriteLine(('Could not update the Notepad shortcut. '+$_.Exception.Message))}
+        }catch{[Console]::Error.WriteLine(('Could not update the Codepad shortcut. '+$_.Exception.Message))}
     }
 }
 function Paint-AppIcon([string]$Id,[double]$X,[double]$Y,[double]$Size){
@@ -16902,12 +16936,7 @@ function Paint-AppIcon([string]$Id,[double]$X,[double]$Y,[double]$Size){
         $match=[Text.RegularExpressions.Regex]::Match($settings.windowIcon,'^color-([0-9]{1,2})$');if($match.Success){$index=[Math]::Clamp([int]$match.Groups[1].Value,0,$colors.Length-1)}
         $u=$Size/16
         $graphics.Fill(($X+2*$u),($Y+2*$u),(12*$u),(13*$u),$colors[$index],(2*$u))
-        for($i=0;$i -lt 3;$i++){
-            $graphics.Fill(($X+4*$u),($Y+(7+2*$i)*$u),(8*$u),(0.8*$u),'#274658',0)
-        }
-        for($i=0;$i -lt 3;$i++){
-            $graphics.Fill(($X+(4+3*$i)*$u),$Y,(1.2*$u),(3.4*$u),'#274658',(0.6*$u))
-        }
+        $graphics.Text('</>',($X+2*$u),($Y+5*$u),(12*$u),(Get-NotebookInk $colors[$index]),(6*$u),'Consolas',700)
     }
     Node $Id ($X-5) ($Y-5) ($Size+10) ($Size+10) ([FluentAction]::CycleIcon) $settings.windowIcon
 }
@@ -16967,7 +16996,7 @@ function Step-WindowIcon([int]$Step){
     }
     Persist;Invalidate
 }
-function Write-NotepadConfig([string]$Destination){
+function Write-CodepadConfig([string]$Destination){
     $temporary=$Destination+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
     try{
         $writer=[IO.StreamWriter]::new($temporary,$false,[Text.UTF8Encoding]::new($false))
@@ -16989,9 +17018,9 @@ function Persist {
     # Each file is written beside its destination and moved over it, so a reader never sees half a file.
     $null=[IO.Directory]::CreateDirectory($store)
     try{
-        try{Write-NotepadConfig $configPath}
-        catch [UnauthorizedAccessException]{Write-NotepadConfig $userConfigPath}
-        catch [IO.IOException]{Write-NotepadConfig $userConfigPath}
+        try{Write-CodepadConfig $configPath}
+        catch [UnauthorizedAccessException]{Write-CodepadConfig $userConfigPath}
+        catch [IO.IOException]{Write-CodepadConfig $userConfigPath}
         $ui.PersistError=''
     }catch{$ui.PersistError='Settings could not be saved: '+$_.Exception.Message;$ui.Dirty=$true}
     $temporary=$sessionPath+'.tmp'
@@ -17001,7 +17030,7 @@ function Persist {
 }
 function Invalidate([bool]$Caret=$false){$ui.Dirty=$true;if($Caret){$ui.EnsureCaret=$true;$ui.Blink=$true;$ui.LastBlink=[DateTime]::UtcNow}}
 function Node([string]$Id,[double]$X,[double]$Y,[double]$W,[double]$H,[FluentAction]$Action,[object]$Data=$null,[string]$Cursor='pointer'){
-    if(-not $ui.Nodes.ContainsKey($Id)){$ui.Nodes[$Id]=[NotepadHitNode]@{Id=$Id}}
+    if(-not $ui.Nodes.ContainsKey($Id)){$ui.Nodes[$Id]=[CodepadHitNode]@{Id=$Id}}
     $node=$ui.Nodes[$Id];$node.Rect=@($X,$Y,$W,$H);$node.Action=$Action;$node.Data=$Data;$node.Cursor=$Cursor;$node.Generation=$ui.Generation+1;$node.Clip=$ui.HitClip
     $ui.NextHits.Add($node.Copy())
 }
@@ -17046,15 +17075,15 @@ function InputBox([string]$Id,[string]$Value,[double]$X,[double]$Y,[double]$W,[s
         if($focused){
             $focus=[Math]::Clamp([int]$ui.InputFocus,0,$Value.Length);$anchor=[Math]::Clamp([int]$ui.InputAnchor,0,$Value.Length)
             $caret=$graphics.Caret($layout,$focus,$false);$offset=[Math]::Max(0,$caret.X-($W-22))
-            foreach($rect in [NotepadRect[]]@($graphics.Selection($layout,[Math]::Min($focus,$anchor),[Math]::Abs($focus-$anchor)))){$graphics.Fill(($X+8+$rect.X-$offset),($originY+$rect.Y),$rect.Width,$rect.Height,(Color 'selection-bg'),0)}
+            foreach($rect in [CodepadRect[]]@($graphics.Selection($layout,[Math]::Min($focus,$anchor),[Math]::Abs($focus-$anchor)))){$graphics.Fill(($X+8+$rect.X-$offset),($originY+$rect.Y),$rect.Width,$rect.Height,(Color 'selection-bg'),0)}
             if($ui.Blink){$graphics.Fill(($X+8+$caret.X-$offset),($originY+$caret.Y),1,$caret.Height,(Color 'text-primary'),0)}
         }
         if($Value){$graphics.DrawLayout($layout,($X+8-$offset),$originY,(Color 'text-primary'))}else{Label $Placeholder ($X+8) $originY ($W-16) (Color 'text-secondary') 13}
     }finally{$graphics.ReleaseLayout($layout);$graphics.Unclip()}
 }
-function Open-Modal([string]$Title,[string]$Message,[NotepadModalButton[]]$Buttons,[bool]$HasInput=$false,[string]$Value=''){
+function Open-Modal([string]$Title,[string]$Message,[CodepadModalButton[]]$Buttons,[bool]$HasInput=$false,[string]$Value=''){
     $ui.ColorPicker=$null
-    $ui.Menu='';$ui.Dropdown=$null;$ui.Modal=[NotepadModal]@{Title=$Title;Message=$Message;Buttons=$Buttons;Input=$HasInput;Value=$Value}
+    $ui.Menu='';$ui.Dropdown=$null;$ui.Modal=[CodepadModal]@{Title=$Title;Message=$Message;Buttons=$Buttons;Input=$HasInput;Value=$Value}
     if($HasInput){$ui.Focus='dialog-input';$ui.InputAnchor=0;$ui.InputFocus=$Value.Length}else{$ui.Focus='modal'}
     Invalidate
 }
@@ -17096,7 +17125,7 @@ function Open-EditorFile([string]$FilePath){
     $fullPath=[IO.Path]::GetFullPath($FilePath)
     if($settings.openingFiles -eq 'newWindow'){
         if(![IO.File]::Exists($fullPath)){throw 'The file no longer exists.'}
-        [NotepadWindow]::StartActivity(' -Path "'+$fullPath+'"')
+        [CodepadWindow]::StartActivity(' -Path "'+$fullPath+'"')
     }else{
         $null=$model.Open($fullPath)
         $ui.Focus='editor-area'
@@ -17105,7 +17134,7 @@ function Open-EditorFile([string]$FilePath){
 }
 function Start-TabTransfer([int]$Id,[int]$MouseX,[int]$MouseY){
     if($ui.TransferPath){return}
-    [NotepadTab]$sourceTab=$null
+    [CodepadTab]$sourceTab=$null
     foreach($candidate in $state.Tabs){if($candidate.Id -eq $Id){$sourceTab=$candidate;break}}
     if(!$sourceTab){return}
     $token=[guid]::NewGuid()
@@ -17120,8 +17149,8 @@ function Start-TabTransfer([int]$Id,[int]$MouseX,[int]$MouseY){
         if($drop.Handle -eq [IntPtr]::Zero){
             $arguments=' -DetachedSession "'+$payload+'"'
             if($NoSession){$arguments+=' -NoSession'}
-            [NotepadWindow]::StartActivity($arguments)
-        }elseif(![NotepadWindow]::SendTab($drop.Handle,$token)){
+            [CodepadWindow]::StartActivity($arguments)
+        }elseif(![CodepadWindow]::SendTab($drop.Handle,$token)){
             throw 'The target window did not accept the tab.'
         }
         $ui.TransferPath=$payload;$ui.TransferTab=$Id;$ui.TransferRevision=$sourceTab.Revision
@@ -17132,7 +17161,7 @@ function Start-TabTransfer([int]$Id,[int]$MouseX,[int]$MouseY){
     }
 }
 function Tab-TransferPath([guid]$Token){
-    return [IO.Path]::Combine([IO.Path]::GetTempPath(),'notepad-tab-'+$Token.ToString('N')+'.bin')
+    return [IO.Path]::Combine([IO.Path]::GetTempPath(),'codepad-tab-'+$Token.ToString('N')+'.bin')
 }
 function Get-TabDropIndex([double]$X){
     $index=$state.Tabs.Count
@@ -17156,7 +17185,7 @@ function Receive-TabTransfer([long]$First,[long]$Second){
     if(![IO.File]::Exists($payload) -or [IO.File]::Exists($receipt) -or [IO.File]::Exists($rejection)){return}
     try{
         if($ui.Modal -or $ui.Settings){[IO.File]::WriteAllText($rejection,'busy');return}
-        [NotepadModel]$incoming=Invoke-Model -Settings $settings
+        [CodepadModel]$incoming=Invoke-Model -Settings $settings
         $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($payload))
         try{
             $incoming.ReadSession($reader)
@@ -17193,7 +17222,7 @@ function Complete-TabTransfer([datetime]$Now){
         Open-Modal 'Move tab' $transferMessage @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})
     }
 }
-function Save-Document([NotepadTab]$Tab,[bool]$SaveAs=$false){
+function Save-Document([CodepadTab]$Tab,[bool]$SaveAs=$false){
     try{
         $destination=$Tab.Path
         if($SaveAs -or -not $destination){$suggested=$Tab.Title;if(-not [IO.Path]::GetExtension($suggested)){$suggested+='.txt'};$destination=[Win32FileDialog]::Choose($window.Handle(),$true,$suggested)}
@@ -17201,12 +17230,12 @@ function Save-Document([NotepadTab]$Tab,[bool]$SaveAs=$false){
         $savedDocument=$model.Save($Tab.Id,$destination)
         try{Remember-RecentFile $savedDocument.Path}catch{}
         Persist;Invalidate;return $true
-    }catch{Open-Modal 'Notepad' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true});return $false}
+    }catch{Open-Modal 'Codepad' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true});return $false}
 }
 function Test-AnyModified{foreach($candidate in $state.Tabs){if($candidate.Modified){return $true}};return $false}
 function Request-Close([int]$TabId=0){
-    if($TabId){[NotepadTab]$tab=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $TabId){$tab=$candidate;break}};if(-not $tab.Modified){$model.CloseTab($TabId);Invalidate $true;return};Open-Modal 'Notepad' "Do you want to save changes to $($tab.Caption())?" @(@{Text='Save';Action=[FluentAction]::SaveCloseTab;Data=$TabId;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardTab;Data=$TabId},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
-    elseif(Test-AnyModified){Open-Modal 'Notepad' 'You have unsaved changes. Do you want to save before closing?' @(@{Text='Save All';Action=[FluentAction]::SaveCloseWindow;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardWindow},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
+    if($TabId){[CodepadTab]$tab=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $TabId){$tab=$candidate;break}};if(-not $tab.Modified){$model.CloseTab($TabId);Invalidate $true;return};Open-Modal 'Codepad' "Do you want to save changes to $($tab.Caption())?" @(@{Text='Save';Action=[FluentAction]::SaveCloseTab;Data=$TabId;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardTab;Data=$TabId},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
+    elseif(Test-AnyModified){Open-Modal 'Codepad' 'You have unsaved changes. Do you want to save before closing?' @(@{Text='Save All';Action=[FluentAction]::SaveCloseWindow;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardWindow},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
     else{$ui.Running=$false}
 }
 function Command([FluentAction]$Action,[object]$Data=$null){
@@ -17214,7 +17243,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
     switch($Action){
         ([FluentAction]::NewTab){$null=$model.NewTab();$ui.Focus='editor-area'}
         ([FluentAction]::NewMarkdownTab){$null=$model.NewTab('Untitled.md',"# Markdown Document`n`nWrite here...",$null,$true);$ui.Focus='editor-area'}
-        ([FluentAction]::NewActivity){[NotepadWindow]::StartActivity()}
+        ([FluentAction]::NewActivity){[CodepadWindow]::StartActivity()}
         ([FluentAction]::OpenPowerShell){
             try{$ui.PowerShell.Start()}catch{$ui.PowerShell.AddLine($_.Exception.Message)}
             Show-PowerShell
@@ -17270,7 +17299,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::EditAnsi){Open-CanvasColorPicker '' ([int]$Data)}
         ([FluentAction]::CycleIcon){Step-WindowIcon 1}
         ([FluentAction]::ResetIcon){$settings.windowIcon='default';Apply-WindowIcon $true}
-        ([FluentAction]::ResetColors){$settings.colors=[NotepadSettings]::ColorTable($defaultSettings.colors);$settings.gradientEnabled=$false}
+        ([FluentAction]::ResetColors){$settings.colors=[CodepadSettings]::ColorTable($defaultSettings.colors);$settings.gradientEnabled=$false}
         ([FluentAction]::FormatBold){Format-Selection '**'}
         ([FluentAction]::FormatItalic){Format-Selection '_'}
         ([FluentAction]::FormatStrike){Format-Selection '~~'}
@@ -17332,9 +17361,9 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::Accordion){if(-not $ui.Expanded.Remove([string]$Data)){$null=$ui.Expanded.Add([string]$Data)}}
         ([FluentAction]::ToggleSetting){$settings.Set($Data,(-not $settings.Get($Data)))}
         ([FluentAction]::Startup){$settings.startupOption=$Data}
-        ([FluentAction]::SettingSelect){$ui.Dropdown=[NotepadDropdown]@{Key=$Data.Key;Options=$Data.Options;Rect=$Data.Rect;Id=$Data.Id}}
-        ([FluentAction]::ChooseSetting){[NotepadSettingChoice]$choice=$Data;if($choice.Key -eq 'pickerMode'){$ui.ColorPicker.Mode=$choice.Value;$ui.Focus='color-picker';Sync-ColorPickerInputs}else{$settings.Set($choice.Key,$choice.Value)};$ui.Dropdown=$null;if($choice.Key -eq 'theme'){Resolve-Theme};if($choice.Key -in @('theme','backdrop','cornerStyle')){Apply-WindowAppearance}}
-        ([FluentAction]::PickerMode){$ui.Dropdown=[NotepadDropdown]@{Key='pickerMode';Options=[NotepadOption[]]@(@{Text='RGB';Value='RGB'},@{Text='HSV';Value='HSV'});Rect=$ui.ColorPicker.ModeRect;Id='picker-mode'}}
+        ([FluentAction]::SettingSelect){$ui.Dropdown=[CodepadDropdown]@{Key=$Data.Key;Options=$Data.Options;Rect=$Data.Rect;Id=$Data.Id}}
+        ([FluentAction]::ChooseSetting){[CodepadSettingChoice]$choice=$Data;if($choice.Key -eq 'pickerMode'){$ui.ColorPicker.Mode=$choice.Value;$ui.Focus='color-picker';Sync-ColorPickerInputs}else{$settings.Set($choice.Key,$choice.Value)};$ui.Dropdown=$null;if($choice.Key -eq 'theme'){Resolve-Theme};if($choice.Key -in @('theme','backdrop','cornerStyle')){Apply-WindowAppearance}}
+        ([FluentAction]::PickerMode){$ui.Dropdown=[CodepadDropdown]@{Key='pickerMode';Options=[CodepadOption[]]@(@{Text='RGB';Value='RGB'},@{Text='HSV';Value='HSV'});Rect=$ui.ColorPicker.ModeRect;Id='picker-mode'}}
         ([FluentAction]::ToggleMenu){[string]$menu=$Data;$ui.Menu=if($ui.Menu -eq $menu){''}else{$menu};$ui.Submenu='';Invalidate;return}
         ([FluentAction]::Submenu){$ui.Submenu=$Data}
         ([FluentAction]::Minimize){$window.Caption([FluentWindowDecoration]::Minimize)}
@@ -17342,7 +17371,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::Drag){$window.Caption([FluentWindowDecoration]::Drag)}
         ([FluentAction]::FocusInput){Focus-Input $Data}
         ([FluentAction]::DiscardTab){$model.CloseTab([int]$Data);$ui.Focus='editor-area'}
-        ([FluentAction]::SaveCloseTab){[int]$closeId=$Data;[NotepadTab]$document=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $closeId){$document=$candidate;break}};if(Save-Document $document){$model.CloseTab($closeId);$ui.Focus='editor-area'}}
+        ([FluentAction]::SaveCloseTab){[int]$closeId=$Data;[CodepadTab]$document=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $closeId){$document=$candidate;break}};if(Save-Document $document){$model.CloseTab($closeId);$ui.Focus='editor-area'}}
         ([FluentAction]::DiscardWindow){$ui.Running=$false}
         ([FluentAction]::SaveCloseWindow){$success=$true;foreach($document in $state.Tabs){if($document.Modified -and -not(Save-Document $document)){$success=$false;break}};if($success){$ui.Running=$false}}
         ([FluentAction]::Dismiss){$ui.Focus='editor-area'}
@@ -17351,7 +17380,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
             if(!$ui.MarkdownFormattedTabs.Remove($tab.Id)){$null=$ui.MarkdownFormattedTabs.Add($tab.Id);$tab.Markdown=$true}
             $ui.Focus='editor-area'
         }
-        ([FluentAction]::Link){[string]$address=$Data;if($address.StartsWith('https://',[StringComparison]::Ordinal) -or $address.StartsWith('http://',[StringComparison]::Ordinal)){[NotepadWindow]::OpenLink($address)}}
+        ([FluentAction]::Link){[string]$address=$Data;if($address.StartsWith('https://',[StringComparison]::Ordinal) -or $address.StartsWith('http://',[StringComparison]::Ordinal)){[CodepadWindow]::OpenLink($address)}}
         ([FluentAction]::ClearFormatting){
             if(Apply-InlineStyle $tab 0){break}
             $start=[Math]::Min($tab.Anchor,$tab.Focus);$end=[Math]::Max($tab.Anchor,$tab.Focus)
@@ -17393,7 +17422,7 @@ function Commit-ColorPicker {
 function Open-CanvasColorPicker([string]$Role,[int]$Ansi=-1){
     $anchor=if($ui.Nodes.ContainsKey($ui.Pressed)){$ui.Nodes[$ui.Pressed].Rect}else{@(($ui.Width-60),80,32,32)}
     $hex=if($Ansi -ge 0){$settings.ansiColors[$Ansi]}else{Role-Color $Role}
-    $ui.ColorPicker=[NotepadColorPicker]@{Role=$Role;Ansi=$Ansi;H=0.0;S=0.0;V=1.0;Hex=$hex;R=0;G=0;B=0;Mode='RGB';Inputs=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase);Anchor=$anchor;Scroll=0.0;Invalid='';OpenedUtc=[DateTime]::UtcNow}
+    $ui.ColorPicker=[CodepadColorPicker]@{Role=$Role;Ansi=$Ansi;H=0.0;S=0.0;V=1.0;Hex=$hex;R=0;G=0;B=0;Mode='RGB';Inputs=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase);Anchor=$anchor;Scroll=0.0;Invalid='';OpenedUtc=[DateTime]::UtcNow}
     $ui.Focus='color-picker';$ui.Dropdown=$null;Set-ColorPickerHex $hex;Sync-ColorPickerInputs;Invalidate
 }
 function Set-ColorPickerText([string]$Key,[string]$Value){
@@ -17429,7 +17458,7 @@ function Get-MarkdownPrefixLength([string]$Text){
     }
     return $length
 }
-function Get-WordRange([NotepadTab]$Tab,[int]$Position){
+function Get-WordRange([CodepadTab]$Tab,[int]$Position){
     $line=$Tab.Document.LineOf($Position)
     $start=$Tab.Document.LineStart($line)
     $nextLine=$line+1
@@ -17454,7 +17483,7 @@ function Get-WordRange([NotepadTab]$Tab,[int]$Position){
     return [int[]]@($Position,$Position)
 }
 
-function Apply-InlineStyle([NotepadTab]$Tab,[int]$Bit){
+function Apply-InlineStyle([CodepadTab]$Tab,[int]$Bit){
     if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $false}
     $start=[Math]::Min($Tab.Anchor,$Tab.Focus);$end=[Math]::Max($Tab.Anchor,$Tab.Focus)
     $lineStart=$Tab.Document.LineStart($Tab.Document.LineOf($start))
@@ -17462,7 +17491,7 @@ function Apply-InlineStyle([NotepadTab]$Tab,[int]$Bit){
     $lineEnd=$Tab.Length()
     if($lastLine+1 -lt $Tab.Document.LineCount()){$lineEnd=$Tab.Document.LineStart($lastLine+1)-1}
     $source=$Tab.Slice($lineStart,$lineEnd-$lineStart)
-    $inline=[NotepadInlineLine]::MapBlock($source)
+    $inline=[CodepadInlineLine]::MapBlock($source)
     $first=$inline.VisibleAtSource[$start-$lineStart];$last=$inline.VisibleAtSource[$end-$lineStart]
     if($first -eq $last){
         $previous=0
@@ -17482,9 +17511,9 @@ function Apply-InlineStyle([NotepadTab]$Tab,[int]$Bit){
         elseif($remove){$inline.Styles[$i]=$inline.Styles[$i] -band (-bnot $Bit)}
         else{$inline.Styles[$i]=$inline.Styles[$i] -bor $Bit}
     }
-    [NotepadInlineLine]::NormalizeWhitespace($inline.Text,$inline.Styles)
-    $replacement=[NotepadInlineLine]::SerializeBlock($inline.Text,$inline.Styles)
-    $checked=[NotepadInlineLine]::MapBlock($replacement)
+    [CodepadInlineLine]::NormalizeWhitespace($inline.Text,$inline.Styles)
+    $replacement=[CodepadInlineLine]::SerializeBlock($inline.Text,$inline.Styles)
+    $checked=[CodepadInlineLine]::MapBlock($replacement)
     if(!$checked.Matches($inline.Text,$inline.Styles)){
         Open-Modal 'Format selection' 'This selection cannot be represented without changing the visible text. Switch to Source view to edit the original Markdown.' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})
         return $true
@@ -17494,7 +17523,7 @@ function Apply-InlineStyle([NotepadTab]$Tab,[int]$Bit){
     return $true
 }
 
-function Get-InlineToolbarState([NotepadTab]$Tab){
+function Get-InlineToolbarState([CodepadTab]$Tab){
     if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return 0}
     if($Tab.Anchor -eq $Tab.Focus -and $ui.InlineTyping.ContainsKey($Tab.Id)){return $ui.InlineTyping[$Tab.Id]}
     $low=[Math]::Min($Tab.Anchor,$Tab.Focus);$high=[Math]::Max($Tab.Anchor,$Tab.Focus)
@@ -17503,7 +17532,7 @@ function Get-InlineToolbarState([NotepadTab]$Tab){
     $start=$Tab.Document.LineStart($line)
     $end=$Tab.Length()
     if($line+1 -lt $Tab.Document.LineCount()){$end=$Tab.Document.LineStart($line+1)-1}
-    $inline=[NotepadInlineLine]::Map($Tab.Slice($start,$end-$start))
+    $inline=[CodepadInlineLine]::Map($Tab.Slice($start,$end-$start))
     if(!$inline.Styles.Length){return 0}
     $first=$inline.VisibleAtSource[$low-$start];$last=$inline.VisibleAtSource[$high-$start]
     if($first -eq $last){return $inline.Styles[[Math]::Clamp($first-1,0,$inline.Styles.Length-1)]}
@@ -17656,7 +17685,7 @@ function Input-Insert([string]$Text){$value=Input-Value $ui.Focus;$start=[Math]:
 # lines, so the heights of the lines above the gate never need computing, with or without word wrap.
 
 # Where each line of the tab's text starts, rebuilt only when the text changes.
-function Update-LineStarts([NotepadTab]$Tab){
+function Update-LineStarts([CodepadTab]$Tab){
     $key="$($Tab.Id)|$($Tab.Revision)|$($Tab.Document.Length)"
     if($key -eq $ui.LineStartsKey){return}
     $ui.LineStarts=$Tab.Document.LineStarts();$ui.LineStartsKey=$key
@@ -17689,8 +17718,8 @@ function Get-SyntaxEntryState([int]$Line,[string]$Language){
         $previous=$ui.SyntaxEntryStates.Count-1
         $text=Get-LineText $previous
         $state=$ui.SyntaxEntryStates[$previous]
-        if($Language -eq 'c'){$ui.SyntaxEntryStates.Add([NotepadCLexer]::Scan($text,$state,$null))}
-        else{$ui.SyntaxEntryStates.Add([NotepadPowerShellLexer]::Scan($text,$state,$null))}
+        if($Language -eq 'c'){$ui.SyntaxEntryStates.Add([CodepadCLexer]::Scan($text,$state,$null))}
+        else{$ui.SyntaxEntryStates.Add([CodepadPowerShellLexer]::Scan($text,$state,$null))}
     }
     return $ui.SyntaxEntryStates[$Line]
 }
@@ -17705,9 +17734,9 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
         $layout=$graphics.Layout($Text,$settings.fontFamily,$fontSize,$available,[bool]$settings.wordWrap,$weight,$italic,($fontSize*1.45))
         if($ui.RightToLeft){$graphics.ReadRightToLeft($layout)}
         if($SyntaxState -ge 0){
-            $spans=[Collections.Generic.List[NotepadSourceSpan]]::new()
-            if($Language -eq 'c'){$null=[NotepadCLexer]::Scan($Text,$SyntaxState,$spans)}
-            else{$null=[NotepadPowerShellLexer]::Scan($Text,$SyntaxState,$spans)}
+            $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+            if($Language -eq 'c'){$null=[CodepadCLexer]::Scan($Text,$SyntaxState,$spans)}
+            else{$null=[CodepadPowerShellLexer]::Scan($Text,$SyntaxState,$spans)}
             foreach($span in $spans){$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$settings.ansiColors[$span.Palette])}
         }
         $ui.LineLayouts[$key]=$layout
@@ -17716,7 +17745,7 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
     return $ui.LineLayouts[$key]
 }
 
-function Get-InlineLayout([string]$Source,[NotepadInlineLine]$Inline,[bool]$Table=$false){
+function Get-InlineLayout([string]$Source,[CodepadInlineLine]$Inline,[bool]$Table=$false){
     $fontSize=[int]$settings.fontSize*96/72*([int]$settings.zoom/100)
     $available=[Math]::Max(1,$ui.Width-44)
     $key="inline|$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($settings.wordWrap)|$($ui.RightToLeft)|$available|$Table|$($Inline.Text.Length)|$($Inline.Text)|$Source"
@@ -17743,30 +17772,30 @@ function Get-InlineLayout([string]$Source,[NotepadInlineLine]$Inline,[bool]$Tabl
     return $ui.LineLayouts[$key]
 }
 
-function Get-TableView([int]$Line,[NotepadTableRow]$Row){
+function Get-TableView([int]$Line,[CodepadTableRow]$Row){
     $first=$Line
     while($first -gt 0 -and $Line-$first -lt 128){
-        $previous=[NotepadTableRow]::Parse((Get-LineText ($first-1)))
+        $previous=[CodepadTableRow]::Parse((Get-LineText ($first-1)))
         if(!$previous){break}
         $first--
     }
-    if($first -gt 0 -and [NotepadTableRow]::Parse((Get-LineText ($first-1)))){return $null}
+    if($first -gt 0 -and [CodepadTableRow]::Parse((Get-LineText ($first-1)))){return $null}
     $rows=[Collections.Generic.List[string]]::new()
     for($number=$first;$number -lt $ui.LineStarts.Length;$number++){
         $text=Get-LineText $number
-        if(![NotepadTableRow]::Parse($text)){break}
+        if(![CodepadTableRow]::Parse($text)){break}
         if($number-$first -ge 128){return $null}
         $rows.Add($text)
     }
     if($Line -ge $first+$rows.Count){return $null}
-    return [NotepadTableView]::Resolve($rows.ToArray(),$first)
+    return [CodepadTableView]::Resolve($rows.ToArray(),$first)
 }
 
-function Move-TableCell([NotepadTab]$Tab,[bool]$Backward){
+function Move-TableCell([CodepadTab]$Tab,[bool]$Backward){
     if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $false}
     Update-LineStarts $Tab
     $line=$Tab.Document.LineOf($Tab.Focus)
-    $row=[NotepadTableRow]::Parse((Get-LineText $line))
+    $row=[CodepadTableRow]::Parse((Get-LineText $line))
     if(!$row){return $false}
     $view=Get-TableView $line $row
     if(!$view){return $false}
@@ -17789,7 +17818,7 @@ function Move-TableCell([NotepadTab]$Tab,[bool]$Backward){
             $column=0
         }else{return $true}
     }
-    $next=[NotepadTableRow]::Parse((Get-LineText $line))
+    $next=[CodepadTableRow]::Parse((Get-LineText $line))
     $start=$next.Pipes[$column]+1
     $end=$next.Pipes[$column+1]
     while($start -lt $end -and $next.Source[$start] -eq ' '){$start++}
@@ -17800,11 +17829,11 @@ function Move-TableCell([NotepadTab]$Tab,[bool]$Backward){
     return $true
 }
 
-function Edit-TableStructure([NotepadTab]$Tab,[string]$Operation){
+function Edit-TableStructure([CodepadTab]$Tab,[string]$Operation){
     if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return}
     Update-LineStarts $Tab
     $line=$Tab.Document.LineOf($Tab.Focus)
-    $row=[NotepadTableRow]::Parse((Get-LineText $line))
+    $row=[CodepadTableRow]::Parse((Get-LineText $line))
     if(!$row){return}
     $view=Get-TableView $line $row
     if(!$view){return}
@@ -17818,7 +17847,7 @@ function Edit-TableStructure([NotepadTab]$Tab,[string]$Operation){
         $rowText=Get-LineText $i
         if($Operation -eq 'remove-row' -and $i -eq $line){continue}
         if($Operation -eq 'add-column' -or $Operation -eq 'remove-column'){
-            $current=[NotepadTableRow]::Parse($rowText)
+            $current=[CodepadTableRow]::Parse($rowText)
             $right=$current.Pipes[$column+1]
             if($Operation -eq 'add-column'){
                 $cell=if($i -eq $view.FirstLine+1){' --- |'}else{'  |'}
@@ -17843,7 +17872,7 @@ function Edit-TableStructure([NotepadTab]$Tab,[string]$Operation){
     if($targetLine -eq 1){$targetLine=0}
     $destination=$start
     for($i=0;$i -lt $targetLine;$i++){$destination+=$entries[$i].Length+1}
-    $targetRow=[NotepadTableRow]::Parse($entries[$targetLine])
+    $targetRow=[CodepadTableRow]::Parse($entries[$targetLine])
     if($Operation -eq 'add-column'){$column++}
     $column=[Math]::Min($column,$targetRow.Pipes.Length-2)
     $destination+=$targetRow.Pipes[$column]+1
@@ -17853,10 +17882,10 @@ function Edit-TableStructure([NotepadTab]$Tab,[string]$Operation){
 function Get-EditorGeometryLayout([string]$Text,[bool]$Formatted){
     $plain=Get-LineLayout $Text
     if(!$Formatted){return $plain}
-    return Get-InlineLayout $Text ([NotepadInlineLine]::Map($Text))
+    return Get-InlineLayout $Text ([CodepadInlineLine]::Map($Text))
 }
 
-function Uses-Spelling([NotepadTab]$Tab){
+function Uses-Spelling([CodepadTab]$Tab){
     return $settings.spellCheck -and [IO.Path]::GetExtension($Tab.Path) -in @('','.txt','.md','.markdown')
 }
 
@@ -17872,10 +17901,10 @@ function Check-VisibleSpelling {
         if($line.Length -eq 0 -or $line.Length -gt 4096){continue}
         $text=$tab.Slice($line.Start,$line.Length)
         if($ui.Spelling.ContainsKey($text) -or [string]::IsNullOrWhiteSpace($text)){continue}
-        if(!$graphics.OpenSpelling([NotepadIdentity]::UserLocale())){$ui.SpellingUnavailable=$true;return}
+        if(!$graphics.OpenSpelling([CodepadIdentity]::UserLocale())){$ui.SpellingUnavailable=$true;return}
         if($ui.Spelling.Count -ge 256){$ui.Spelling.Clear()}
         try{$ui.Spelling[$text]=$graphics.CheckSpelling($text)}
-        catch{$ui.Spelling[$text]=[NotepadSpellingSpan[]]::new(0)}
+        catch{$ui.Spelling[$text]=[CodepadSpellingSpan[]]::new(0)}
         if($ui.Spelling[$text].Length -gt 0){Invalidate}
         return
     }
@@ -17897,7 +17926,7 @@ function Paint-Editor {
         $caretPosition=$tab.Focus-$starts[$caretLine]
         $caretLayout=Get-LineLayout $caretText
         if($formatted){
-            $caretInline=[NotepadInlineLine]::Map($caretText)
+            $caretInline=[CodepadInlineLine]::Map($caretText)
             $caretLayout=Get-InlineLayout $caretText $caretInline
             $caretPosition=$caretInline.VisibleAtSource[$caretPosition]
         }
@@ -17948,7 +17977,7 @@ function Paint-Editor {
     $syntaxPalette=''
     if($language){$syntaxPalette=[string]::Join('|',$settings.ansiColors)}
     $spell=Uses-Spelling $tab
-    $gate=[Collections.Generic.List[NotepadGateLine]]::new()
+    $gate=[Collections.Generic.List[CodepadGateLine]]::new()
     $tableView=$null
     for($line=$top;$line -lt $lineCount -and $y -lt 80+$h;$line++){
         $start=$starts[$line];$end=if($line+1 -lt $lineCount){$starts[$line+1]-1}else{$tab.Document.Length}
@@ -17957,22 +17986,22 @@ function Paint-Editor {
         $inline=$null
         $tableRow=$null;$divider=$false;$renderTable=$false
         if($formatted){
-            $tableRow=[NotepadTableRow]::Parse($lineText)
+            $tableRow=[CodepadTableRow]::Parse($lineText)
             if($tableRow -and (!$tableView -or $line -gt $tableView.LastLine)){$tableView=Get-TableView $line $tableRow}
             if($tableRow -and $tableView -and $line -ge $tableView.FirstLine -and $line -le $tableView.LastLine){
                 $divider=$line -eq $tableView.FirstLine+1
                 $inline=$tableRow.Project($tableView.Widths,$tableView.Alignment,$divider)
                 $renderTable=$true
-            }else{$inline=[NotepadInlineLine]::Map($lineText);$tableRow=$null}
+            }else{$inline=[CodepadInlineLine]::Map($lineText);$tableRow=$null}
             $layout=Get-InlineLayout $lineText $inline $renderTable
         }
-        $gateLine=[NotepadGateLine]::new();$gateLine.Line=$line;$gateLine.Start=$start;$gateLine.Length=$end-$start;$gateLine.Top=$y;$gateLine.Height=$graphics.Metrics($layout).Height;$gateLine.Layout=$layout
+        $gateLine=[CodepadGateLine]::new();$gateLine.Line=$line;$gateLine.Start=$start;$gateLine.Length=$end-$start;$gateLine.Top=$y;$gateLine.Height=$graphics.Metrics($layout).Height;$gateLine.Layout=$layout
         $gateLine.Inline=$inline
         $gateLine.TableRow=$tableRow;$gateLine.TableDivider=$divider
         $gate.Add($gateLine)
         # This line's share of the selection, plus a sliver for its line break when the selection runs past it.
         $from=[Math]::Max($selStart,$start);$to=[Math]::Min($selEnd,$end)
-        [NotepadRect[]]$rects=[NotepadRect[]]::new(0)
+        [CodepadRect[]]$rects=[CodepadRect[]]::new(0)
         if($to -gt $from){
             $visibleFrom=$from-$start;$visibleTo=$to-$start
             if($inline){$visibleFrom=$inline.VisibleAtSource[$visibleFrom];$visibleTo=$inline.VisibleAtSource[$visibleTo]}
@@ -18017,7 +18046,7 @@ function Paint-Editor {
     }
     $graphics.Unclip()
     $ui.GateLines=$gate
-    $metrics=[NotepadTextMetrics]::new();$metrics.Lines=$lineCount;$metrics.Height=[single]($y-94);$ui.EditorMetrics=$metrics
+    $metrics=[CodepadTextMetrics]::new();$metrics.Lines=$lineCount;$metrics.Height=[single]($y-94);$ui.EditorMetrics=$metrics
     # Layouts no line used this frame are released.
     if($null -ne $ui.LineLayouts){
         $stale=[Collections.Generic.List[string]]::new()
@@ -18048,7 +18077,7 @@ function Paint-Chrome {
     $paintChrome=!$settings.gradientEnabled -or ($customChrome -and $opaqueChrome)
     if($paintChrome){$graphics.Fill(0,0,$w,42,(Surface-Hex $titleColor),0)}
     Node 'titlebar-drag' 0 0 $w 42 ([FluentAction]::Drag) $null 'default';Paint-AppIcon 'app-icon' 24 13 14
-    $x=54.0;$right=[NotepadWindow]::CaptionButtonLeft($w,3)
+    $x=54.0;$right=[CodepadWindow]::CaptionButtonLeft($w,3)
     $tabSpace=$right-$x-42
     $capacity=[Math]::Max(1,[int][Math]::Floor($tabSpace/112))
     $overflow=$state.Tabs.Count -gt $capacity
@@ -18101,12 +18130,12 @@ function Paint-Chrome {
     }
     $x=[Math]::Min($x+4,$right-36)
     Button 'btn-add-tab' $x 6 32 32 ([FluentAction]::NewTab) '' 'plus' $null $false $false 14
-    Button 'btn-win-min' ([NotepadWindow]::CaptionButtonLeft($w,3)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 10
-    Button 'btn-win-max' ([NotepadWindow]::CaptionButtonLeft($w,2)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([NotepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 10
-    Button 'btn-win-close' ([NotepadWindow]::CaptionButtonLeft($w,1)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 10
+    Button 'btn-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 10
+    Button 'btn-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 10
+    Button 'btn-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 10
     if($paintChrome){$graphics.Fill(0,42,$w,38,(Surface-Hex $ribbonColor),0)}
     $mx=8.0
-    foreach($entry in [NotepadMenuEntry[]]@(@{Name='file';Text='File';Width=44},@{Name='edit';Text='Edit';Width=44},@{Name='view';Text='View';Width=48})){
+    foreach($entry in [CodepadMenuEntry[]]@(@{Name='file';Text='File';Width=44},@{Name='edit';Text='Edit';Width=44},@{Name='view';Text='View';Width=48})){
         if($ui.Menu -eq $entry.Name){$graphics.Fill($mx,44,($entry.Width),28,(Color 'bg-control-hover'),4)}
         Button ('menu-btn-'+$entry.Name) $mx 44 $entry.Width 28 ([FluentAction]::ToggleMenu) $entry.Text '' $entry.Name
         $mx+=$entry.Width+2
@@ -18153,7 +18182,7 @@ function Paint-Chrome {
         $y=$ui.Height-37;if(-not $settings.gradientEnabled){$graphics.Fill(0,$y,$w,37,(Surface-Color 'bg-statusbar'),0)}
         $status=$model.Status();$cursor="Ln $($status.Line), Col $($status.Column)";$count=if($status.Selected){"$($status.Selected) selected"}else{"$($status.Characters) characters"}
 
-        [NotepadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=$(if($tab.Markdown){'Markdown'}else{'Plain text'});Width=100;Action=[FluentAction]::None},@{Id='sb-zoom-level';Text=([string]$settings.zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Encoding;Width=74;Action=[FluentAction]::None})
+        [CodepadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=$(if($tab.Markdown){'Markdown'}else{'Plain text'});Width=100;Action=[FluentAction]::None},@{Id='sb-zoom-level';Text=([string]$settings.zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Encoding;Width=74;Action=[FluentAction]::None})
         # Each item is at least its base width and wide enough for its text at Windows' text size; the row ends 16 px
         # from the right edge.
         foreach($item in $items){$item.Width=[Math]::Max($item.Width,(Measure-LabelWidth $item.Text 12)+20)}
@@ -18182,7 +18211,7 @@ function Paint-Find {
     InputBox 'find-query-input' $state.Find.Query ($x+10) ($y+9) $queryWidth 'Find' 28
     Label $count ($x+16+$queryWidth) ($y+16) $counterWidth (Color 'text-secondary') 12
     $bx=$x+244
-    foreach($button in [NotepadFindButton[]]@(@{Id='prev';Icon='arrowUp';Action=[FluentAction]::FindPrevious},@{Id='next';Icon='arrowDown';Action=[FluentAction]::FindNext},@{Id='case';Icon='caseSensitive';Action=[FluentAction]::FindCase},@{Id='wrap';Icon='wrapAround';Action=[FluentAction]::FindWrap},@{Id='replace';Icon='chevronDown';Action=[FluentAction]::ToggleReplace},@{Id='close';Icon='close';Action=[FluentAction]::CloseFind})){
+    foreach($button in [CodepadFindButton[]]@(@{Id='prev';Icon='arrowUp';Action=[FluentAction]::FindPrevious},@{Id='next';Icon='arrowDown';Action=[FluentAction]::FindNext},@{Id='case';Icon='caseSensitive';Action=[FluentAction]::FindCase},@{Id='wrap';Icon='wrapAround';Action=[FluentAction]::FindWrap},@{Id='replace';Icon='chevronDown';Action=[FluentAction]::ToggleReplace},@{Id='close';Icon='close';Action=[FluentAction]::CloseFind})){
         if(($button.Action -eq [FluentAction]::FindCase -and $state.Find.MatchCase) -or ($button.Action -eq [FluentAction]::FindWrap -and $state.Find.Wrap)){$graphics.Fill($bx,($y+9),28,28,(Color 'bg-control-active'),4)}
         Button ('find-btn-'+$button.Id) $bx ($y+9) 28 28 $button.Action '' $button.Icon $null $false $false 14;$bx+=34
     }
@@ -18192,7 +18221,7 @@ function Menu-SelectionColor {
     if($ui.Theme -eq 'light'){return '#cce2fc'}
     return '#284b76'
 }
-function Paint-MenuRows([NotepadMenuRow[]]$Rows,[double]$X,[double]$Y,[double]$W,[string]$Prefix,[double]$RowHeight=28,[double]$TopInset=0){
+function Paint-MenuRows([CodepadMenuRow[]]$Rows,[double]$X,[double]$Y,[double]$W,[string]$Prefix,[double]$RowHeight=28,[double]$TopInset=0){
     $h=8.0+$TopInset;foreach($row in $Rows){$h+=$(if($row.Separator){7}else{$RowHeight})}
     # Opaque: a flyout covers what is under it (acrylic needs the composition renderer, not a translucent fill).
     $graphics.Fill($X,$Y,$W,$h,(Color 'bg-flyout'),8);$graphics.Stroke($X,$Y,$W,$h,(Color 'border-control'),8,1)
@@ -18242,7 +18271,7 @@ function Paint-EditorMenu {
     $mainY=[Math]::Clamp($ui.ContextY,4,($ui.Height-$mainHeight-4))
     $rowHeight=28.0
     $selected=$tab.Anchor -ne $tab.Focus
-    [NotepadMenuRow[]]$mainRows=@(
+    [CodepadMenuRow[]]$mainRows=@(
         @{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z';Disabled=$tab.Document.JournalPosition -eq 0},
         @{Text='Redo';Action=[FluentAction]::Redo;Shortcut='Ctrl+Y';Disabled=$tab.Document.JournalPosition -eq $tab.Document.Journal.Count},
         @{Text='Insert Markdown table';Action=[FluentAction]::InsertTable;Disabled=!$tab.Markdown},
@@ -18251,7 +18280,7 @@ function Paint-EditorMenu {
     )
     Paint-MenuRows $mainRows $mainX $mainY $mainWidth 'flyout-context-main' $rowHeight $railHeight
     $graphics.Fill(($mainX+5),($mainY+5),($mainWidth-10),46,(Color 'bg-control'),5)
-    [NotepadMenuRow[]]$tools=@(
+    [CodepadMenuRow[]]$tools=@(
         @{Text='Cut';Glyph=[string][char]0xE8C6;Action=[FluentAction]::Cut;Disabled=!$selected},
         @{Text='Copy';Glyph=[string][char]0xE8C8;Action=[FluentAction]::Copy;Disabled=!$selected},
         @{Text='Paste';Glyph=[string][char]0xE77F;Action=[FluentAction]::Paste;Disabled=[Win32Clipboard]::IsClipboardFormatAvailable(13) -eq 0},
@@ -18276,9 +18305,9 @@ function Paint-EditorMenu {
     }
 
     if($ui.ContextPage -eq 'edit'){return}
-    [NotepadMenuRow[]]$rows=switch($ui.ContextPage){
+    [CodepadMenuRow[]]$rows=switch($ui.ContextPage){
         'display' {
-            [NotepadMenuRow[]]@(
+            [CodepadMenuRow[]]@(
                 @{Text='Right-to-left reading order';Action=[FluentAction]::ReadingDirection;Checked=$ui.RightToLeft},
                 @{Text='Show Unicode control characters';Action=[FluentAction]::ShowControls;Checked=$ui.ShowControls},
                 @{Text='Insert Unicode control character ›';Action=[FluentAction]::ContextPage;Data='unicode'}
@@ -18286,7 +18315,7 @@ function Paint-EditorMenu {
         }
         'unicode' {
             $rowHeight=24.0
-            [NotepadMenuRow[]]@(
+            [CodepadMenuRow[]]@(
                 @{Text='‹ Display and Unicode';Action=[FluentAction]::ContextPage;Data='display'},
                 @{Text='LRM   Left-to-right mark';Action=[FluentAction]::InsertControl;Data=0x200E},
                 @{Text='RLM   Right-to-left mark';Action=[FluentAction]::InsertControl;Data=0x200F},
@@ -18317,7 +18346,7 @@ function Paint-EditorMenu {
 function Paint-Menus {
     if(!$ui.Menu){return}
     if($ui.Menu -eq 'context'){Paint-EditorMenu;return}
-    [NotepadHitNode]$anchor=$null
+    [CodepadHitNode]$anchor=$null
     foreach($node in $ui.NextHits){
         if($node.Action -eq [FluentAction]::ToggleMenu -and [string]$node.Data -eq $ui.Menu){
             $anchor=$node
@@ -18336,7 +18365,7 @@ function Paint-Menus {
         if($ui.MarkdownFormattedTabs.Contains($activeTab.Id)){
             Update-LineStarts $activeTab
             $caretLine=$activeTab.Document.LineOf($activeTab.Focus)
-            $caretRow=[NotepadTableRow]::Parse((Get-LineText $caretLine))
+            $caretRow=[CodepadTableRow]::Parse((Get-LineText $caretLine))
             if($caretRow){$table=Get-TableView $caretLine $caretRow}
         }
         $height=207.0
@@ -18372,24 +18401,24 @@ function Paint-Menus {
         }
         return
     }
-    [NotepadMenuRow[]]$rows=switch($ui.Menu){
+    [CodepadMenuRow[]]$rows=switch($ui.Menu){
         'file'{
-            $recentList=[Collections.Generic.List[NotepadMenuRow]]::new()
+            $recentList=[Collections.Generic.List[CodepadMenuRow]]::new()
             if($settings.recentFilesEnabled -and !$NoSession -and [IO.File]::Exists($recentPath)){
                 try{
                     foreach($recentEntry in [IO.File]::ReadLines($recentPath)){
                         if($recentList.Count -ge 10){break}
-                        if([IO.File]::Exists($recentEntry)){$recentList.Add([NotepadMenuRow]@{Text=[IO.Path]::GetFileName($recentEntry);Action=[FluentAction]::OpenRecent;Data=$recentEntry})}
+                        if([IO.File]::Exists($recentEntry)){$recentList.Add([CodepadMenuRow]@{Text=[IO.Path]::GetFileName($recentEntry);Action=[FluentAction]::OpenRecent;Data=$recentEntry})}
                     }
                 }catch{}
             }
-            if(!$recentList.Count){$recentList.Add([NotepadMenuRow]@{Text='No recent files';Disabled=$true})}
-            $recentRow=[NotepadMenuRow]@{Text='Recent';Action=[FluentAction]::Submenu;Data='recent';Submenu='recent';Disabled=!$settings.recentFilesEnabled}
+            if(!$recentList.Count){$recentList.Add([CodepadMenuRow]@{Text='No recent files';Disabled=$true})}
+            $recentRow=[CodepadMenuRow]@{Text='Recent';Action=[FluentAction]::Submenu;Data='recent';Submenu='recent';Disabled=!$settings.recentFilesEnabled}
             $recentRow.Rows=$recentList.ToArray()
-            [NotepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit})}
-        'edit'{$currentTab=$model.Active();[NotepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.Anchor -eq $currentTab.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
-        'view'{[NotepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$settings.wordWrap},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Markdown';Action=[FluentAction]::Submenu;Data='markdown';Submenu='markdown';Rows=@(@{Text='Preview Markdown';Action=[FluentAction]::ToggleMarkdownPreview})})}
-        'headings'{[NotepadMenuRow[]]@(
+            [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit})}
+        'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.Anchor -eq $currentTab.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
+        'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$settings.wordWrap},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Markdown';Action=[FluentAction]::Submenu;Data='markdown';Submenu='markdown';Rows=@(@{Text='Preview Markdown';Action=[FluentAction]::ToggleMarkdownPreview})})}
+        'headings'{[CodepadMenuRow[]]@(
             @{Text='Title';Shortcut='H1';FontSize=24;Action=[FluentAction]::FormatHeading;Data='# '},
             @{Text='Subtitle';Shortcut='H2';FontSize=21;Action=[FluentAction]::FormatHeading;Data='## '},
             @{Text='Heading';Shortcut='H3';FontSize=19;Action=[FluentAction]::FormatHeading;Data='### '},
@@ -18408,7 +18437,7 @@ function Paint-Menus {
             $selectedLines=$activeTab.Slice($firstLine,$endOfLines-$firstLine)
             $hasList=[Text.RegularExpressions.Regex]::IsMatch($selectedLines,'(?m)^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+')
             $hasIndent=[Text.RegularExpressions.Regex]::IsMatch($selectedLines,'(?m)^[ \t]+(?:[-+*]|[0-9]{1,9}[.)])[ \t]+')
-            [NotepadMenuRow[]]@(
+            [CodepadMenuRow[]]@(
                 @{Text='Bulleted list';Action=[FluentAction]::FormatList;Data='- '},
                 @{Text='Numbered list';Action=[FluentAction]::FormatList;Data='1. '},
                 @{Text='Checklist';Action=[FluentAction]::FormatList;Data='- [ ] '},
@@ -18420,7 +18449,7 @@ function Paint-Menus {
         'formatMore'{
             $formatTab=$model.Active()
             $selectionEmpty=$formatTab.Anchor -eq $formatTab.Focus
-            [NotepadMenuRow[]]@(
+            [CodepadMenuRow[]]@(
                 @{Text='Bold';Action=[FluentAction]::FormatBold;Shortcut='Ctrl+B'},
                 @{Text='Italic';Action=[FluentAction]::FormatItalic;Shortcut='Ctrl+I'},
                 @{Text='Strikethrough';Action=[FluentAction]::FormatStrike;Shortcut='Ctrl+Shift+X'},
@@ -18443,7 +18472,7 @@ function Paint-Menus {
     $menuRowHeight=[Math]::Max(22,[Math]::Min($preferredHeight,$availableHeight/[Math]::Max(1,$optionCount)))
     Paint-MenuRows $rows $x $menuTop 260 ('flyout-'+$ui.Menu) $menuRowHeight
 }
-function Select-Control([string]$Id,[string]$Key,[NotepadOption[]]$Options,[double]$X,[double]$Y,[double]$W){
+function Select-Control([string]$Id,[string]$Key,[CodepadOption[]]$Options,[double]$X,[double]$Y,[double]$W){
     $text=[string]$settings.Get($Key);foreach($option in $Options){if($option.Value -eq [string]$settings.Get($Key)){$text=$option.Text;break}}
     $data=@{Id=$Id;Key=$Key;Options=$Options;Rect=@($X,$Y,$W,32)}
     Button $Id $X $Y $W 32 ([FluentAction]::SettingSelect) '' '' $data $false $true
@@ -18496,21 +18525,21 @@ function Paint-Settings {
     $graphics.Fill(0,39.2,$w,0.8,(Color 'border-subtle'),0)
     # The title bar drags the window, as on the editor page; the buttons drawn after it take their own clicks.
     Node 'titlebar-drag' 0 0 $w 40 ([FluentAction]::Drag) $null 'default'
-    Button 'settings-btn-back' 8 4 32 32 ([FluentAction]::Back) '' 'back';Paint-AppIcon 'settings-app-icon' 48 11 18;Label 'Notepad' 88 12 200 (Color 'text-primary') 12
-    Button 'settings-win-min' ([NotepadWindow]::CaptionButtonLeft($w,3)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 10
-    Button 'settings-win-max' ([NotepadWindow]::CaptionButtonLeft($w,2)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([NotepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 10
-    Button 'settings-win-close' ([NotepadWindow]::CaptionButtonLeft($w,1)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 10
+    Button 'settings-btn-back' 8 4 32 32 ([FluentAction]::Back) '' 'back';Paint-AppIcon 'settings-app-icon' 48 11 18;Label 'Codepad' 88 12 200 (Color 'text-primary') 12
+    Button 'settings-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 10
+    Button 'settings-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 10
+    Button 'settings-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 10
     $col=[Math]::Min(650,$w-118);$left=($w-$col)/2;$right=$left
     $y=74-$ui.SettingsScroll
     $graphics.Clip(0,40,($w-12),($h-40));$ui.HitClip=@(0,40,($w-12),($h-40))
     Label 'Settings' $left $y $col (Color 'text-primary') 28 'Segoe UI' 600
     $y+=91
     Label 'Appearance' $left $y $col (Color 'text-primary') 14 'Segoe UI' 600;$y+=24
-    [NotepadSettingCard[]]$cards=@(
+    [CodepadSettingCard[]]$cards=@(
         @{Title='App theme';Subtitle='Select which app theme to display';Icon='theme';Key='theme';Select=@(@{Text='Dark';Value='dark'},@{Text='Light';Value='light'},@{Text='Use system setting';Value='system'});SelectWidth=170}
         # MansfieldPlumbing additions: native DWM material, geometry and whole-document clipboard.
         @{Title='Window backdrop';Subtitle='Choose the material behind the window';Icon='theme';Key='backdrop';Select=@(@{Text='Solid';Value='solid'},@{Text='Mica';Value='mica'},@{Text='Acrylic';Value='acrylic'},@{Text='Reverse Mica';Value='reverseMica'},@{Text='Clear';Value='clear'});SelectWidth=170}
-        @{Title='Opening animation';Subtitle='How the window appears when Notepad starts';Icon='theme';Key='entranceAnimation';Select=@(@{Text='Fade in';Value='fade'},@{Text='Slide in';Value='slide'});SelectWidth=170}
+        @{Title='Opening animation';Subtitle='How the window appears when Codepad starts';Icon='theme';Key='entranceAnimation';Select=@(@{Text='Fade in';Value='fade'},@{Text='Slide in';Value='slide'});SelectWidth=170}
         @{Title='Background opacity';Subtitle='Lower it to reveal the backdrop. Use Clear for an unblurred view.';Icon='theme';Key='backgroundOpacity';Slider=$true}
         @{Title='Four-corner gradient';Subtitle='Blend the four corner colors across the background';Icon='theme';Key='gradientEnabled';Toggle=$true}
         @{Title='Gradient strength';Subtitle='How strongly the four corner colors show, on any backdrop';Icon='theme';Key='gradientStrength';Slider=$true}
@@ -18524,9 +18553,9 @@ function Paint-Settings {
         @{Title='Word wrap';Subtitle='Fit text within window by default';Icon='wordWrap';Key='wordWrap';Toggle=$true}
         @{Title='Spell check';Subtitle='Mark spelling errors in text and Markdown documents';Icon='spellCheck';Key='spellCheck';Toggle=$true}
         @{Title='Formatting';Icon='formatting';Key='formatting';Toggle=$true}
-        @{Section='Opening Notepad'}
+        @{Section='Opening Codepad'}
         @{Title='Opening files';Subtitle='Choose where your files are opened';Icon='openFiles';Key='openingFiles';Select=@(@{Text='Open in a new tab';Value='newTab'},@{Text='Open in a new window';Value='newWindow'});SelectWidth=184}
-        @{Title='When Notepad starts';Icon='tabsApp';Accordion='card-startup-setting'}
+        @{Title='When Codepad starts';Icon='tabsApp';Accordion='card-startup-setting'}
         @{Title='Recent Files';Icon='recentFiles';Key='recentFilesEnabled';Toggle=$true}
     )
     foreach($card in $cards){
@@ -18560,8 +18589,8 @@ function Paint-Settings {
                 $graphics.Fill(($left+16),($y+51.6),($col-32),0.8,(Color 'border-subtle'),0)
                 if($card.Accordion -eq 'card-font-setting'){
                     $fy=$y+68
-                    [NotepadFontRow[]]$fontOptions=@(@{Label='Family';Key='fontFamily';Options=@('Consolas','Cascadia Code','Segoe UI','Courier New');Width=130},@{Label='Style';Key='fontStyle';Options=@('Regular','Bold','Italic','Bold Italic');Width=112},@{Label='Size';Key='fontSize';Options=@('8','9','10','11','12','14','16','18','20','24','28','36');Width=68})
-                    foreach($row in $fontOptions){Label $row.Label ($left+24) ($fy+7) 150 (Color 'text-primary') 13;$options=[Collections.Generic.List[NotepadOption]]::new();foreach($choice in $row.Options){$options.Add([NotepadOption]@{Text=$choice;Value=$choice})};Select-Control ('setting-'+$row.Key) $row.Key $options.ToArray() ($left+$col-24-$row.Width) $fy $row.Width;$fy+=46}
+                    [CodepadFontRow[]]$fontOptions=@(@{Label='Family';Key='fontFamily';Options=@('Consolas','Cascadia Code','Segoe UI','Courier New');Width=130},@{Label='Style';Key='fontStyle';Options=@('Regular','Bold','Italic','Bold Italic');Width=112},@{Label='Size';Key='fontSize';Options=@('8','9','10','11','12','14','16','18','20','24','28','36');Width=68})
+                    foreach($row in $fontOptions){Label $row.Label ($left+24) ($fy+7) 150 (Color 'text-primary') 13;$options=[Collections.Generic.List[CodepadOption]]::new();foreach($choice in $row.Options){$options.Add([CodepadOption]@{Text=$choice;Value=$choice})};Select-Control ('setting-'+$row.Key) $row.Key $options.ToArray() ($left+$col-24-$row.Width) $fy $row.Width;$fy+=46}
                     $fy+=5;$graphics.Fill(($left+16),$fy,($col-32),70.125,$(if($ui.Theme -eq 'light'){'#f7f7f7'}else{'#202020'}),6);$graphics.Stroke(($left+16),$fy,($col-32),70.125,(Color 'border-subtle'),6,0.8)
                     $sample='The sound of ocean waves calms my soul.'
                     $sampleSize=[double]$settings.fontSize*96/72
@@ -18596,9 +18625,9 @@ function Paint-Settings {
     }
     $y+=28
     Label 'About this app' $left $y $col (Color 'text-primary') 14 'Segoe UI' 600
-    Label 'Notepad by MansfieldPlumbing' $left ($y+30) $col (Color 'text-primary') 13
+    Label 'Codepad by MansfieldPlumbing' $left ($y+30) $col (Color 'text-primary') 13
     $y+=60
-    foreach($link in [string[]]@('http://www.github.com/mansfieldplumbing/notepad','http://www.mansfieldplumbing.dev')){
+    foreach($link in [string[]]@('https://github.com/MansfieldPlumbing/Codepad','http://www.mansfieldplumbing.dev')){
         Label $link $left $y $col (Color 'text-link') 13
         Node ('link-'+$y) $left $y $col 20 ([FluentAction]::Link) $link
         $y+=27
@@ -18622,8 +18651,8 @@ function Paint-Dropdown {
     $drop=$ui.Dropdown;$r=$drop.Rect;$height=$drop.Options.Count*28+8;$y=$r[1]+$r[3]+2
     if($y+$height -gt $ui.Height-8){$y=[Math]::Max(42,$r[1]-$height-2)}
     [string]$current=if($drop.Key -eq 'pickerMode'){$ui.ColorPicker.Mode}else{$settings.Get($drop.Key)}
-    $rows=[Collections.Generic.List[NotepadMenuRow]]::new()
-    foreach($option in $drop.Options){$rows.Add([NotepadMenuRow]@{Text=$option.Text;Action=[FluentAction]::ChooseSetting;Data=[NotepadSettingChoice]@{Key=$drop.Key;Value=$option.Value};Checked=($current -eq $option.Value)})}
+    $rows=[Collections.Generic.List[CodepadMenuRow]]::new()
+    foreach($option in $drop.Options){$rows.Add([CodepadMenuRow]@{Text=$option.Text;Action=[FluentAction]::ChooseSetting;Data=[CodepadSettingChoice]@{Key=$drop.Key;Value=$option.Value};Checked=($current -eq $option.Value)})}
     Paint-MenuRows $rows.ToArray() $r[0] $y ([Math]::Max(160,$r[2])) ('dropdown-'+$drop.Key)
 }
 function Paint-Modal {
@@ -18769,7 +18798,7 @@ function Recover-RenderTarget {
 }
 
 function Paint {
-    $ui.NextHits=[Collections.Generic.List[NotepadHitNode]]::new()
+    $ui.NextHits=[Collections.Generic.List[CodepadHitNode]]::new()
     $baseAlpha=1.0
     $gradientAlpha=[double]$settings.gradientStrength/100.0
     if($ui.BackdropActive){
@@ -18812,13 +18841,13 @@ function Step-DragScroll([datetime]$Instant){
 
 # A point in the editor to a text position, through the line of the last frame's gate under it (the last line when
 # the point is below them all).
-function Move-InlineCaret([NotepadTab]$Tab,[bool]$Backward,[bool]$Extend){
+function Move-InlineCaret([CodepadTab]$Tab,[bool]$Backward,[bool]$Extend){
     if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $false}
     $line=$Tab.Document.LineOf($Tab.Focus)
     $start=$Tab.Document.LineStart($line)
     $end=$Tab.Length()
     if($line+1 -lt $Tab.Document.LineCount()){$end=$Tab.Document.LineStart($line+1)-1}
-    $inline=[NotepadInlineLine]::Map($Tab.Slice($start,$end-$start))
+    $inline=[CodepadInlineLine]::Map($Tab.Slice($start,$end-$start))
     if($inline.Text.Length -eq $end-$start){return $false}
     $position=$inline.VisibleAtSource[$Tab.Focus-$start]
     $bounds=[Globalization.StringInfo]::ParseCombiningCharacters($inline.Text)
@@ -18843,13 +18872,13 @@ function Move-InlineCaret([NotepadTab]$Tab,[bool]$Backward,[bool]$Extend){
     return $true
 }
 
-function Get-SelectedDisplayText([NotepadTab]$Tab,[int]$Start,[int]$Length){
+function Get-SelectedDisplayText([CodepadTab]$Tab,[int]$Start,[int]$Length){
     if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $Tab.Slice($Start,$Length)}
     $end=$Start+$Length
     Update-LineStarts $Tab
     $firstLine=$Tab.Document.LineOf($Start)
     $lastLine=$Tab.Document.LineOf($end)
-    $row=[NotepadTableRow]::Parse((Get-LineText $firstLine))
+    $row=[CodepadTableRow]::Parse((Get-LineText $firstLine))
     if($row){
         $view=Get-TableView $firstLine $row
         if($view){
@@ -18872,7 +18901,7 @@ function Get-SelectedDisplayText([NotepadTab]$Tab,[int]$Start,[int]$Length){
     $blockStart=$Tab.Document.LineStart($Tab.Document.LineOf($Start))
     $blockEnd=$Tab.Length()
     if($lastLine+1 -lt $Tab.Document.LineCount()){$blockEnd=$Tab.Document.LineStart($lastLine+1)-1}
-    $inline=[NotepadInlineLine]::MapBlock($Tab.Slice($blockStart,$blockEnd-$blockStart))
+    $inline=[CodepadInlineLine]::MapBlock($Tab.Slice($blockStart,$blockEnd-$blockStart))
     $first=$inline.VisibleAtSource[$Start-$blockStart]
     $last=$inline.VisibleAtSource[$end-$blockStart]
     return $inline.Text.Substring($first,$last-$first)
@@ -18890,14 +18919,14 @@ function Write-InlineBlock([int]$Start,[string]$Source,[string]$Serialized){
     $model.Insert($Serialized.Substring($prefix,$Serialized.Length-$prefix-$suffix),$false)
 }
 
-function Edit-InlineText([NotepadTab]$Tab,[string]$Replacement,[int]$Direction){
+function Edit-InlineText([CodepadTab]$Tab,[string]$Replacement,[int]$Direction){
     if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $false}
     $from=[Math]::Min($Tab.Anchor,$Tab.Focus)
     $to=[Math]::Max($Tab.Anchor,$Tab.Focus)
     $firstLine=$Tab.Document.LineOf($from)
     $lastLine=$Tab.Document.LineOf($to)
     Update-LineStarts $Tab
-    $tableRow=[NotepadTableRow]::Parse((Get-LineText $firstLine))
+    $tableRow=[CodepadTableRow]::Parse((Get-LineText $firstLine))
     if($tableRow){
         $table=Get-TableView $firstLine $tableRow
         if($table){
@@ -18930,7 +18959,7 @@ function Edit-InlineText([NotepadTab]$Tab,[string]$Replacement,[int]$Direction){
     $end=$Tab.Length()
     if($lastLine+1 -lt $Tab.Document.LineCount()){$end=$Tab.Document.LineStart($lastLine+1)-1}
     $source=$Tab.Slice($start,$end-$start)
-    $inline=[NotepadInlineLine]::MapBlock($source)
+    $inline=[CodepadInlineLine]::MapBlock($source)
     $hasPending=$ui.InlineTyping.ContainsKey($Tab.Id)
     if(!$hasPending -and $inline.Text.Length -eq $source.Length){return $false}
     $first=$inline.VisibleAtSource[$from-$start]
@@ -18959,9 +18988,9 @@ function Edit-InlineText([NotepadTab]$Tab,[string]$Replacement,[int]$Direction){
         if($visible[$i] -ne [char]10){$flags[$i]=$insertStyle}
     }
     [Array]::Copy($inline.Styles,$last,$flags,$first+$Replacement.Length,$inline.Styles.Length-$last)
-    [NotepadInlineLine]::NormalizeWhitespace($visible,$flags)
-    $serialized=[NotepadInlineLine]::SerializeBlock($visible,$flags)
-    $next=[NotepadInlineLine]::MapBlock($serialized)
+    [CodepadInlineLine]::NormalizeWhitespace($visible,$flags)
+    $serialized=[CodepadInlineLine]::SerializeBlock($visible,$flags)
+    $next=[CodepadInlineLine]::MapBlock($serialized)
     if(!$next.Matches($visible,$flags)){
         Open-Modal 'Edit formatted text' 'This edit cannot preserve the Markdown formatting. Switch to Source view to edit the original Markdown.' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})
         return $true
@@ -18976,7 +19005,7 @@ function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
     $tab=$model.Active();$position=$tab.Focus
     $null=$ui.InlineTyping.Remove($tab.Id)
     if($null -ne $ui.GateLines -and $ui.GateLines.Count){
-        [NotepadGateLine]$under=$ui.GateLines[$ui.GateLines.Count-1]
+        [CodepadGateLine]$under=$ui.GateLines[$ui.GateLines.Count-1]
         foreach($gateLine in $ui.GateLines){if($Y -lt $gateLine.Top+$gateLine.Height){$under=$gateLine;break}}
         $hit=$graphics.HitText($under.Layout,($X-$ui.EditorOrigin[0]),[Math]::Max(0,$Y-$under.Top))
         $offset=[Math]::Min($hit.Position,$under.Length)
@@ -18985,7 +19014,7 @@ function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
     }
     $anchor=if($Extend){$tab.Anchor}else{$position};$model.Select($anchor,$position);$ui.Focus='editor-area';Invalidate $true
 }
-function Key-Input([NotepadWindowEvent]$Event){
+function Key-Input([CodepadWindowEvent]$Event){
     $key=[int]$Event.W;$ctrl=$Event.Ctrl;$shift=$Event.Shift
     if($key -eq 27 -and $ui.TabDragId){$ui.TabDragId=0;$ui.Pressed='';$window.CloseTabPreview();$window.Capture($false);Invalidate;return}
     if($ctrl -and $key -eq 9 -and !$ui.Modal -and !$ui.Settings){
@@ -19019,7 +19048,7 @@ function Key-Input([NotepadWindowEvent]$Event){
         return
     }
     if($ui.Menu -eq 'context' -and $key -in @(13,38,40,36,35)){
-        $items=[Collections.Generic.List[NotepadHitNode]]::new()
+        $items=[Collections.Generic.List[CodepadHitNode]]::new()
         $current=-1
         $activePrefix=if($ui.ContextPage -eq 'edit'){'flyout-context-'}else{'flyout-context-side-'}
         foreach($node in $ui.Hits){
@@ -19106,7 +19135,7 @@ function Key-Input([NotepadWindowEvent]$Event){
     # Only a key that edits or moves the caret brings the caret into view; Shift, Ctrl, Alt and the like only repaint.
     Invalidate ($key -in @(8,46,37,39,36,35,38,40,33,34))
 }
-function Handle-TouchGesture([NotepadWindowEvent]$Event){
+function Handle-TouchGesture([CodepadWindowEvent]$Event){
     $begin=($Event.L -band 1) -ne 0
     $ending=($Event.L -band 4) -ne 0
     $y=$Event.GestureY*96.0/$ui.Dpi
@@ -19151,7 +19180,7 @@ function Handle-TouchGesture([NotepadWindowEvent]$Event){
     }
 }
 
-function Handle-Event([NotepadWindowEvent]$Event){
+function Handle-Event([CodepadWindowEvent]$Event){
     if($Event.Kind -eq 'gesture'){Handle-TouchGesture $Event;return}
     if($Event.Kind -eq 'dropFiles'){
         if($ui.Modal){return}
@@ -19179,7 +19208,7 @@ function Handle-Event([NotepadWindowEvent]$Event){
     if($Event.Kind -eq 'minimized'){$ui.Minimized=$true;Write-ApplicationDiagnostic;return}
     if($Event.Kind -eq 'close'){Request-Close;return}
     if($Event.Kind -eq 'paint'){Invalidate;return}
-    if($Event.Kind -eq 'settingChange'){$ui.TextScale=[NotepadWindow]::TextScaleFactor();Resolve-Theme;Apply-WindowAppearance;Invalidate;return}
+    if($Event.Kind -eq 'settingChange'){$ui.TextScale=[CodepadWindow]::TextScaleFactor();Resolve-Theme;Apply-WindowAppearance;Invalidate;return}
     if($Event.Kind -in @('focus','blur')){$ui.PendingHigh='';$ui.Focused=$Event.Kind -eq 'focus';Invalidate;return}
     if($Event.Kind -eq 'resize'){
         $info=$window.Info()
@@ -19219,7 +19248,7 @@ function Handle-Event([NotepadWindowEvent]$Event){
         elseif(-not $ui.Modal){$tab=$model.Active();$tab.ScrollY=[Math]::Max(0,$tab.ScrollY-$delta/120*$ui.WheelStep);$ui.EnsureCaret=$false;Invalidate}
         $ui.ScrollSequence++;Invalidate;return
     }
-    [NotepadHitNode]$hit=Hit $x $y;$id=if($hit){$hit.Id}else{''}
+    [CodepadHitNode]$hit=Hit $x $y;$id=if($hit){$hit.Id}else{''}
     if($msg -eq 0x208){
         if($hit -and !$ui.Modal -and !$ui.Settings -and $hit.Action -in @([FluentAction]::SwitchTab,[FluentAction]::CloseSpecific)){
             Command ([FluentAction]::CloseSpecific) $hit.Data
@@ -19289,9 +19318,9 @@ function Handle-Event([NotepadWindowEvent]$Event){
                 $word=Get-WordRange $tab $tab.Focus
                 $model.Select($word[0],$word[1])
                 $ui.WordClickTime=$clickTime;$ui.WordClickX=$px;$ui.WordClickY=$py
-            }elseif(($clickTime-$ui.WordClickTime).TotalMilliseconds -le [NotepadWindow]::GetDoubleClickTime() -and
-                [Math]::Abs($px-$ui.WordClickX)*2 -le [NotepadWindow]::GetSystemMetrics(36) -and
-                [Math]::Abs($py-$ui.WordClickY)*2 -le [NotepadWindow]::GetSystemMetrics(37)){
+            }elseif(($clickTime-$ui.WordClickTime).TotalMilliseconds -le [CodepadWindow]::GetDoubleClickTime() -and
+                [Math]::Abs($px-$ui.WordClickX)*2 -le [CodepadWindow]::GetSystemMetrics(36) -and
+                [Math]::Abs($py-$ui.WordClickY)*2 -le [CodepadWindow]::GetSystemMetrics(37)){
                 $line=$tab.Document.LineOf($tab.Focus)
                 $lineEnd=if($line+1 -lt $tab.Document.LineCount()){$tab.Document.LineStart($line+1)}else{$tab.Length()}
                 $model.Select($tab.Document.LineStart($line),$lineEnd)
@@ -19323,7 +19352,7 @@ function Handle-Event([NotepadWindowEvent]$Event){
             if($id -eq 'app-icon'){
                 if($held){
                     Initialize-IconCatalog
-                    $settings.windowIcon=if($ui.WindowIconHandle -ne [IntPtr]::Zero){'default'}else{$ui.IconCatalog[0].Key}
+                    $settings.windowIcon=if($settings.windowIcon -eq 'default' -or $settings.windowIcon.StartsWith('color-')){$ui.IconCatalog[0].Key}else{'default'}
                     Apply-WindowIcon $true;Persist
                 }else{Step-WindowIcon 1}
                 $ui.ClickSequence++
@@ -19336,7 +19365,7 @@ function Handle-Event([NotepadWindowEvent]$Event){
         if($ui.Drag){$ui.Drag=$false;$window.Capture($false)}
         if($hit -and $id -eq $ui.Pressed -and $hit.Action -notin @([FluentAction]::Editor,[FluentAction]::Drag)){
             if($hit.Action -eq [FluentAction]::ModalAction){
-                [NotepadModalButton]$button=$hit.Data
+                [CodepadModalButton]$button=$hit.Data
                 if($button.Action -eq [FluentAction]::InsertLink){Command $button.Action}
                 else{$value=$ui.Modal.Value;$ui.Modal=$null;Command $button.Action $(if($button.Action -in @([FluentAction]::GotoConfirm,[FluentAction]::RunPowerShell)){$value}else{$button.Data})}
             }
@@ -19349,16 +19378,16 @@ function Handle-Event([NotepadWindowEvent]$Event){
 if($Path -and !$SeparateWindow){try{Remember-RecentFile $model.Active().Path}catch{}}
 Resolve-Theme
 try{
-    $window=Invoke-Window.Windows -Width $Width -Height $Height -Title ([NotepadIdentity]::Name())
+    $window=Invoke-Window.Windows -Width $Width -Height $Height -Title ([CodepadIdentity]::Name())
     if($detachedPoint){$window.PlaceNearDrop($detachedPoint[0],$detachedPoint[1])}
     elseif($placement){$window.Place($placement)}
     # A window opening maximized fills its monitor at once; the entrance moves a restored window.
     [bool]$animateEntrance=-not $NoAnimation -and -not ($placement -and $placement.Maximized)
-    $info=$window.Info();$ui.Dpi=$info.Dpi;$ui.Width=$info.Width*96/$info.Dpi;$ui.Height=$info.Height*96/$info.Dpi;$ui.TextScale=[NotepadWindow]::TextScaleFactor()
+    $info=$window.Info();$ui.Dpi=$info.Dpi;$ui.Width=$info.Width*96/$info.Dpi;$ui.Height=$info.Height*96/$info.Dpi;$ui.TextScale=[CodepadWindow]::TextScaleFactor()
     $graphics=Invoke-Graphics.Windows -Hwnd $window.Handle() -Width $info.Width -Height $info.Height -Dpi $info.Dpi
     
     Apply-WindowAppearance
-    $shortcutExists=[IO.File]::Exists([NotepadIdentity]::Shortcut())
+    $shortcutExists=[IO.File]::Exists([CodepadIdentity]::Shortcut())
     Apply-WindowIcon ($settings.windowIcon -ne 'default' -or $shortcutExists)
     if($animateEntrance){$ui.BackdropActive=$false}
     if($animateEntrance){$travel=[int]$(if($DetachedSession){64}else{0});$ui.Entrance=$window.BeginEntrance(($settings.entranceAnimation -eq 'slide'),$travel);$initialEntrance=$window.Entrance(0);$null=Entrance-Easing 0.5}

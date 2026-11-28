@@ -1,0 +1,22 @@
+# Codepad transition
+
+The Notepad interaction control is commit `927abdc68df5297cce63e7a432fb49ae867e94b9`. Its NativeAOT executable is 4,429,824 bytes with SHA-256 `7df2e3f86ef10988f6d3a53d537ab60096e514e46af7cca218ef3517939d463b`. The local `build/notepad-interaction-control` directory preserves the source, binary, icon, build driver, host receipt, checksum, replay, gesture, preview and native window evidence. The source replay passed 43 checks and the native window driver passed 13 assertions. Physical touch, Snap hover and tab transfers remain opt-in verification.
+
+Build the current Codepad source using the PSC compiler and admitted Windows runtime for the same revision. The control used PSC `bb28789d2f4ddd6d73bcaeaad59354a597e66c5d`, PowerShell 7.7.0 and .NET 11.0.0-rtm.26529.118.
+
+```powershell
+& C:/bin/pwsh/pwsh.exe -NoProfile -File ./tools/Build-Codepad.ps1 -Compiler $pscScript -Runtime $admittedRuntime
+```
+
+Codepad imports missing settings, recent files, placement and sessions from the MansfieldPlumbing Notepad directory and then from the older NotepadPS1 directory. It preserves the original files and never overwrites files already in the Codepad store. The existing INI reader accepts the old section name and the previous icon palette indexes retain their colors. Imported binary sessions and placement are checked by the actual readers before installation. Existing portable configuration copied with the checkout remains readable.
+
+## Implementation references
+
+The [Codepad 0.3 specification](https://drive.google.com/open?id=1ETiEenQ-FiWW1piXKBSvDobpCnSvGqX0) defines the ownership and acceptance sequence. The identity commit keeps the existing document and viewport structure in place.
+
+- The archived `SnapManagement.ts` and `InputStateMachine.ts` distinguish candidate geometry, contact centroid, intent acquisition and commit. `Desktop.ps1` pairs transformed, clipped hit regions with rendering. `Start.ps1` separates the spring state from drag reflow. Those mechanisms are candidates for internal pane composition.
+- The local Pwsh checkout at `515a49a` separates VT parsing, cell width, style handling, frame differencing and the presentation transport. `CellCanvas.ps1` and `Start-Console.ps1` illustrate presentation and input dispatch. Codepad can retain its own rendering and Windows process ownership.
+- Windows Terminal layers supplied settings over inherited values and retains absent fields. The pinned [Profile.cpp](https://github.com/microsoft/terminal/blob/9a8127f201b7ef2c38e32280b9a72bf35db53d00/src/cascadia/TerminalSettingsModel/Profile.cpp) records that contract. Review its scheme and action serialization alongside the tab and pane implementation when introducing profile settings.
+- Chromium's [tab strip model](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/ui/tabs/tab_strip_model.cc) is a reference for ownership transitions. Pin and verify the applicable source and tests before adapting any implementation.
+
+These references add no runtime dependencies.
