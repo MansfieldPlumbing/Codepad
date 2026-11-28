@@ -965,6 +965,8 @@ $Native
 
 # Folded from src\Window.Windows.ps1
 class NotepadWindowEvent {
+    [int]$GestureY
+    [double]$GestureDistance
     [string]$Kind
     [string[]]$Paths
     [uint]$Message
@@ -1062,6 +1064,13 @@ class NotepadWindow {
     hidden [Threading.ManualResetEventSlim]$exited = [Threading.ManualResetEventSlim]::new($false)
     # The window thread's own buffers: its MSG and the window procedure's scratch, apart from the app thread's.
     hidden [IntPtr]$pumpMessage
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] SetGestureConfig([IntPtr]$Window,[uint]$Reserved,[uint]$Count,[IntPtr]$Config,[uint]$Size) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] GetGestureInfo([IntPtr]$Gesture,[IntPtr]$Info) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] CloseGestureInfoHandle([IntPtr]$Gesture) { throw 'native' }
+    hidden [bool]$maximizePressed
     hidden [IntPtr]$procedureScratch
     static [double] CaptionButtonWidth() { return 46 }
     static [double] CaptionButtonHeight() { return 40 }
@@ -1495,8 +1504,56 @@ class NotepadWindow {
                 }
                 return [IntPtr]1
             }
+            # Let Windows track maximize hover for Snap Layouts. Handle the caption press ourselves.
+            if($Message -eq 0x00A1 -and $WParam.ToInt64() -eq 9){
+                $this.maximizePressed=$true
+                return [IntPtr]::Zero
+            }
+            if($Message -eq 0x00A2 -and $this.maximizePressed){
+                $this.maximizePressed=$false
+                if($WParam.ToInt64() -eq 9){
+                    $show=3
+                    if([NotepadWindow]::IsZoomed($Handle) -ne 0){$show=9}
+                    $null=[NotepadWindow]::ShowWindow($Handle,$show)
+                }
+                return [IntPtr]::Zero
+            }
+            if($Message -eq 0x011A){ # WM_GESTURENOTIFY
+                $config=$this.procedureScratch
+                [Runtime.InteropServices.Marshal]::WriteInt32($config,0,3)
+                [Runtime.InteropServices.Marshal]::WriteInt32($config,4,1)
+                [Runtime.InteropServices.Marshal]::WriteInt32($config,8,0)
+                [Runtime.InteropServices.Marshal]::WriteInt32($config,12,4)
+                [Runtime.InteropServices.Marshal]::WriteInt32($config,16,19) # pan, one-finger vertical pan, inertia
+                [Runtime.InteropServices.Marshal]::WriteInt32($config,20,0)
+                $null=[NotepadWindow]::SetGestureConfig($Handle,0,2,$config,12)
+            }
+            if($Message -eq 0x0119){ # WM_GESTURE
+                $info=$this.procedureScratch
+                [Runtime.InteropServices.Marshal]::WriteInt32($info,0,56)
+                if([NotepadWindow]::GetGestureInfo($LParam,$info) -ne 0){
+                    $kind=[Runtime.InteropServices.Marshal]::ReadInt32($info,8)
+                    if($kind -eq 3 -or $kind -eq 4){
+                        try{
+                            $point=[IntPtr]::Add($info,56)
+                            [Runtime.InteropServices.Marshal]::WriteInt32($point,0,[int][Runtime.InteropServices.Marshal]::ReadInt16($info,24))
+                            [Runtime.InteropServices.Marshal]::WriteInt32($point,4,[int][Runtime.InteropServices.Marshal]::ReadInt16($info,26))
+                            if([NotepadWindow]::ScreenToClient($Handle,$point) -ne 0){
+                                $event=[NotepadWindowEvent]::new()
+                                $event.Kind='gesture'
+                                $event.W=$kind
+                                $event.L=[Runtime.InteropServices.Marshal]::ReadInt32($info,4)
+                                $event.GestureY=[Runtime.InteropServices.Marshal]::ReadInt32($point,4)
+                                $event.GestureDistance=[double]([Runtime.InteropServices.Marshal]::ReadInt64($info,40) -band 0xffffffffL)
+                                $this.events.Enqueue($event)
+                            }
+                        }finally{$null=[NotepadWindow]::CloseGestureInfoHandle($LParam)}
+                        return [IntPtr]::Zero
+                    }
+                }
+            }
             if($Message -eq 0x00A0 -and $WParam.ToInt64() -eq 9){$this.Enqueue('maximizeHover')}
-            if($Message -eq 0x02A2){$this.Enqueue('captionLeave')}
+            if($Message -eq 0x02A2){$this.maximizePressed=$false;$this.Enqueue('captionLeave')}
             if ($Message -eq 0x02E0) {
                 # WM_DPICHANGED lParam points to an ephemeral suggested RECT. A saved placement was measured at its
                 # own monitor's DPI, so while Place puts it back the suggested (rescaled) rectangle is not taken.
@@ -1578,9 +1635,76 @@ class NotepadWindow {
     # Puts the still hidden window where -Stored says (SW_HIDE, so nothing shows before the first frame); Show then
     # maximizes it if it was maximized. SetWindowPlacement moves a rectangle that would be entirely off every monitor
     # back onto one, so a placement saved on a monitor since removed still opens visible.
-    hidden [IntPtr] $TabPreview
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [IntPtr] GetDC([IntPtr]$Window) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] ReleaseDC([IntPtr]$Window,[IntPtr]$Dc) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [IntPtr] CreateCompatibleDC([IntPtr]$Dc) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] DeleteDC([IntPtr]$Dc) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [IntPtr] CreateCompatibleBitmap([IntPtr]$Dc,[int]$Width,[int]$Height) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [IntPtr] SelectObject([IntPtr]$Dc,[IntPtr]$Object) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] DeleteObject([IntPtr]$Object) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [IntPtr] CreateSolidBrush([uint]$Color) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] SetBkMode([IntPtr]$Dc,[int]$Mode) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [uint] SetTextColor([IntPtr]$Dc,[uint]$Color) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] FillRect([IntPtr]$Dc,[IntPtr]$Rect,[IntPtr]$Brush) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] DrawTextW([IntPtr]$Dc,[IntPtr]$Text,[int]$Length,[IntPtr]$Rect,[uint]$Format) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] UpdateLayeredWindow([IntPtr]$Window,[IntPtr]$Screen,[IntPtr]$Destination,[IntPtr]$Size,[IntPtr]$Source,[IntPtr]$SourcePoint,[uint]$Key,[IntPtr]$Blend,[uint]$Flags) { throw 'native' }
 
-    [void] FollowTabPreview([string]$Title,[int]$X,[int]$Y) {
+    hidden [bool] DrawTabPreview([string]$Title,[int]$Width,[int]$Height,[int]$Left,[int]$Top,[uint]$Background,[uint]$Foreground){
+        $zero=[IntPtr]::Zero
+        $screen=[NotepadWindow]::GetDC($zero)
+        if($screen -eq $zero){return $false}
+        $dc=$zero;$bitmap=$zero;$previous=$zero;$brush=$zero;$text=$zero
+        try{
+            $dc=[NotepadWindow]::CreateCompatibleDC($screen)
+            $bitmap=[NotepadWindow]::CreateCompatibleBitmap($screen,$Width,$Height)
+            $brush=[NotepadWindow]::CreateSolidBrush($Background)
+            if($dc -eq $zero -or $bitmap -eq $zero -or $brush -eq $zero){return $false}
+            $previous=[NotepadWindow]::SelectObject($dc,$bitmap)
+            if($previous -eq $zero -or $previous.ToInt64() -eq -1){return $false}
+            $params=[IntPtr]::Add($this.scratch,544)
+            [Runtime.InteropServices.Marshal]::WriteInt64($params,0,0)
+            [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width)
+            [Runtime.InteropServices.Marshal]::WriteInt32($params,12,$Height)
+            $null=[NotepadWindow]::FillRect($dc,$params,$brush)
+            [Runtime.InteropServices.Marshal]::WriteInt32($params,0,12)
+            [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width-12)
+            $text=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Title)
+            $null=[NotepadWindow]::SetBkMode($dc,1)
+            $null=[NotepadWindow]::SetTextColor($dc,$Foreground)
+            $null=[NotepadWindow]::DrawTextW($dc,$text,$Title.Length,$params,0x8824)
+            [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width)
+            [Runtime.InteropServices.Marshal]::WriteInt32($params,16,$Left)
+            [Runtime.InteropServices.Marshal]::WriteInt32($params,20,$Top)
+            [Runtime.InteropServices.Marshal]::WriteInt64($params,24,0)
+            [Runtime.InteropServices.Marshal]::WriteInt32($params,32,0x00F00000)
+            return [NotepadWindow]::UpdateLayeredWindow($this.TabPreview,$screen,[IntPtr]::Add($params,16),[IntPtr]::Add($params,8),$dc,[IntPtr]::Add($params,24),0,[IntPtr]::Add($params,32),2) -ne 0
+        }finally{
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($text)
+            if($previous -ne $zero -and $previous.ToInt64() -ne -1){$null=[NotepadWindow]::SelectObject($dc,$previous)}
+            if($bitmap -ne $zero){$null=[NotepadWindow]::DeleteObject($bitmap)}
+            if($brush -ne $zero){$null=[NotepadWindow]::DeleteObject($brush)}
+            if($dc -ne $zero){$null=[NotepadWindow]::DeleteDC($dc)}
+            $null=[NotepadWindow]::ReleaseDC($zero,$screen)
+        }
+    }
+
+    hidden [IntPtr] $TabPreview
+    [IntPtr] PreviewHandle() { return $this.TabPreview }
+
+    [void] FollowTabPreview([string]$Title,[int]$X,[int]$Y,[uint]$Background,[uint]$Foreground) {
         $point = [IntPtr]::Add($this.scratch,512)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,0,$X)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,4,$Y)
@@ -1592,19 +1716,16 @@ class NotepadWindow {
         $top = [Runtime.InteropServices.Marshal]::ReadInt32($point,4)+12
         if ($this.TabPreview -eq [IntPtr]::Zero) {
             $kind = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('STATIC')
-            $caption = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Title)
             try {
                 # Tool window, nonactivating, layered, topmost and transparent to pointer input.
-                $this.TabPreview = [NotepadWindow]::CreateWindowExW([uint]0x080800A8,$kind,$caption,[uint]0x80800201L,$left,$top,$width,$height,$this.hwnd,[IntPtr]::Zero,$this.hmodule,[IntPtr]::Zero)
+                $this.TabPreview = [NotepadWindow]::CreateWindowExW([uint]0x080800A8,$kind,[IntPtr]::Zero,[uint]0x80000000L,$left,$top,$width,$height,$this.hwnd,[IntPtr]::Zero,$this.hmodule,[IntPtr]::Zero)
             }finally{
                 [Runtime.InteropServices.Marshal]::FreeHGlobal($kind)
-                [Runtime.InteropServices.Marshal]::FreeHGlobal($caption)
             }
             if ($this.TabPreview -eq [IntPtr]::Zero) { return }
-            $null = [NotepadWindow]::SetLayeredWindowAttributes($this.TabPreview,[uint]0,[byte]235,[uint]2)
+            if(!$this.DrawTabPreview($Title,$width,$height,$left,$top,$Background,$Foreground)){$this.CloseTabPreview();return}
         }
         $null = [NotepadWindow]::SetWindowPos($this.TabPreview,[IntPtr](-1),$left,$top,$width,$height,[uint]0x50)
-        $null = [NotepadWindow]::UpdateWindow($this.TabPreview)
     }
 
     [void] CloseTabPreview() {
@@ -16589,6 +16710,10 @@ class NotepadUi {
     # The editor scrollbar while it is dragged: the pointer's offset into the thumb, and the track as last painted
     # (top, length, thumb length, largest scroll offset), empty when there is no scrollbar.
     [bool]$ScrollDrag
+    [int]$GestureSurface
+    [double]$GestureLastY
+    [double]$PinchDistance
+    [int]$PinchZoom
     [double]$ScrollGrab
     [double]$EditorMaxScrollY
     [string]$ClipboardError
@@ -17904,8 +18029,9 @@ function Paint-Editor {
     if($maxTop -gt 0){
         $track=$h-6;$thumb=[Math]::Max(24,$track*($lineCount-$maxTop)/$lineCount);$ty=81+($track-$thumb)*$tab.ScrollY/$maxTop
         $ui.ScrollTrack=@(81.0,[double]$track,[double]$thumb,$maxTop)
-        $graphics.Fill(($ui.Width-9),$ty,6,$thumb,(Color 'text-secondary'),3)
-        Node 'editor-scrollbar' ($ui.Width-12) 80 12 $h ([FluentAction]::Scrollbar) $null 'default'
+        $thumbWidth=if($ui.Hover -eq 'editor-scrollbar' -or $ui.ScrollDrag){10}else{6}
+        $graphics.Fill(($ui.Width-3-$thumbWidth),$ty,$thumbWidth,$thumb,(Color 'text-secondary'),3)
+        Node 'editor-scrollbar' ($ui.Width-24) 80 24 $h ([FluentAction]::Scrollbar) $null 'default'
     }
 }
 function Paint-Chrome {
@@ -17963,7 +18089,7 @@ function Paint-Chrome {
         Node $id $x 5.2 $tw 34 ([FluentAction]::SwitchTab) $document.Id
         $graphics.Clip(($x+12),8,($tw-62),28);Label $document.Caption() ($x+12) 14 ($tw-62) (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'})) 12;$graphics.Unclip()
         $cx=$x+$tw-28
-        if($document.Modified){$graphics.Fill(($cx-12),19.2,6,6,(Color 'text-secondary'),3)}
+        if($document.Modified){$graphics.Fill(($x+12),34,16,2,(Color 'accent-color'),1)}
         Node ($id+'-close') $cx 12.2 20 20 ([FluentAction]::CloseSpecific) $document.Id
         if($ui.Hover -eq $id+'-close'){$graphics.Fill($cx,12.2,20,20,(Color 'bg-control-hover'),4)}
         Icon 'close' ($cx+4) 16 12 (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'}))
@@ -18488,7 +18614,7 @@ function Paint-Settings {
         $track=$h-46;$thumb=[Math]::Max(24,$track*($h-40)/$ui.SettingsExtent);$ty=43+($track-$thumb)*$ui.SettingsScroll/$maxScroll
         $ui.ScrollTrack=@(43.0,[double]$track,[double]$thumb,[double]$maxScroll)
         $graphics.Fill(($w-9),$ty,6,$thumb,(Color 'text-secondary'),3)
-        Node 'settings-scrollbar' ($w-12) 40 12 ($h-40) ([FluentAction]::Scrollbar) $null 'default'
+        Node 'settings-scrollbar' ($w-24) 40 24 ($h-40) ([FluentAction]::Scrollbar) $null 'default'
     }
 }
 function Paint-Dropdown {
@@ -18606,6 +18732,14 @@ function Paint-Tooltip {
     $graphics.Fill($x,$y,$width,30,(Color 'bg-flyout'),4);$graphics.Stroke($x,$y,$width,30,(Color 'border-control'),4,1)
     Label $text ($x+10) ($y+7) ($width-20) (Color 'text-primary') 12
 }
+function Show-FloatingTabPreview([int]$X,[int]$Y){
+    $background=[Convert]::ToUInt32((Color 'bg-window').Substring(1),16)
+    $foreground=[Convert]::ToUInt32((Color 'text-primary').Substring(1),16)
+    $background=($background -band 0xff00) -bor (($background -band 0xff) -shl 16) -bor ($background -shr 16)
+    $foreground=($foreground -band 0xff00) -bor (($foreground -band 0xff) -shl 16) -bor ($foreground -shr 16)
+    $window.FollowTabPreview($ui.TabDragTitle,$X,$Y,$background,$foreground)
+}
+
 function Paint-TabDrag {
     if(!$ui.TabDragId -or !$ui.TabDragPreview -or $ui.TabDragOutside){return}
     foreach($dragTab in $state.Tabs){
@@ -18972,7 +19106,53 @@ function Key-Input([NotepadWindowEvent]$Event){
     # Only a key that edits or moves the caret brings the caret into view; Shift, Ctrl, Alt and the like only repaint.
     Invalidate ($key -in @(8,46,37,39,36,35,38,40,33,34))
 }
+function Handle-TouchGesture([NotepadWindowEvent]$Event){
+    $begin=($Event.L -band 1) -ne 0
+    $ending=($Event.L -band 4) -ne 0
+    $y=$Event.GestureY*96.0/$ui.Dpi
+    if($ui.Modal -or $ui.Menu -or $ui.Dropdown -or $ui.ColorPicker){
+        $ui.GestureSurface=0;$ui.PinchDistance=0
+        return
+    }
+    if($Event.W -eq 4){
+        if($begin){
+            $ui.GestureSurface=0
+            if($ui.Settings -and $y -ge 40){$ui.GestureSurface=1}
+            elseif(!$ui.Settings -and $y -ge $ui.EditorRect[1] -and $y -lt $ui.EditorRect[1]+$ui.EditorRect[3]){$ui.GestureSurface=2}
+            $ui.GestureLastY=$y
+            if($ui.Drag){$window.Capture($false);$ui.Drag=$false}
+            return
+        }
+        $delta=$ui.GestureLastY-$y
+        $ui.GestureLastY=$y
+        if($ui.GestureSurface -eq 1 -and $ui.Settings -and $ui.ScrollTrack){
+            $ui.SettingsScroll=[Math]::Clamp($ui.SettingsScroll+$delta,0.0,$ui.ScrollTrack[3])
+            Invalidate
+        }elseif($ui.GestureSurface -eq 2 -and !$ui.Settings){
+            $tab=$model.Active()
+            $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*([int]$settings.zoom/100.0)*1.45))
+            $tab.ScrollY=[Math]::Clamp($tab.ScrollY+$delta/$lineHeight,0.0,$ui.EditorMaxScrollY)
+            $ui.EnsureCaret=$false
+            Invalidate
+        }
+        if($ending){$ui.GestureSurface=0}
+        return
+    }
+    if($begin){
+        $ui.PinchDistance=0
+        if(!$ui.Settings -and $y -ge $ui.EditorRect[1] -and $y -lt $ui.EditorRect[1]+$ui.EditorRect[3]){
+            $ui.PinchDistance=$Event.GestureDistance
+            $ui.PinchZoom=[int]$settings.zoom
+        }
+    }elseif($ui.PinchDistance -gt 0 -and $Event.GestureDistance -gt 0 -and !$ui.Settings){
+        $zoom=[int][Math]::Round([Math]::Clamp($ui.PinchZoom*$Event.GestureDistance/$ui.PinchDistance,20.0,500.0))
+        if($zoom -ne $settings.zoom){$settings.zoom=$zoom;$ui.EnsureCaret=$false;Invalidate}
+        if($ending){$ui.PinchDistance=0;Persist}
+    }
+}
+
 function Handle-Event([NotepadWindowEvent]$Event){
+    if($Event.Kind -eq 'gesture'){Handle-TouchGesture $Event;return}
     if($Event.Kind -eq 'dropFiles'){
         if($ui.Modal){return}
         $ui.Settings=$false
@@ -19064,7 +19244,7 @@ function Handle-Event([NotepadWindowEvent]$Event){
             if([Math]::Abs($x-$ui.TabDragStartX)+[Math]::Abs($y-$ui.TabDragStartY) -ge 8){$ui.TabDragPreview=$true}
             if($ui.TabDragPreview){
                 $ui.TabDragOutside=$x -lt 0 -or $y -lt 0 -or $x -ge $ui.Width -or $y -ge $ui.Height
-                if($ui.TabDragOutside){$window.FollowTabPreview($ui.TabDragTitle,$px,$py)}
+                if($ui.TabDragOutside){Show-FloatingTabPreview $px $py}
                 else{$window.CloseTabPreview()}
                 Invalidate
             }
