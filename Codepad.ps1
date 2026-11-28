@@ -71,56 +71,46 @@ class CodepadIdentity {
 
 # Folded from src\Model.ps1
 # The editor model. A document's text, selection and history; the find state; the open documents.
-class CodepadTab {
-    [int]$Id
-    [string]$Title
-    # The text as a piece table: the text as opened, an append-only buffer of additions, and a journal of edits.
-    [CodepadDocument]$Document
-    [string]$Path
-    [bool]$Markdown
-    [string]$LineEnding
-    [string]$Encoding = 'UTF-8'
-    [bool]$Bom
-    [bool]$Modified
-    [int]$Revision
+class CodepadViewport {
     [int]$Anchor
     [int]$Focus
     [double]$ScrollX
     [double]$ScrollY
     [datetime]$LastEdit = [datetime]::MinValue
-    # Where the last typed text ended: typing joins the previous undo group only when it continues from there.
     [int]$LastEditEnd = -1
-    # Modified is measured against the document's journal position at the last open or save, and the line ending
-    # then. SavedKnown is false when that saved state is unknown: a file tab restored modified from a session, or an
-    # untitled tab created with text.
-    [string]$SavedLineEnding = 'Windows (CRLF)'
-    [bool]$SavedKnown = $true
+    [int]$Zoom = 100
+    [bool]$Wrap = $true
+    [bool]$Formatted
+    [bool]$RightToLeft
+    [bool]$ShowControls
+    [bool]$ReplaceOpen
+    [CodepadFind]$Find = [CodepadFind]::new()
+}
+
+class CodepadTab {
+    [int]$Id
+    [string]$ProfileId = 'plain-text'
+    [CodepadViewport]$View = [CodepadViewport]::new()
+    [CodepadDocument]$Document
 
     [int] Length() { return $this.Document.Length }
     [string] Slice([int]$start, [int]$count) { return $this.Document.GetText($start, $count) }
     [string] Content() { return $this.Document.GetText(0, $this.Document.Length) }
     [char] At([int]$position) { return $this.Document.At($position) }
 
-    # Modified when the journal or line ending differs from the last open or save. An untitled tab with no text is
-    # never modified.
-    [void] RefreshModified() {
-        if (-not $this.Path -and $this.Document.Length -eq 0) { $this.Modified = $false; return }
-        $this.Modified = -not $this.SavedKnown -or $this.Document.Modified() -or $this.LineEnding -cne $this.SavedLineEnding
-    }
-
     # The title the tab shows: its file name once it has a file; before that the first line with text (looked for in
     # the first 400 characters), up to 40 characters, as Windows Notepad shows it; the stored title ("Untitled") while
     # there is none.
     [string] Caption() {
-        if ($this.Path) { return $this.Title }
+        if ($this.Document.Path) { return $this.Document.Title }
         $head = $this.Slice(0, [Math]::Min($this.Document.Length, 400))
         $start = 0
         while ($start -lt $head.Length -and [char]::IsWhiteSpace($head[$start])) { $start++ }
-        if ($start -ge $head.Length) { return $this.Title }
+        if ($start -ge $head.Length) { return $this.Document.Title }
         $end = $head.IndexOf([char]10, $start)
         if ($end -lt 0) { $end = $head.Length }
         $captionText=$head.Substring($start,$end-$start)
-        if($this.Markdown){$captionText=[CodepadInlineLine]::Map($captionText).Text}
+        if($this.Document.Markdown){$captionText=[CodepadInlineLine]::Map($captionText).Text}
         return $captionText.Substring(0,[Math]::Min($captionText.Length,40)).TrimEnd()
     }
 }
@@ -150,7 +140,6 @@ class CodepadModelState {
     [Collections.Generic.List[CodepadTab]]$Tabs = [Collections.Generic.List[CodepadTab]]::new()
     [int]$ActiveId = 0
     [int]$NextId = 1
-    [CodepadFind]$Find = [CodepadFind]::new()
 }
 
 class CodepadStatus {
@@ -189,15 +178,20 @@ class CodepadModel {
         $tab = [CodepadTab]::new()
         $tab.Id = $this.modelState.NextId
         $this.modelState.NextId = $this.modelState.NextId + 1
-        $tab.Title = $Title
         $tab.Document = [CodepadDocument]::new($Text.Replace("`r`n", "`n").Replace("`r", "`n"))
-        $tab.Path = $Path
-        $tab.Markdown = $Markdown
-        $tab.LineEnding = $lineEnding
+        $tab.Document.Views.Add($tab.View)
+        if($null -ne $this.modelState.Settings){
+            $tab.View.Zoom = $this.modelState.Settings.zoom
+            $tab.View.Wrap = $this.modelState.Settings.wordWrap
+        }
+        $tab.Document.Title = $Title
+        $tab.Document.Path = $Path
+        $tab.Document.Markdown = $Markdown
+        $tab.Document.LineEnding = $lineEnding
         # An opened file starts unmodified; an untitled tab created with text has never been saved.
-        if (-not $Path -and $tab.Document.Length -gt 0) { $tab.SavedKnown = $false }
-        $tab.SavedLineEnding = $lineEnding
-        $tab.RefreshModified()
+        if (-not $Path -and $tab.Document.Length -gt 0) { $tab.Document.SavedKnown = $false }
+        $tab.Document.SavedLineEnding = $lineEnding
+        $tab.Document.RefreshModified()
         $this.modelState.Tabs.Add($tab)
         $this.modelState.ActiveId = $tab.Id
         return $tab
@@ -208,8 +202,42 @@ class CodepadModel {
         return $null
     }
 
+    [CodepadTab] DuplicateTab([int]$Id) {
+        for($i=0;$i -lt $this.modelState.Tabs.Count;$i++){
+            $source=$this.modelState.Tabs[$i]
+            if($source.Id -ne $Id){continue}
+            $copy=[CodepadTab]::new()
+            $copy.Id=$this.modelState.NextId
+            $this.modelState.NextId++
+            $copy.Document=$source.Document
+            $copy.ProfileId=$source.ProfileId
+            $copy.View.Anchor=$source.View.Anchor
+            $copy.View.Focus=$source.View.Focus
+            $copy.View.ScrollX=$source.View.ScrollX
+            $copy.View.ScrollY=$source.View.ScrollY
+            $copy.View.Zoom=$source.View.Zoom
+            $copy.View.Wrap=$source.View.Wrap
+            $copy.View.Formatted=$source.View.Formatted
+            $copy.View.RightToLeft=$source.View.RightToLeft
+            $copy.View.ShowControls=$source.View.ShowControls
+            $copy.Document.Views.Add($copy.View)
+            $this.modelState.Tabs.Insert($i+1,$copy)
+            $this.SwitchTab($copy.Id)
+            return $copy
+        }
+        return $null
+    }
+
+    [bool] IsLastView([int]$Id) {
+        $tab=$this.Tab($Id)
+        return $null -ne $tab -and $tab.Document.Views.Count -eq 1
+    }
+
     [void] SwitchTab([int]$Id) {
-        if ($null -ne $this.Tab($Id)) { $this.modelState.ActiveId = $Id; $this.Find() }
+        $tab=$this.Tab($Id)
+        if($null -eq $tab){return}
+        $this.modelState.ActiveId=$Id
+        if($tab.View.Find.Open -and $tab.View.Find.Stale){$this.Find()}
     }
 
     [void] MoveTab([int]$Id,[int]$Index) {
@@ -234,7 +262,9 @@ class CodepadModel {
     [void] CloseTab([int]$Id) {
         for ($i = 0; $i -lt $this.modelState.Tabs.Count; $i++) {
             if ($this.modelState.Tabs[$i].Id -eq $Id) {
-                $this.modelState.Tabs.RemoveAt($i)
+                $closing=$this.modelState.Tabs[$i]
+            $null=$closing.Document.Views.Remove($closing.View)
+            $this.modelState.Tabs.RemoveAt($i)
                 if ($this.modelState.ActiveId -eq $Id -and $this.modelState.Tabs.Count) { $this.modelState.ActiveId = $this.modelState.Tabs[[Math]::Max(0, $i - 1)].Id }
                 break
             }
@@ -245,8 +275,8 @@ class CodepadModel {
 
     [void] Select([int]$Anchor, [int]$Focus) {
         $tab = $this.Active()
-        $tab.Anchor = [Math]::Clamp($Anchor, 0, $tab.Document.Length)
-        $tab.Focus = [Math]::Clamp($Focus, 0, $tab.Document.Length)
+        $tab.View.Anchor = [Math]::Clamp($Anchor, 0, $tab.Document.Length)
+        $tab.View.Focus = [Math]::Clamp($Focus, 0, $tab.Document.Length)
     }
 
     # Replaces the selection with text as one edit in the document's journal. Typing within 700 ms of the last edit
@@ -254,26 +284,25 @@ class CodepadModel {
     [void] Insert([string]$Text) { $this.Insert($Text, $false) }
     [void] Insert([string]$Text, [bool]$Coalesce) {
         $tab = $this.Active()
-        $start = [Math]::Min($tab.Anchor, $tab.Focus)
-        $end = [Math]::Max($tab.Anchor, $tab.Focus)
+        $start = [Math]::Min($tab.View.Anchor, $tab.View.Focus)
+        $end = [Math]::Max($tab.View.Anchor, $tab.View.Focus)
         $Text = $Text.Replace("`r`n", "`n").Replace("`r", "`n")
         if ($Text.Length -eq 0 -and $start -eq $end) { return }
         # A new undo group unless this continues typing: within 700 ms, nothing selected, and right where the last
         # typed text ended (a click elsewhere starts a new group).
-        if (-not $Coalesce -or ([DateTime]::UtcNow - $tab.LastEdit).TotalMilliseconds -gt 700 -or $start -ne $end -or $start -ne $tab.LastEditEnd) { $tab.Document.BeginGroup() }
+        if (-not $Coalesce -or ([DateTime]::UtcNow - $tab.View.LastEdit).TotalMilliseconds -gt 700 -or $start -ne $end -or $start -ne $tab.View.LastEditEnd) { $tab.Document.BeginGroup() }
         $tab.Document.Replace($start, $end - $start, $Text)
-        $tab.Focus = $start + $Text.Length
-        $tab.Anchor = $tab.Focus
-        $tab.LastEditEnd = $tab.Focus
-        $tab.RefreshModified()
-        $tab.Revision = $tab.Revision + 1
-        $tab.LastEdit = [DateTime]::UtcNow
+        $tab.View.Focus = $start + $Text.Length
+        $tab.View.Anchor = $tab.View.Focus
+        $tab.View.LastEditEnd = $tab.View.Focus
+        $tab.Document.RefreshModified()
+        $tab.View.LastEdit = [DateTime]::UtcNow
         $this.RefreshFind()
     }
 
     # After an edit: search again while the Find bar is open; otherwise mark the matches stale for the next search.
     hidden [void] RefreshFind() {
-        if ($this.modelState.Find.Open) { $this.Find() } else { $this.modelState.Find.Stale = $true }
+        if ($this.Active().View.Find.Open) { $this.Find() } else { $this.Active().View.Find.Stale = $true }
     }
 
     # The next grapheme boundary before or after a position, read from a window of 32 characters on each side of it
@@ -293,12 +322,12 @@ class CodepadModel {
 
     [void] Delete([bool]$Backspace) {
         $tab = $this.Active()
-        if ($tab.Anchor -eq $tab.Focus) {
+        if ($tab.View.Anchor -eq $tab.View.Focus) {
             $direction = 1
             if ($Backspace) { $direction = -1 }
-            $other = $this.Boundary($tab, $tab.Focus, $direction)
-            if ($other -eq $tab.Focus) { return }
-            $tab.Anchor = $other
+            $other = $this.Boundary($tab, $tab.View.Focus, $direction)
+            if ($other -eq $tab.View.Focus) { return }
+            $tab.View.Anchor = $other
         }
         $this.Insert('')
     }
@@ -310,12 +339,11 @@ class CodepadModel {
         $caret = -1
         if ($Redo) { $caret = $tab.Document.Redo() } else { $caret = $tab.Document.Undo() }
         if ($caret -lt 0) { return }
-        $tab.Anchor = $caret
-        $tab.Focus = $caret
-        $tab.LastEditEnd = -1
-        $tab.RefreshModified()
-        $tab.Revision = $tab.Revision + 1
-        $tab.LastEdit = [DateTime]::MinValue
+        $tab.View.Anchor = $caret
+        $tab.View.Focus = $caret
+        $tab.View.LastEditEnd = -1
+        $tab.Document.RefreshModified()
+        $tab.View.LastEdit = [DateTime]::MinValue
         $this.RefreshFind()
     }
 
@@ -323,9 +351,9 @@ class CodepadModel {
     [void] Move([string]$Direction, [bool]$Extend) { $this.Move($Direction, $Extend, $false) }
     [void] Move([string]$Direction, [bool]$Extend, [bool]$Word) {
         $tab = $this.Active()
-        $pos = $tab.Focus
-        if ($Direction -eq 'left' -and -not $Extend -and $tab.Anchor -ne $pos) { $pos = [Math]::Min($tab.Anchor, $pos) }
-        elseif ($Direction -eq 'right' -and -not $Extend -and $tab.Anchor -ne $pos) { $pos = [Math]::Max($tab.Anchor, $pos) }
+        $pos = $tab.View.Focus
+        if ($Direction -eq 'left' -and -not $Extend -and $tab.View.Anchor -ne $pos) { $pos = [Math]::Min($tab.View.Anchor, $pos) }
+        elseif ($Direction -eq 'right' -and -not $Extend -and $tab.View.Anchor -ne $pos) { $pos = [Math]::Max($tab.View.Anchor, $pos) }
         else {
             switch ($Direction) {
                 'left' {
@@ -344,7 +372,7 @@ class CodepadModel {
                 }
                 'home' {
                     if ($Word) { $pos = 0 } else { $pos = $tab.Document.LineStart($tab.Document.LineOf($pos)) }
-                    if ($tab.Focus -eq 0) { $pos = 0 }
+                    if ($tab.View.Focus -eq 0) { $pos = 0 }
                 }
                 'end' {
                     if ($Word) { $pos = $tab.Document.Length }
@@ -355,33 +383,33 @@ class CodepadModel {
                 }
             }
         }
-        $tab.Focus = $pos
-        if (-not $Extend) { $tab.Anchor = $pos }
-        $tab.LastEdit = [DateTime]::MinValue
+        $tab.View.Focus = $pos
+        if (-not $Extend) { $tab.View.Anchor = $pos }
+        $tab.View.LastEdit = [DateTime]::MinValue
     }
 
     [CodepadStatus] Status() {
         $tab = $this.Active()
-        $start = [Math]::Min($tab.Anchor, $tab.Focus)
+        $start = [Math]::Min($tab.View.Anchor, $tab.View.Focus)
         # Line and column from the document's line index, not by splitting the text.
         $line = $tab.Document.LineOf($start)
         $status = [CodepadStatus]::new()
         $status.Line = $line + 1
         $status.Column = $start - $tab.Document.LineStart($line) + 1
         $status.Characters = $tab.Document.Length
-        $status.Selected = [Math]::Abs($tab.Focus - $tab.Anchor)
+        $status.Selected = [Math]::Abs($tab.View.Focus - $tab.View.Anchor)
         return $status
     }
 
     [void] Find() {
         $tab = $this.Active()
         if ($null -eq $tab) { return }
-        $find = $this.modelState.Find
+        $find = $this.Active().View.Find
         $find.Matches = [CodepadMatch[]]::new(0)
         $find.Index = -1
         $find.Stale = $false
         $find.DocumentId = $tab.Id
-        $find.Revision = $tab.Revision
+        $find.Revision = $tab.Document.Revision
         if (-not $find.Query) { return }
         $comparison = [StringComparison]::OrdinalIgnoreCase
         if ($find.MatchCase) { $comparison = [StringComparison]::Ordinal }
@@ -400,15 +428,15 @@ class CodepadModel {
         $find.Matches = $positions.ToArray()
         if ($positions.Count) {
             if($find.Wrap){$find.Index=0}
-            for ($i = 0; $i -lt $positions.Count; $i++) { if ($positions[$i].Start -ge [Math]::Min($tab.Anchor, $tab.Focus)) { $find.Index = $i; break } }
+            for ($i = 0; $i -lt $positions.Count; $i++) { if ($positions[$i].Start -ge [Math]::Min($tab.View.Anchor, $tab.View.Focus)) { $find.Index = $i; break } }
         }
     }
 
     [void] SelectMatch() { $this.SelectMatch(0) }
     [void] SelectMatch([int]$Step) {
-        $find = $this.modelState.Find
+        $find = $this.Active().View.Find
         $tab=$this.Active()
-        if ($find.Stale -or $find.DocumentId -ne $tab.Id -or $find.Revision -ne $tab.Revision -or -not $find.Matches.Count) { $this.Find() }
+        if ($find.Stale -or $find.DocumentId -ne $tab.Id -or $find.Revision -ne $tab.Document.Revision -or -not $find.Matches.Count) { $this.Find() }
         if (-not $find.Matches.Count) { return }
         $next = $find.Index + $Step
         if($find.Index -lt 0 -and !$find.Wrap){
@@ -424,29 +452,21 @@ class CodepadModel {
 
     [void] Replace() { $this.Replace($false) }
     [void] Replace([bool]$All) {
-        $find = $this.modelState.Find
+        $find = $this.Active().View.Find
         if (-not $find.Query) { return }
         $tab = $this.Active()
-        if ($All -or $find.Stale -or $find.DocumentId -ne $tab.Id -or $find.Revision -ne $tab.Revision) { $this.Find() }
+        if ($All -or $find.Stale -or $find.DocumentId -ne $tab.Id -or $find.Revision -ne $tab.Document.Revision) { $this.Find() }
         if (!$find.Matches.Count) { return }
         if ($All) {
             $replacement=$find.Replacement.Replace([string]([char]13)+[char]10,[string][char]10).Replace([char]13,[char]10)
-            $anchor=$tab.Anchor;$focus=$tab.Focus
             $tab.Document.BeginGroup()
             for ($i = $find.Matches.Count - 1; $i -ge 0; $i--) {
                 $m = $find.Matches[$i]
                 $removed=$m.End-$m.Start
-                $delta=$replacement.Length-$removed
                 $tab.Document.Replace($m.Start,$removed,$replacement)
-                if($anchor -ge $m.End){$anchor+=$delta}
-                elseif($anchor -gt $m.Start){$anchor=$m.Start+[Math]::Min($anchor-$m.Start,$replacement.Length)}
-                if($focus -ge $m.End){$focus+=$delta}
-                elseif($focus -gt $m.Start){$focus=$m.Start+[Math]::Min($focus-$m.Start,$replacement.Length)}
             }
-            $this.Select($anchor,$focus)
-            $tab.LastEdit=[DateTime]::MinValue
-            $tab.Revision++
-            $tab.RefreshModified()
+            $tab.View.LastEdit=[DateTime]::MinValue
+            $tab.Document.RefreshModified()
             $this.RefreshFind()
         }
         else {
@@ -462,29 +482,34 @@ class CodepadModel {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw ('Unknown document ' + $Id) }
         $text = $tab.Content()
-        if ($tab.LineEnding -eq 'Windows (CRLF)') { $text = $text.Replace("`n", "`r`n") }
+        if ($tab.Document.LineEnding -eq 'Windows (CRLF)') { $text = $text.Replace("`n", "`r`n") }
         $fullPath = [IO.Path]::GetFullPath($Path)
+        foreach($open in $this.modelState.Tabs){
+            if(![object]::ReferenceEquals($open.Document,$tab.Document) -and [string]::Equals($open.Document.Path,$fullPath,[StringComparison]::OrdinalIgnoreCase)){
+                throw 'This file is already open in another document.'
+            }
+        }
         # Write a sibling temporary file first, then replace the destination. A
         # failed write cannot mark a document clean or truncate the old contents.
         $temporary = [IO.Path]::Combine([IO.Path]::GetDirectoryName($fullPath), '.notepad-' + [Guid]::NewGuid().ToString('N') + '.tmp')
         try {
-            if($tab.Encoding.StartsWith('Windows CP ')){
-                $codePage=[uint]::Parse($tab.Encoding.Substring(11))
+            if($tab.Document.Encoding.StartsWith('Windows CP ')){
+                $codePage=[uint]::Parse($tab.Document.Encoding.Substring(11))
                 $data=[CodepadModel]::EncodeWindows($text,$codePage)
                 if([CodepadModel]::DecodeWindows($data,$codePage) -cne $text){throw 'The document contains text that cannot be saved in its Windows code page.'}
                 [IO.File]::WriteAllBytes($temporary,$data)
             }else{
-                [IO.File]::WriteAllText($temporary,$text,[CodepadModel]::FileEncoding($tab.Encoding,$tab.Bom))
+                [IO.File]::WriteAllText($temporary,$text,[CodepadModel]::FileEncoding($tab.Document.Encoding,$tab.Document.Bom))
             }
             [IO.File]::Move($temporary,$fullPath,$true)
         }
         finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
-        $tab.Path = $fullPath
-        $tab.Title = [IO.Path]::GetFileName($fullPath)
+        $tab.Document.Path = $fullPath
+        $tab.Document.Title = [IO.Path]::GetFileName($fullPath)
         $tab.Document.SavedJournalPosition = $tab.Document.JournalPosition
-        $tab.SavedLineEnding = $tab.LineEnding
-        $tab.SavedKnown = $true
-        $tab.RefreshModified()
+        $tab.Document.SavedLineEnding = $tab.Document.LineEnding
+        $tab.Document.SavedKnown = $true
+        $tab.Document.RefreshModified()
         $saved = [CodepadSaved]::new()
         $saved.Outcome = 'Saved'
         $saved.Id = $tab.Id
@@ -555,6 +580,13 @@ class CodepadModel {
     }
 
     [CodepadTab] Open([string]$Path) {
+        $Path=[IO.Path]::GetFullPath($Path)
+        foreach($open in $this.modelState.Tabs){
+            if([string]::Equals($open.Document.Path,$Path,[StringComparison]::OrdinalIgnoreCase)){
+                $this.SwitchTab($open.Id)
+                return $open
+            }
+        }
         $bytes = [IO.File]::ReadAllBytes($Path)
         $name = 'UTF-8'
         $offset = 0
@@ -586,15 +618,15 @@ class CodepadModel {
             }
         }
         $tab = $this.NewTab([IO.Path]::GetFileName($Path), $text, [IO.Path]::GetFullPath($Path), $Path.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
-        $tab.Bom = $offset -ne 0
-        $tab.Encoding = $name
+        $tab.Document.Bom = $offset -ne 0
+        $tab.Document.Encoding = $name
         return $tab
     }
 
     [hashtable] ExportSession() {
         $tabs = [Collections.Generic.List[object]]::new()
         foreach ($tab in $this.modelState.Tabs) {
-            $tabs.Add(@{Id=$tab.Id;Title=$tab.Title;Text=$tab.Content();Path=$tab.Path;Markdown=$tab.Markdown;LineEnding=$tab.LineEnding;Encoding=$tab.Encoding;Bom=$tab.Bom;Modified=$tab.Modified;Anchor=$tab.Anchor;Focus=$tab.Focus;ScrollX=$tab.ScrollX;ScrollY=$tab.ScrollY})
+            $tabs.Add(@{Id=$tab.Id;Title=$tab.Document.Title;Text=$tab.Content();Path=$tab.Document.Path;Markdown=$tab.Document.Markdown;LineEnding=$tab.Document.LineEnding;Encoding=$tab.Document.Encoding;Bom=$tab.Document.Bom;Modified=$tab.Document.Dirty;Anchor=$tab.View.Anchor;Focus=$tab.View.Focus;ScrollX=$tab.View.ScrollX;ScrollY=$tab.View.ScrollY})
         }
         return @{NextId=$this.modelState.NextId;ActiveId=$this.modelState.ActiveId;Tabs=$tabs.ToArray()}
     }
@@ -603,38 +635,66 @@ class CodepadModel {
     # written as BinaryWriter writes strings (UTF-8, length first); a string that may be $null is preceded by whether
     # it is present. Without tabs, only the header is written.
     [void] WriteSession([IO.BinaryWriter]$Writer, [bool]$WithTabs) {
-        $Writer.Write([int]1)
-        $Writer.Write([int]$this.modelState.NextId)
-        $Writer.Write([int]$this.modelState.ActiveId)
-        if (-not $WithTabs) { $Writer.Write([int]0); return }
-        $Writer.Write([int]$this.modelState.Tabs.Count)
-        foreach ($tab in $this.modelState.Tabs) { [CodepadModel]::WriteTab($Writer,$tab) }
+        $Writer.Write([int]2)
+        $Writer.Write($this.modelState.NextId)
+        $Writer.Write($this.modelState.ActiveId)
+        if(!$WithTabs){$Writer.Write([int]0);return}
+        $Writer.Write($this.modelState.Tabs.Count)
+        $owners=[Collections.Generic.Dictionary[CodepadDocument,int]]::new()
+        foreach($tab in $this.modelState.Tabs){
+            $Writer.Write($tab.Id)
+            if($owners.ContainsKey($tab.Document)){
+                $Writer.Write($owners[$tab.Document])
+            }else{
+                $Writer.Write([int]0)
+                $owners.Add($tab.Document,$tab.Id)
+                [CodepadModel]::WriteDocument($Writer,$tab)
+            }
+            [CodepadModel]::WriteWorkspaceView($Writer,$tab)
+        }
     }
 
     [void] WriteDetachedTab([IO.BinaryWriter]$Writer,[int]$Id) {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw 'The tab is no longer open.' }
-        $Writer.Write([int]1)
+        if($tab.Document.Views.Count -ne 1){throw 'The document has another open view.'}
+        $Writer.Write([int]2)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($Id)
         $Writer.Write([int]1)
-        [CodepadModel]::WriteTab($Writer,$tab)
+        $Writer.Write($tab.Id)
+        $Writer.Write([int]0)
+        [CodepadModel]::WriteDocument($Writer,$tab)
+        [CodepadModel]::WriteWorkspaceView($Writer,$tab)
     }
 
-    hidden static [void] WriteTab([IO.BinaryWriter]$Writer,[CodepadTab]$tab) {
-            $Writer.Write([int]$tab.Id)
-            [CodepadModel]::WriteText($Writer, $tab.Title)
-            [CodepadModel]::WriteText($Writer, $tab.Content())
-            [CodepadModel]::WriteText($Writer, $tab.Path)
-            $Writer.Write([bool]$tab.Markdown)
-            [CodepadModel]::WriteText($Writer, $tab.LineEnding)
-            [CodepadModel]::WriteText($Writer, $tab.Encoding)
-            $Writer.Write([bool]$tab.Bom)
-            $Writer.Write([bool]$tab.Modified)
-            $Writer.Write([int]$tab.Anchor)
-            $Writer.Write([int]$tab.Focus)
-            $Writer.Write([double]$tab.ScrollX)
-            $Writer.Write([double]$tab.ScrollY)
+    hidden static [void] WriteWorkspaceView([IO.BinaryWriter]$Writer,[CodepadTab]$Tab) {
+        [CodepadModel]::WriteView($Writer,$Tab.View)
+        $Writer.Write($Tab.View.Zoom)
+        $Writer.Write($Tab.View.Wrap)
+        $Writer.Write($Tab.View.Formatted)
+        $Writer.Write($Tab.View.RightToLeft)
+        $Writer.Write($Tab.View.ShowControls)
+        $Writer.Write($Tab.ProfileId)
+    }
+
+    hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[CodepadTab]$Tab) {
+        $doc=$Tab.Document
+        [CodepadModel]::WriteText($Writer,$doc.Title)
+        [CodepadModel]::WriteText($Writer,$Tab.Content())
+        [CodepadModel]::WriteText($Writer,$doc.Path)
+        $Writer.Write($doc.Markdown)
+        [CodepadModel]::WriteText($Writer,$doc.LineEnding)
+        [CodepadModel]::WriteText($Writer,$doc.Encoding)
+        $Writer.Write($doc.Bom)
+        $Writer.Write($doc.Dirty)
+    }
+
+    hidden static [void] WriteView([IO.BinaryWriter]$Writer,[CodepadViewport]$View) {
+        $Writer.Write($View.Anchor)
+        $Writer.Write($View.Focus)
+        $Writer.Write($View.ScrollX)
+        $Writer.Write($View.ScrollY)
     }
 
     static [void] WriteText([IO.BinaryWriter]$Writer, [string]$Value) {
@@ -650,44 +710,74 @@ class CodepadModel {
     # Restores a session WriteSession wrote. A session without tabs leaves the open tabs as they are. A tab
     # without text or with a repeated id makes the session invalid; carets are clamped to the text.
     [void] ReadSession([IO.BinaryReader]$Reader) {
-        if ($Reader.ReadInt32() -ne 1) { throw 'Invalid session document' }
-        $nextId = $Reader.ReadInt32()
-        $activeId = $Reader.ReadInt32()
-        $count = $Reader.ReadInt32()
-        if ($count -le 0) { return }
-        $this.modelState.Tabs.Clear()
-        $ids = [Collections.Generic.HashSet[int]]::new()
-        for ($i = 0; $i -lt $count; $i++) {
-            $id = $Reader.ReadInt32()
-            $title = [CodepadModel]::ReadText($Reader)
-            $text = [CodepadModel]::ReadText($Reader)
-            $path = [CodepadModel]::ReadText($Reader)
-            $markdown = $Reader.ReadBoolean()
-            if ($null -eq $text -or -not $ids.Add($id)) { throw 'Invalid session document' }
-            $tab = $this.NewTab($title, $text, $path, $markdown)
-            $tab.Id = $id
-            $tab.LineEnding = [CodepadModel]::ReadText($Reader)
-            $tab.Encoding = [CodepadModel]::ReadText($Reader)
-            $tab.Bom = $Reader.ReadBoolean()
-            # An untitled tab is measured against no text; a file tab saved unmodified against its restored text;
-            # a file tab saved modified stays modified, since what its file held is not in the session.
-            $restoredModified = $Reader.ReadBoolean()
-            $tab.SavedLineEnding = $tab.LineEnding
-            if ($path -and $restoredModified) { $tab.SavedKnown = $false }
-            $tab.RefreshModified()
-            $tab.Anchor = $Reader.ReadInt32()
-            $tab.Focus = $Reader.ReadInt32()
-            $tab.ScrollX = $Reader.ReadDouble()
-            $tab.ScrollY = $Reader.ReadDouble()
-            $tab.Focus = [Math]::Clamp($tab.Focus, 0, $tab.Document.Length)
-            $tab.Anchor = [Math]::Clamp($tab.Anchor, 0, $tab.Document.Length)
-        }
-        $highest = 0
-        foreach ($tab in $this.modelState.Tabs) { $highest = [Math]::Max($highest, $tab.Id) }
-        $this.modelState.NextId = [Math]::Max($nextId, $highest + 1)
-        $this.modelState.ActiveId = $this.modelState.Tabs[0].Id
-        if ($ids.Contains($activeId)) { $this.modelState.ActiveId = $activeId }
+        $staged=[CodepadModel]::new($this.modelState.Settings)
+        $staged.DecodeSession($Reader)
+        if($staged.modelState.Tabs.Count -eq 0){return}
+        foreach($old in $this.modelState.Tabs){$null=$old.Document.Views.Remove($old.View)}
+        $this.modelState.Tabs=$staged.modelState.Tabs
+        $this.modelState.NextId=$staged.modelState.NextId
+        $this.modelState.ActiveId=$staged.modelState.ActiveId
     }
+
+    hidden [void] DecodeSession([IO.BinaryReader]$Reader) {
+        $version=$Reader.ReadInt32()
+        if($version -ne 1 -and $version -ne 2){throw 'Invalid session document'}
+        $nextId=$Reader.ReadInt32()
+        $activeId=$Reader.ReadInt32()
+        $count=$Reader.ReadInt32()
+        if($count -lt 0 -or $count -gt ($Reader.BaseStream.Length-$Reader.BaseStream.Position)/28){throw 'Invalid session tab count'}
+        if($count -eq 0){return}
+        $tabs=[Collections.Generic.Dictionary[int,CodepadTab]]::new()
+        $highest=0
+        for($i=0;$i -lt $count;$i++){
+            $id=$Reader.ReadInt32()
+            if($id -le 0 -or $tabs.ContainsKey($id)){throw 'Invalid session tab identity'}
+            $owner=0
+            if($version -eq 2){$owner=$Reader.ReadInt32()}
+            [CodepadTab]$tab=$null
+            if($owner -eq 0){
+                $title=[CodepadModel]::ReadText($Reader)
+                $text=[CodepadModel]::ReadText($Reader)
+                $path=[CodepadModel]::ReadText($Reader)
+                $markdown=$Reader.ReadBoolean()
+                if($null -eq $text){throw 'Invalid session document'}
+                $tab=$this.NewTab($title,$text,$path,$markdown)
+                $doc=$tab.Document
+                $doc.LineEnding=[CodepadModel]::ReadText($Reader)
+                $doc.Encoding=[CodepadModel]::ReadText($Reader)
+                $doc.Bom=$Reader.ReadBoolean()
+                $dirty=$Reader.ReadBoolean()
+                $doc.SavedLineEnding=$doc.LineEnding
+                if($path -and $dirty){$doc.SavedKnown=$false}
+                $doc.RefreshModified()
+            }else{
+                if(!$tabs.ContainsKey($owner)){throw 'Session references a missing document'}
+                $tab=[CodepadTab]::new()
+                $tab.Document=$tabs[$owner].Document
+                $tab.Document.Views.Add($tab.View)
+                $this.modelState.Tabs.Add($tab)
+            }
+            $tab.Id=$id
+            $tabs.Add($id,$tab)
+            $highest=[Math]::Max($highest,$id)
+            $tab.View.Anchor=[Math]::Clamp($Reader.ReadInt32(),0,$tab.Document.Length)
+            $tab.View.Focus=[Math]::Clamp($Reader.ReadInt32(),0,$tab.Document.Length)
+            $tab.View.ScrollX=$Reader.ReadDouble()
+            $tab.View.ScrollY=$Reader.ReadDouble()
+            if($version -eq 2){
+                $tab.View.Zoom=[Math]::Clamp($Reader.ReadInt32(),20,500)
+                $tab.View.Wrap=$Reader.ReadBoolean()
+                $tab.View.Formatted=$Reader.ReadBoolean()
+                $tab.View.RightToLeft=$Reader.ReadBoolean()
+                $tab.View.ShowControls=$Reader.ReadBoolean()
+                $tab.ProfileId=$Reader.ReadString()
+            }
+        }
+        $this.modelState.NextId=[Math]::Max($nextId,$highest+1)
+        $this.modelState.ActiveId=$this.modelState.Tabs[0].Id
+        if($tabs.ContainsKey($activeId)){$this.modelState.ActiveId=$activeId}
+    }
+
 }
 
 function Invoke-Model {
@@ -734,13 +824,13 @@ try{
     $oversize=[string[]](@('| head |','| --- |')+@('| cell |')*127)
     Assert ($null -eq [CodepadTableView]::Resolve($oversize,0)) 'An oversized table was partially projected.'
     $newDocument=$defaults.NewTab()
-    Assert ($newDocument.LineEnding -eq 'Windows (CRLF)') 'New document did not default to Windows CRLF.'
+    Assert ($newDocument.Document.LineEnding -eq 'Windows (CRLF)') 'New document did not default to Windows CRLF.'
     $defaults.Insert("first`nsecond",$false)
     $defaultPath=Join-Path $testDirectory 'new-default.txt';$null=$defaults.Save($newDocument.Id,$defaultPath)
     Assert ([IO.File]::ReadAllText($defaultPath) -ceq "first`r`nsecond") 'Default save did not write CRLF bytes.'
     $lfPath=Join-Path $testDirectory 'lf-preserved.txt';[IO.File]::WriteAllText($lfPath,"first`nsecond",[Text.UTF8Encoding]::new($false))
     $lfDocument=$defaults.Open($lfPath)
-    Assert ($lfDocument.LineEnding -eq 'Unix (LF)') 'Opening an LF file changed its line-ending mode.'
+    Assert ($lfDocument.Document.LineEnding -eq 'Unix (LF)') 'Opening an LF file changed its line-ending mode.'
     $null=$defaults.Save($lfDocument.Id,$lfPath)
     Assert ([IO.File]::ReadAllText($lfPath) -ceq "first`nsecond") 'Saving an opened LF file changed its line endings.'
     $firstPath=Join-Path $testDirectory 'first.txt'
@@ -758,9 +848,9 @@ try{
     $model.Select(3,3);$model.Delete($true)
     Assert ($second.Content() -ceq "A`nB") 'Backspace split a combining sequence.'
     $model.Select(0,$second.Length());$model.Insert('one ONE one',$false)
-    $state.Find.Query='one';$state.Find.Replacement='$literal';$state.Find.MatchCase=$false;$model.Find()
-    Assert ($state.Find.Matches.Count -eq 3) 'Case-insensitive find mismatch.'
-    $state.Find.MatchCase=$true;$model.Find();Assert ($state.Find.Matches.Count -eq 2) 'Case-sensitive find mismatch.'
+    $model.Active().View.Find.Query='one';$model.Active().View.Find.Replacement='$literal';$model.Active().View.Find.MatchCase=$false;$model.Find()
+    Assert ($model.Active().View.Find.Matches.Count -eq 3) 'Case-insensitive find mismatch.'
+    $model.Active().View.Find.MatchCase=$true;$model.Find();Assert ($model.Active().View.Find.Matches.Count -eq 2) 'Case-sensitive find mismatch.'
     $model.Replace($true)
     Assert ($second.Content() -ceq '$literal ONE $literal') 'Literal replace-all mismatch.'
     $model.Undo($false)
@@ -769,18 +859,25 @@ try{
     Assert ($second.Content() -ceq '$literal ONE $literal') 'Replace All redo did not restore all replacements.'
     $matchModel=Invoke-Model
     $null=$matchModel.NewTab('old','one here',$null,$false)
-    $matchModel.State().Find.Query='one'
-    $matchModel.State().Find.Replacement='new'
+    $matchModel.Active().View.Find.Query='one'
+    $matchModel.Active().View.Find.Replacement='new'
     $matchModel.Find()
     $different=$matchModel.NewTab('different','fresh one',$null,$false)
     $matchModel.Replace($false)
+    Assert ($different.Content() -ceq 'fresh one') 'Find state leaked into a new tab.'
+    $different.View.Find.Query='one'
+    $different.View.Find.Replacement='new'
+    $matchModel.Replace($false)
     Assert ($different.Content() -ceq 'fresh new') 'Replace reused offsets from a different document.'
-    $model.Select(0,$second.Length());$model.Insert("α`nβ",$false);$second.LineEnding='Windows (CRLF)';$second.Bom=$true
+    $model.Select(0,$second.Length());$model.Insert("α`nβ",$false);$second.Document.LineEnding='Windows (CRLF)';$second.Document.Bom=$true
     $secondPath=Join-Path $testDirectory 'second.txt';$null=$model.Save($second.Id,$secondPath)
     $bytes=[IO.File]::ReadAllBytes($secondPath)
     Assert (($bytes[0..2] -join ',') -eq '239,187,191') 'UTF-8 BOM missing.'
     Assert ([IO.File]::ReadAllText($secondPath) -ceq "α`r`nβ") 'CRLF output mismatch.'
-    $third=$model.Open($secondPath);Assert ($third.Content() -ceq "α`nβ" -and $third.Bom) 'UTF-8 reopen mismatch.'
+    $reopenModel=Invoke-Model
+    Assert ([object]::ReferenceEquals($model.Open($secondPath),$second)) 'Opening an existing path created a second writer.'
+    $third=$reopenModel.Open($secondPath);Assert ($third.Content() -ceq "α`nβ" -and $third.Document.Bom) 'UTF-8 reopen mismatch.'
+    $null=$model.NewTab('Third')
     $detachedBuffer=[IO.MemoryStream]::new()
     $detachedWriter=[IO.BinaryWriter]::new($detachedBuffer)
     $model.WriteDetachedTab($detachedWriter,$second.Id)
@@ -789,14 +886,14 @@ try{
     $detachedModel.ReadSession([IO.BinaryReader]::new($detachedBuffer))
     $detachedTab=$detachedModel.Active()
     Assert ($detachedModel.State().Tabs.Count -eq 1 -and $detachedTab.Id -eq $second.Id) 'Detachment wrote more than one tab.'
-    Assert ($detachedTab.Content() -ceq $second.Content() -and $detachedTab.Path -ceq $second.Path -and $detachedTab.Bom -eq $second.Bom) 'Detachment changed the document.'
+    Assert ($detachedTab.Content() -ceq $second.Content() -and $detachedTab.Document.Path -ceq $second.Document.Path -and $detachedTab.Document.Bom -eq $second.Document.Bom) 'Detachment changed the document.'
     $detachedWriter.Dispose()
     $targetModel=Invoke-Model
     $originalTarget=$targetModel.NewTab()
     $targetModel.AdoptTab($detachedTab,0)
     Assert ($targetModel.State().Tabs[0].Content() -ceq $second.Content() -and $targetModel.Active().Id -ne $originalTarget.Id) 'Docking failed to insert and select a unique tab.'
     $targetModel.MoveTab($targetModel.Active().Id,2)
-    Assert ($targetModel.State().Tabs[0].Id -eq $originalTarget.Id -and $targetModel.State().Tabs[1].Path -ceq $second.Path) 'Reordering changed the wrong tab.'
+    Assert ($targetModel.State().Tabs[0].Id -eq $originalTarget.Id -and $targetModel.State().Tabs[1].Document.Path -ceq $second.Document.Path) 'Reordering changed the wrong tab.'
     foreach($name in 'UTF-16 LE','UTF-16 BE'){
         $utf16Path=Join-Path $testDirectory ($name+'.txt')
         $codec=[Text.UnicodeEncoding]::new(($name -eq 'UTF-16 BE'),$true,$true)
@@ -804,19 +901,55 @@ try{
         [IO.File]::WriteAllText($utf16Path,$original,$codec)
         $unicodeModel=Invoke-Model
         $unicodeTab=$unicodeModel.Open($utf16Path)
-        Assert ($unicodeTab.Content() -ceq $original -and $unicodeTab.Encoding -ceq $name -and $unicodeTab.Bom) 'UTF-16 open lost text or encoding.'
+        Assert ($unicodeTab.Content() -ceq $original -and $unicodeTab.Document.Encoding -ceq $name -and $unicodeTab.Document.Bom) 'UTF-16 open lost text or encoding.'
         $null=$unicodeModel.Save($unicodeTab.Id,$utf16Path)
         $expected=[Convert]::ToHexString([byte[]]($codec.GetPreamble()+$codec.GetBytes($original)))
         Assert ([Convert]::ToHexString([IO.File]::ReadAllBytes($utf16Path)) -ceq $expected) 'UTF-16 save changed the bytes.'
     }
+    $model.SwitchTab($second.Id)
     $buffer=[IO.MemoryStream]::new();$sessionWriter=[IO.BinaryWriter]::new($buffer);$model.WriteSession($sessionWriter,$true);$sessionWriter.Flush();$buffer.Position=0
     $restored=Invoke-Model;$restored.ReadSession([IO.BinaryReader]::new($buffer))
-    $before=foreach($tab in $model.State().Tabs){$tab.Content()+'|'+$tab.Path+'|'+$tab.LineEnding+'|'+$tab.Encoding+'|'+$tab.Bom+'|'+$tab.Modified+'|'+$tab.Anchor+'|'+$tab.Focus}
-    $after=foreach($tab in $restored.State().Tabs){$tab.Content()+'|'+$tab.Path+'|'+$tab.LineEnding+'|'+$tab.Encoding+'|'+$tab.Bom+'|'+$tab.Modified+'|'+$tab.Anchor+'|'+$tab.Focus}
+    $before=foreach($tab in $model.State().Tabs){$tab.Content()+'|'+$tab.Document.Path+'|'+$tab.Document.LineEnding+'|'+$tab.Document.Encoding+'|'+$tab.Document.Bom+'|'+$tab.Document.Dirty+'|'+$tab.View.Anchor+'|'+$tab.View.Focus}
+    $after=foreach($tab in $restored.State().Tabs){$tab.Content()+'|'+$tab.Document.Path+'|'+$tab.Document.LineEnding+'|'+$tab.Document.Encoding+'|'+$tab.Document.Bom+'|'+$tab.Document.Dirty+'|'+$tab.View.Anchor+'|'+$tab.View.Focus}
     Assert (($before -join "`n") -ceq ($after -join "`n")) 'Session round trip changed a document.'
     Assert ($restored.State().Tabs.Count -eq 3) 'Session lost documents.'
     Assert ($restored.Active().Content() -ceq "α`nβ") 'Session active document mismatch.'
     $lastId=$restored.Active().Id;$restored.CloseTab($lastId);Assert ($restored.State().Tabs.Count -eq 2) 'Close-tab failed.'
+    $workspace=Invoke-Model
+    $origin=$workspace.NewTab('Shared','abcdef')
+    $workspace.Select(4,6)
+    $origin.View.ScrollY=4
+    $origin.View.Zoom=170
+    $origin.View.Wrap=$false
+    $origin.View.Formatted=$true
+    $origin.View.Find.Query='abc'
+    $clone=$workspace.DuplicateTab($origin.Id)
+    Assert ($clone.Id -ne $origin.Id -and [object]::ReferenceEquals($origin.Document,$clone.Document) -and ![object]::ReferenceEquals($origin.View,$clone.View)) 'Duplicate must share only the document.'
+    $lineIndex=$origin.Document.LineStarts()
+    Assert ([object]::ReferenceEquals($lineIndex,$clone.Document.LineStarts())) 'Shared views rebuilt one revision of the line index.'
+    Assert ($clone.View.Zoom -eq 170 -and !$clone.View.Wrap -and $clone.View.Formatted -and $clone.View.ScrollY -eq 4) 'Duplicate did not inherit viewport preferences.'
+    $clone.View.Zoom=110;$clone.View.Wrap=$true;$clone.View.Formatted=$false;$clone.View.ScrollY=1;$clone.View.Find.Query='xyz'
+    Assert ($origin.View.Zoom -eq 170 -and !$origin.View.Wrap -and $origin.View.Formatted -and $origin.View.ScrollY -eq 4 -and $origin.View.Find.Query -ceq 'abc') 'Duplicate preferences leaked across views.'
+    $workspace.Select(0,2);$workspace.Insert('XYZ')
+    Assert (![object]::ReferenceEquals($lineIndex,$clone.Document.LineStarts())) 'Revision did not invalidate the shared line index.'
+    Assert ($origin.Content() -ceq 'XYZcdef' -and $origin.View.Anchor -eq 5 -and $origin.View.Focus -eq 7) 'Replacement did not transform the inactive selection.'
+    $workspace.SwitchTab($origin.Id)
+    $workspace.Undo()
+    Assert ($clone.Content() -ceq 'abcdef' -and $clone.View.Focus -eq 2 -and $clone.View.Find.Stale) 'Shared undo or relative position failed.'
+    $workspace.Undo($true)
+    Assert ($clone.Content() -ceq 'XYZcdef' -and $clone.View.Focus -eq 3) 'Shared redo failed.'
+    $memory=[IO.MemoryStream]::new()
+    $writer=[IO.BinaryWriter]::new($memory)
+    $workspace.WriteSession($writer,$true);$writer.Flush();$memory.Position=0
+    $reopened=Invoke-Model
+    $reopened.ReadSession([IO.BinaryReader]::new($memory))
+    $a=$reopened.State().Tabs[0];$b=$reopened.State().Tabs[1]
+    Assert ([object]::ReferenceEquals($a.Document,$b.Document) -and $a.View.Zoom -eq 170 -and $b.View.Zoom -eq 110 -and $b.Content() -ceq 'XYZcdef') 'Session reopened shared views as independent writers.'
+    $writer.Dispose()
+    $workspace.CloseTab($origin.Id)
+    Assert ($workspace.IsLastView($clone.Id) -and $clone.Content() -ceq 'XYZcdef' -and $clone.Document.Dirty) 'Closing one view lost the dirty document.'
+    $workspace.Undo()
+    Assert ($clone.Content() -ceq 'abcdef') 'Closing one view lost the shared journal.'
     'PASS: inactive saves, Unicode editing, undo/redo, find/replace, UTF-8 and UTF-16 BOMs, CRLF and session restoration.'
 }finally{
     # Only exact known temporary files are removed; no recursive directory deletion.
@@ -13265,6 +13398,17 @@ class CodepadEdit {
 }
 
 class CodepadDocument {
+    [string]$Title
+    [string]$Path
+    [bool]$Markdown
+    [string]$LineEnding
+    [string]$Encoding = 'UTF-8'
+    [bool]$Bom
+    [bool]$Dirty
+    [string]$SavedLineEnding = 'Windows (CRLF)'
+    [bool]$SavedKnown = $true
+    [Collections.Generic.List[CodepadViewport]]$Views = [Collections.Generic.List[CodepadViewport]]::new()
+
     # Buffer 0 is the original text, buffer 1 the append-only add buffer.
     [char[]] $Original
     [char[]] $Added
@@ -13355,6 +13499,13 @@ class CodepadDocument {
         return $this.Pieces.Count
     }
 
+    # Positions use UTF-16 offsets. Insertions at an endpoint have left affinity.
+    static [int] TransformPosition([int]$offset,[int]$position,[int]$removed,[int]$inserted) {
+        if($offset -le $position){return $offset}
+        if($offset -ge $position+$removed){return $offset+$inserted-$removed}
+        return $position+[Math]::Min($offset-$position,$inserted)
+    }
+
     # Replaces removeLength characters at position with the given pieces; returns the pieces removed.
     [CodepadPiece[]] ReplacePieces([int] $position, [int] $removeLength, [CodepadPiece[]] $insert) {
         if ($position -lt 0 -or $removeLength -lt 0 -or $position + $removeLength -gt $this.Length) { throw [System.ArgumentOutOfRangeException]::new('position') }
@@ -13367,6 +13518,13 @@ class CodepadDocument {
         for ([int] $i = 0; $i -lt $insert.Length; $i++) { $insertedLength = $insertedLength + $insert[$i].Length }
         $this.Length = $this.Length - $removeLength + $insertedLength
         $this.Revision = $this.Revision + 1
+        $this.cachedLineStarts=$null
+        foreach($view in $this.Views){
+            $view.Anchor=[CodepadDocument]::TransformPosition($view.Anchor,$position,$removeLength,$insertedLength)
+            $view.Focus=[CodepadDocument]::TransformPosition($view.Focus,$position,$removeLength,$insertedLength)
+            $view.LastEditEnd=-1
+            $view.Find.Stale=$true
+        }
         return $removed
     }
 
@@ -13454,7 +13612,10 @@ class CodepadDocument {
     }
 
     # The position where each line starts, in order; pieces without a line break are skipped whole.
+    hidden [int[]]$cachedLineStarts
+
     [int[]] LineStarts() {
+        if($null -ne $this.cachedLineStarts){return $this.cachedLineStarts}
         [System.Collections.Generic.List[int]] $starts = [System.Collections.Generic.List[int]]::new()
         $starts.Add(0)
         [int] $offset = 0
@@ -13467,7 +13628,15 @@ class CodepadDocument {
             }
             $offset = $offset + $piece.Length
         }
-        return $starts.ToArray()
+        $this.cachedLineStarts=$starts.ToArray()
+        return $this.cachedLineStarts
+    }
+
+    # Modified when the journal or line ending differs from the last open or save. An untitled tab with no text is
+    # never modified.
+    [void] RefreshModified() {
+        if (-not $this.Path -and $this.Length -eq 0) { $this.Dirty = $false; return }
+        $this.Dirty = -not $this.SavedKnown -or $this.Modified() -or $this.LineEnding -cne $this.SavedLineEnding
     }
 
     [bool] Modified() { return $this.JournalPosition -ne $this.SavedJournalPosition }
@@ -14588,6 +14757,24 @@ if ($VerifyNativeFeatures) {
                 else{[Windows.Forms.Clipboard]::SetDataObject($priorClipboard,$true,5,20)}
             }
         }
+        $beforeDuplicate=Read-Replay
+        $originalTab=$beforeDuplicate.Session.Tabs[0]
+        $originalNode=$beforeDuplicate.Nodes | Where-Object Id -eq ('tab-'+$originalTab.Id)
+        $r=$originalNode.Rect
+        $scale=$beforeDuplicate.Dpi/96
+        $x=[int](($r[0]+$r[2]/2)*$scale);$y=[int](($r[1]+$r[3]/2)*$scale)
+        $point=[IntPtr](($y -shl 16) -bor ($x -band 0xffff))
+        $null=$send.DynamicInvoke([object[]]@($replayHandle,[uint32]0x205,[IntPtr]::Zero,$point))
+        for($j=0;$j -lt 50;$j++){if(@((Read-Replay).Nodes|Where-Object Id -eq 'flyout-tab-0').Count){break};Start-Sleep -Milliseconds 40}
+        Click-Replay 'flyout-tab-0'
+        foreach($c in 'Z'.ToCharArray()){$null=$send.DynamicInvoke([object[]]@($replayHandle,[uint32]0x102,[IntPtr][int]$c,[IntPtr]::Zero))}
+        for($j=0;$j -lt 50;$j++){
+            $duplicate=Read-Replay
+            if($duplicate.Session.Tabs.Count -eq $beforeDuplicate.Session.Tabs.Count+1 -and $duplicate.Session.Tabs[0].Text -cne $originalTab.Text){break}
+            Start-Sleep -Milliseconds 40
+        }
+        $matched=$duplicate.Session.Tabs.Count -eq $beforeDuplicate.Session.Tabs.Count+1 -and $duplicate.Session.Tabs[0].Text -cne $originalTab.Text -and $duplicate.Session.Tabs[0].Text -ceq $duplicate.Session.Tabs[1].Text -and $duplicate.Session.Tabs[0].Id -ne $duplicate.Session.Tabs[1].Id
+        $replayChecks.Add([pscustomobject]@{Property='Duplicate background tab shares edits';Expected='Adjacent, distinct tab sharing the original text';Observed=$duplicate.Session.Tabs.Count;Verdict=if($matched){'TRUE'}else{'FALSE'}})
         [pscustomobject]@{Machine=$env:COMPUTERNAME;WindowsBuild=[Environment]::OSVersion.Version.ToString();TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'Codepad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()} | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay.clixml')
         $replayChecks | Format-Table -AutoSize
         if(@($replayChecks|Where-Object Verdict -eq 'FALSE').Count){throw 'The native feature replay found a defect.'}
@@ -15453,6 +15640,7 @@ enum FluentAction {
     ShowControls
     None
     NewTab
+    DuplicateTab
     NewMarkdownTab
     NewActivity
     OpenPowerShell
@@ -16653,7 +16841,6 @@ class CodepadGateLine {
 
 # The interface state. A value-type member that starts unset is Nullable: it reads $null until first set.
 class CodepadUi {
-    [Collections.Generic.HashSet[int]]$MarkdownFormattedTabs=[Collections.Generic.HashSet[int]]::new()
     [Collections.Generic.Dictionary[int,int]]$InlineTyping=[Collections.Generic.Dictionary[int,int]]::new()
     [bool]$Dirty
     [bool]$Running
@@ -16680,16 +16867,13 @@ class CodepadUi {
     [string]$ContextPage
     [bool]$ContextEnter
     [string]$ContextSelection
+    [int]$ContextTabId
     [double]$ContextX
     [double]$ContextY
-    [bool]$RightToLeft
-    [bool]$ShowControls
     [string]$Submenu
     [bool]$Settings
     [Collections.Generic.HashSet[string]]$Expanded
     [double]$SettingsScroll
-    [bool]$Find
-    [bool]$Replace
     [CodepadModal]$Modal
     [CodepadDropdown]$Dropdown
     [bool]$Drag
@@ -16782,7 +16966,7 @@ class CodepadUi {
     [Nullable[int]]$SettingsExtent
     [Nullable[datetime]]$EntranceStart
 }
-[CodepadUi]$ui=@{Dirty=$true;Running=$true;Hover='';Pressed='';Focus='editor-area';Menu='';Submenu='';Settings=$false;Expanded=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);SettingsScroll=0.0;Find=$false;Replace=$false;Modal=$null;Dropdown=$null;Drag=$false;Blink=$true;LastBlink=[DateTime]::UtcNow;LastSession=[DateTime]::UtcNow;Width=0.0;Height=0.0;Dpi=96.0;Generation=0;Nodes=[Collections.Generic.Dictionary[string,CodepadHitNode]]::new([StringComparer]::Ordinal);Hits=[Collections.Generic.List[CodepadHitNode]]::new();NextHits=$null;TextCache=[Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase);EditorLayout=[IntPtr]::Zero;EditorKey='';EditorOrigin=@(16.0,92.0);EditorRect=@(0,78,1280,614);EnsureCaret=$true;InputAnchor=0;InputFocus=0;InputBuffers=@{};PendingHigh='';Focused=$true}
+[CodepadUi]$ui=@{Dirty=$true;Running=$true;Hover='';Pressed='';Focus='editor-area';Menu='';Submenu='';Settings=$false;Expanded=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);SettingsScroll=0.0;Modal=$null;Dropdown=$null;Drag=$false;Blink=$true;LastBlink=[DateTime]::UtcNow;LastSession=[DateTime]::UtcNow;Width=0.0;Height=0.0;Dpi=96.0;Generation=0;Nodes=[Collections.Generic.Dictionary[string,CodepadHitNode]]::new([StringComparer]::Ordinal);Hits=[Collections.Generic.List[CodepadHitNode]]::new();NextHits=$null;TextCache=[Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase);EditorLayout=[IntPtr]::Zero;EditorKey='';EditorOrigin=@(16.0,92.0);EditorRect=@(0,78,1280,614);EnsureCaret=$true;InputAnchor=0;InputFocus=0;InputBuffers=@{};PendingHigh='';Focused=$true}
 # The theme's colours by CSS custom property, as the design's declarations give them (all text); case-insensitive keys,
 # as the hashtable's were. A property the theme does not declare reads $null.
 [Collections.Generic.Dictionary[string,string]]$script:palette=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -16804,8 +16988,8 @@ function Write-ApplicationDiagnostic {
     $snapshot.ColorPicker=$ui.ColorPicker
     $snapshot.VisibleInlineLines=@(foreach($line in $ui.GateLines){if($line.Inline){@{Text=$line.Inline.Text;Styles=$line.Inline.Styles;Top=$line.Top;Height=$line.Height}}})
     $current=$model.Active()
-    if($current.Anchor -ne $current.Focus -and $ui.MarkdownFormattedTabs.Contains($current.Id)){
-        $snapshot.VisibleSelection=Get-SelectedDisplayText $current ([Math]::Min($current.Anchor,$current.Focus)) ([Math]::Abs($current.Focus-$current.Anchor))
+    if($current.View.Anchor -ne $current.View.Focus -and $current.View.Formatted){
+        $snapshot.VisibleSelection=Get-SelectedDisplayText $current ([Math]::Min($current.View.Anchor,$current.View.Focus)) ([Math]::Abs($current.View.Focus-$current.View.Anchor))
     }else{$snapshot.VisibleSelection=''}
     $temporary=$DiagnosticPath+'.'+$PID+'.tmp'
     try{[IO.File]::WriteAllText($temporary,($snapshot|ConvertTo-Json -Depth 32),[Text.UTF8Encoding]::new($false));[IO.File]::Move($temporary,$DiagnosticPath,$true)}
@@ -16964,7 +17148,7 @@ function Set-ScrollFromPoint([double]$Y){
     if(-not $ui.ScrollTrack){return}
     $scrollTrack=$ui.ScrollTrack;$tab=$model.Active()
     $offset=[Math]::Clamp(($Y-$ui.ScrollGrab-$scrollTrack[0])/[Math]::Max(1,$scrollTrack[1]-$scrollTrack[2])*$scrollTrack[3],0,$scrollTrack[3])
-    if($ui.Settings){$ui.SettingsScroll=$offset}else{$tab.ScrollY=$offset;$ui.EnsureCaret=$false}
+    if($ui.Settings){$ui.SettingsScroll=$offset}else{$tab.View.ScrollY=$offset;$ui.EnsureCaret=$false}
     Invalidate
 }
 # Sets the slider's setting ($ui.SliderKey) from a point on its track as last painted.
@@ -17133,6 +17317,10 @@ function Open-EditorFile([string]$FilePath){
     try{Remember-RecentFile $fullPath}catch{}
 }
 function Start-TabTransfer([int]$Id,[int]$MouseX,[int]$MouseY){
+    if(!$model.IsLastView($Id)){
+        Open-Modal 'Move tab' 'This document has another view in this window.' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})
+        return
+    }
     if($ui.TransferPath){return}
     [CodepadTab]$sourceTab=$null
     foreach($candidate in $state.Tabs){if($candidate.Id -eq $Id){$sourceTab=$candidate;break}}
@@ -17153,7 +17341,7 @@ function Start-TabTransfer([int]$Id,[int]$MouseX,[int]$MouseY){
         }elseif(![CodepadWindow]::SendTab($drop.Handle,$token)){
             throw 'The target window did not accept the tab.'
         }
-        $ui.TransferPath=$payload;$ui.TransferTab=$Id;$ui.TransferRevision=$sourceTab.Revision
+        $ui.TransferPath=$payload;$ui.TransferTab=$Id;$ui.TransferRevision=$sourceTab.Document.Revision
         $ui.TransferDocked=$drop.Handle -ne [IntPtr]::Zero;$ui.TransferDeadline=[DateTime]::UtcNow.AddSeconds(15)
     }catch{
         [IO.File]::Delete($payload)
@@ -17210,7 +17398,7 @@ function Complete-TabTransfer([datetime]$Now){
     try{[IO.File]::Delete($payload);[IO.File]::Delete($receipt);[IO.File]::Delete($rejection)}catch{}
     if($ready){
         foreach($candidate in $state.Tabs){
-            if($candidate.Id -eq $ui.TransferTab -and $candidate.Revision -eq $ui.TransferRevision){
+            if($candidate.Id -eq $ui.TransferTab -and $candidate.Document.Revision -eq $ui.TransferRevision){
                 $closeEmptyWindow=$SeparateWindow -and $ui.TransferDocked -and $state.Tabs.Count -eq 1
                 $model.CloseTab($ui.TransferTab)
                 if($closeEmptyWindow){$ui.Running=$false}else{Persist;Invalidate $true}
@@ -17224,23 +17412,24 @@ function Complete-TabTransfer([datetime]$Now){
 }
 function Save-Document([CodepadTab]$Tab,[bool]$SaveAs=$false){
     try{
-        $destination=$Tab.Path
-        if($SaveAs -or -not $destination){$suggested=$Tab.Title;if(-not [IO.Path]::GetExtension($suggested)){$suggested+='.txt'};$destination=[Win32FileDialog]::Choose($window.Handle(),$true,$suggested)}
+        $destination=$Tab.Document.Path
+        if($SaveAs -or -not $destination){$suggested=$Tab.Document.Title;if(-not [IO.Path]::GetExtension($suggested)){$suggested+='.txt'};$destination=[Win32FileDialog]::Choose($window.Handle(),$true,$suggested)}
         if(-not $destination){return $false}
         $savedDocument=$model.Save($Tab.Id,$destination)
         try{Remember-RecentFile $savedDocument.Path}catch{}
         Persist;Invalidate;return $true
     }catch{Open-Modal 'Codepad' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true});return $false}
 }
-function Test-AnyModified{foreach($candidate in $state.Tabs){if($candidate.Modified){return $true}};return $false}
+function Test-AnyModified{foreach($candidate in $state.Tabs){if($candidate.Document.Dirty){return $true}};return $false}
 function Request-Close([int]$TabId=0){
-    if($TabId){[CodepadTab]$tab=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $TabId){$tab=$candidate;break}};if(-not $tab.Modified){$model.CloseTab($TabId);Invalidate $true;return};Open-Modal 'Codepad' "Do you want to save changes to $($tab.Caption())?" @(@{Text='Save';Action=[FluentAction]::SaveCloseTab;Data=$TabId;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardTab;Data=$TabId},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
+    if($TabId){[CodepadTab]$tab=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $TabId){$tab=$candidate;break}};if(-not $tab -or -not $tab.Document.Dirty -or -not $model.IsLastView($TabId)){$model.CloseTab($TabId);Invalidate $true;return};Open-Modal 'Codepad' "Do you want to save changes to $($tab.Caption())?" @(@{Text='Save';Action=[FluentAction]::SaveCloseTab;Data=$TabId;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardTab;Data=$TabId},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
     elseif(Test-AnyModified){Open-Modal 'Codepad' 'You have unsaved changes. Do you want to save before closing?' @(@{Text='Save All';Action=[FluentAction]::SaveCloseWindow;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardWindow},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
     else{$ui.Running=$false}
 }
 function Command([FluentAction]$Action,[object]$Data=$null){
     $tab=$model.Active()
     switch($Action){
+        ([FluentAction]::DuplicateTab){$id=$tab.Id;if($Data){$id=[int]$Data};$null=$model.DuplicateTab($id);$ui.Focus='editor-area'}
         ([FluentAction]::NewTab){$null=$model.NewTab();$ui.Focus='editor-area'}
         ([FluentAction]::NewMarkdownTab){$null=$model.NewTab('Untitled.md',"# Markdown Document`n`nWrite here...",$null,$true);$ui.Focus='editor-area'}
         ([FluentAction]::NewActivity){[CodepadWindow]::StartActivity()}
@@ -17260,15 +17449,15 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::Exit){Request-Close}
         ([FluentAction]::Save){$null=Save-Document $tab}
         ([FluentAction]::SaveAs){$null=Save-Document $tab $true}
-        ([FluentAction]::SaveAll){foreach($document in $state.Tabs){if($document.Modified -and -not (Save-Document $document)){break}}}
+        ([FluentAction]::SaveAll){foreach($document in $state.Tabs){if($document.Document.Dirty -and -not (Save-Document $document)){break}}}
         ([FluentAction]::ScrollTabs){$ui.TabOffset+=[int]$Data;Invalidate;return}
         ([FluentAction]::OpenFile){try{Open-EditorFile ([Win32FileDialog]::Choose($window.Handle(),$false,''))}catch{Open-Modal 'Open file' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
         ([FluentAction]::OpenRecent){try{Open-EditorFile ([string]$Data)}catch{Open-Modal 'Open file' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
         ([FluentAction]::ContextPage){$ui.ContextPage=[string]$Data;$ui.ContextSelection='';$ui.Hover='';Invalidate;return}
         ([FluentAction]::InsertControl){$model.Insert([string][char][int]$Data,$false)}
         ([FluentAction]::InsertTable){
-            $before=[Math]::Min($tab.Anchor,$tab.Focus)
-            $after=[Math]::Max($tab.Anchor,$tab.Focus)
+            $before=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
+            $after=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
             $lineBreak=[string][char]10
             $columns=2;$rows=2
             if($Data -is [int[]]){$columns=$Data[0];$rows=$Data[1]}
@@ -17285,16 +17474,16 @@ function Command([FluentAction]$Action,[object]$Data=$null){
                 elseif($after+1 -lt $tab.Length() -and $tab.At($after+1) -ne [char]10){$table+=$lineBreak}
             }
             $model.Insert($table,$false)
-            $tab.Markdown=$true
+            $tab.Document.Markdown=$true
         }
         ([FluentAction]::TableStructure){Edit-TableStructure $tab ([string]$Data)}
-        ([FluentAction]::ReadingDirection){$ui.RightToLeft=-not $ui.RightToLeft;$tab.ScrollX=0}
-        ([FluentAction]::ShowControls){$ui.ShowControls=-not $ui.ShowControls;Invalidate;return}
+        ([FluentAction]::ReadingDirection){$model.Active().View.RightToLeft=-not $model.Active().View.RightToLeft;$tab.View.ScrollX=0}
+        ([FluentAction]::ShowControls){$model.Active().View.ShowControls=-not $model.Active().View.ShowControls;Invalidate;return}
         ([FluentAction]::Undo){$model.Undo($false)}
         ([FluentAction]::Redo){$model.Undo($true)}
         ([FluentAction]::SelectAll){$model.Select(0,$tab.Document.Length)}
-        ([FluentAction]::Copy){$start=[Math]::Min($tab.Anchor,$tab.Focus);$length=[Math]::Abs($tab.Focus-$tab.Anchor);if($length){$null=Copy-ClipboardText (Get-SelectedDisplayText $tab $start $length)}}
-        ([FluentAction]::CopyDocument){try{if($settings.copyAsFile){[Win32Clipboard]::WriteFile($window.Handle(),$tab.Content(),$tab.Title)}else{[Win32Clipboard]::WriteText($window.Handle(),$tab.Content())}}catch{Open-Modal 'Copy document' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
+        ([FluentAction]::Copy){$start=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$length=[Math]::Abs($tab.View.Focus-$tab.View.Anchor);if($length){$null=Copy-ClipboardText (Get-SelectedDisplayText $tab $start $length)}}
+        ([FluentAction]::CopyDocument){try{if($settings.copyAsFile){[Win32Clipboard]::WriteFile($window.Handle(),$tab.Content(),$tab.Document.Title)}else{[Win32Clipboard]::WriteText($window.Handle(),$tab.Content())}}catch{Open-Modal 'Copy document' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
         ([FluentAction]::EditColor){Open-CanvasColorPicker $Data -1}
         ([FluentAction]::EditAnsi){Open-CanvasColorPicker '' ([int]$Data)}
         ([FluentAction]::CycleIcon){Step-WindowIcon 1}
@@ -17307,8 +17496,8 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::FormatList){Format-Lines ([string]$Data) $false}
         ([FluentAction]::IndentList){Format-Lines '' $false ([int]$Data)}
         ([FluentAction]::FormatLink){
-            $start=[Math]::Min($tab.Anchor,$tab.Focus)
-            $length=[Math]::Abs($tab.Focus-$tab.Anchor)
+            $start=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
+            $length=[Math]::Abs($tab.View.Focus-$tab.View.Anchor)
             Open-Modal 'Insert link' '' @(@{Text='Insert';Action=[FluentAction]::InsertLink;Primary=$true},@{Text='Cancel';Action=[FluentAction]::Dismiss}) $true
             $ui.Modal.Link=$true
             $selectedLinkText=$tab.Slice($start,$length)
@@ -17331,30 +17520,30 @@ function Command([FluentAction]$Action,[object]$Data=$null){
             $destination=$address.Replace('(','%28').Replace(')','%29')
             $model.Select($ui.Modal.LinkStart,$ui.Modal.LinkEnd)
             $model.Insert(('['+$linkText+']('+$destination+')'),$false)
-            $tab.Markdown=$true;$ui.Modal=$null;$ui.Focus='editor-area'
+            $tab.Document.Markdown=$true;$ui.Modal=$null;$ui.Focus='editor-area'
         }
-        ([FluentAction]::Cut){$start=[Math]::Min($tab.Anchor,$tab.Focus);$length=[Math]::Abs($tab.Focus-$tab.Anchor);if($length -and (Copy-ClipboardText (Get-SelectedDisplayText $tab $start $length))){if(!(Edit-InlineText $tab '' 0)){$model.Insert('',$false)}}}
+        ([FluentAction]::Cut){$start=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$length=[Math]::Abs($tab.View.Focus-$tab.View.Anchor);if($length -and (Copy-ClipboardText (Get-SelectedDisplayText $tab $start $length))){if(!(Edit-InlineText $tab '' 0)){$model.Insert('',$false)}}}
         ([FluentAction]::Paste){$text=Read-ClipboardText;if($text.Length){if(!(Edit-InlineText $tab $text 0)){$model.Insert($text,$false)}}}
         ([FluentAction]::Delete){if(!(Edit-InlineText $tab '' 1)){$model.Delete($false)}}
         ([FluentAction]::TimeDate){$now=[DateTime]::Now;$model.Insert(($now.ToString('t')+' '+$now.ToString('M/d/yyyy',[Globalization.CultureInfo]::InvariantCulture)),$false)}
         ([FluentAction]::Find) {Open-Find $false}
         ([FluentAction]::Replace){Open-Find $true}
-        ([FluentAction]::CloseFind){$ui.Find=$false;$state.Find.Open=$false;$ui.Focus='editor-area'}
+        ([FluentAction]::CloseFind){$model.Active().View.Find.Open=$false;$ui.Focus='editor-area'}
         ([FluentAction]::FindNext){$model.SelectMatch(1)}
         ([FluentAction]::FindPrevious){$model.SelectMatch(-1)}
-        ([FluentAction]::FindCase){$state.Find.MatchCase=-not $state.Find.MatchCase;$model.Find();$model.SelectMatch(0)}
-        ([FluentAction]::FindWrap){$state.Find.Wrap=-not $state.Find.Wrap;if($state.Find.Index -lt 0){$model.Find()}}
-        ([FluentAction]::ToggleReplace){$ui.Replace=-not $ui.Replace;if($ui.Replace){Focus-Input 'replace-query-input'}}
+        ([FluentAction]::FindCase){$model.Active().View.Find.MatchCase=-not $model.Active().View.Find.MatchCase;$model.Find();$model.SelectMatch(0)}
+        ([FluentAction]::FindWrap){$model.Active().View.Find.Wrap=-not $model.Active().View.Find.Wrap;if($model.Active().View.Find.Index -lt 0){$model.Find()}}
+        ([FluentAction]::ToggleReplace){$model.Active().View.ReplaceOpen=-not $model.Active().View.ReplaceOpen;if($model.Active().View.ReplaceOpen){Focus-Input 'replace-query-input'}}
         ([FluentAction]::DoReplace){$model.Replace($false)}
         ([FluentAction]::DoReplaceAll){$model.Replace($true)}
         ([FluentAction]::GoTo){$s=$model.Status();Open-Modal 'Go to line' 'Line number:' @(@{Text='Go to';Action=[FluentAction]::GotoConfirm;Primary=$true},@{Text='Cancel';Action=[FluentAction]::Dismiss}) $true ([string]$s.Line)}
         ([FluentAction]::GotoConfirm){$line=0;if([int]::TryParse([string]$Data,[ref]$line) -and $line -gt 0){$pos=$tab.Document.LineStart([Math]::Min($line-1,$tab.Document.LineCount()-1));$model.Select($pos,$pos)};$ui.Focus='editor-area'}
-        ([FluentAction]::ZoomIn){$settings.zoom=[Math]::Min(500,[int]$settings.zoom+10)}
-        ([FluentAction]::ZoomOut){$settings.zoom=[Math]::Max(20,[int]$settings.zoom-10)}
-        ([FluentAction]::ZoomReset){$settings.zoom=100}
+        ([FluentAction]::ZoomIn){$model.Active().View.Zoom=[Math]::Min(500,[int]$model.Active().View.Zoom+10)}
+        ([FluentAction]::ZoomOut){$model.Active().View.Zoom=[Math]::Max(20,[int]$model.Active().View.Zoom-10)}
+        ([FluentAction]::ZoomReset){$model.Active().View.Zoom=100}
         ([FluentAction]::ToggleStatusBar){$settings.showStatusBar=-not $settings.showStatusBar}
-        ([FluentAction]::ToggleWordWrap){$settings.wordWrap=-not $settings.wordWrap}
-        ([FluentAction]::LineEnding){$tab.LineEnding=if($tab.LineEnding -eq 'Unix (LF)'){'Windows (CRLF)'}else{'Unix (LF)'};$tab.RefreshModified()}
+        ([FluentAction]::ToggleWordWrap){$model.Active().View.Wrap=-not $model.Active().View.Wrap}
+        ([FluentAction]::LineEnding){$tab.Document.LineEnding=if($tab.Document.LineEnding -eq 'Unix (LF)'){'Windows (CRLF)'}else{'Unix (LF)'};$tab.Document.RefreshModified()}
         ([FluentAction]::OpenSettings){$ui.Settings=$true;$ui.Menu='';$ui.Focus='settings'}
         ([FluentAction]::OpenFontSettings){$ui.Settings=$true;$null=$ui.Expanded.Add('card-font-setting');$ui.SettingsScroll=0;$ui.Focus='settings'}
         ([FluentAction]::Back){$ui.Settings=$false;$ui.Dropdown=$null;$ui.Focus='editor-area'}
@@ -17373,17 +17562,18 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::DiscardTab){$model.CloseTab([int]$Data);$ui.Focus='editor-area'}
         ([FluentAction]::SaveCloseTab){[int]$closeId=$Data;[CodepadTab]$document=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $closeId){$document=$candidate;break}};if(Save-Document $document){$model.CloseTab($closeId);$ui.Focus='editor-area'}}
         ([FluentAction]::DiscardWindow){$ui.Running=$false}
-        ([FluentAction]::SaveCloseWindow){$success=$true;foreach($document in $state.Tabs){if($document.Modified -and -not(Save-Document $document)){$success=$false;break}};if($success){$ui.Running=$false}}
+        ([FluentAction]::SaveCloseWindow){$success=$true;foreach($document in $state.Tabs){if($document.Document.Dirty -and -not(Save-Document $document)){$success=$false;break}};if($success){$ui.Running=$false}}
         ([FluentAction]::Dismiss){$ui.Focus='editor-area'}
-        ([FluentAction]::ToggleMarkdownPreview){Open-Modal ('Markdown Preview: '+$tab.Title) '' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true});$ui.Modal.Markdown=$tab.Content()}
+        ([FluentAction]::ToggleMarkdownPreview){Open-Modal ('Markdown Preview: '+$tab.Document.Title) '' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true});$ui.Modal.Markdown=$tab.Content()}
         ([FluentAction]::ToggleMarkdownSource){
-            if(!$ui.MarkdownFormattedTabs.Remove($tab.Id)){$null=$ui.MarkdownFormattedTabs.Add($tab.Id);$tab.Markdown=$true}
+            $tab.View.Formatted=-not $tab.View.Formatted
+            if($tab.View.Formatted){$tab.Document.Markdown=$true}
             $ui.Focus='editor-area'
         }
         ([FluentAction]::Link){[string]$address=$Data;if($address.StartsWith('https://',[StringComparison]::Ordinal) -or $address.StartsWith('http://',[StringComparison]::Ordinal)){[CodepadWindow]::OpenLink($address)}}
         ([FluentAction]::ClearFormatting){
             if(Apply-InlineStyle $tab 0){break}
-            $start=[Math]::Min($tab.Anchor,$tab.Focus);$end=[Math]::Max($tab.Anchor,$tab.Focus)
+            $start=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$end=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
             if($start -ne $end){
                 $sourceText=$tab.Slice($start,$end-$start)
                 $plainText=[Text.RegularExpressions.Regex]::Replace($sourceText,'(?<!\\)(\*\*|~~)(?=\S)([^\r\n]+?)(?<=\S)\1','$2')
@@ -17484,8 +17674,8 @@ function Get-WordRange([CodepadTab]$Tab,[int]$Position){
 }
 
 function Apply-InlineStyle([CodepadTab]$Tab,[int]$Bit){
-    if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $false}
-    $start=[Math]::Min($Tab.Anchor,$Tab.Focus);$end=[Math]::Max($Tab.Anchor,$Tab.Focus)
+    if(!$Tab.View.Formatted){return $false}
+    $start=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus);$end=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
     $lineStart=$Tab.Document.LineStart($Tab.Document.LineOf($start))
     $lastLine=$Tab.Document.LineOf($end)
     $lineEnd=$Tab.Length()
@@ -17524,9 +17714,9 @@ function Apply-InlineStyle([CodepadTab]$Tab,[int]$Bit){
 }
 
 function Get-InlineToolbarState([CodepadTab]$Tab){
-    if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return 0}
-    if($Tab.Anchor -eq $Tab.Focus -and $ui.InlineTyping.ContainsKey($Tab.Id)){return $ui.InlineTyping[$Tab.Id]}
-    $low=[Math]::Min($Tab.Anchor,$Tab.Focus);$high=[Math]::Max($Tab.Anchor,$Tab.Focus)
+    if(!$Tab.View.Formatted){return 0}
+    if($Tab.View.Anchor -eq $Tab.View.Focus -and $ui.InlineTyping.ContainsKey($Tab.Id)){return $ui.InlineTyping[$Tab.Id]}
+    $low=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus);$high=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
     $line=$Tab.Document.LineOf($low)
     if($Tab.Document.LineOf($high) -ne $line){return 0}
     $start=$Tab.Document.LineStart($line)
@@ -17545,8 +17735,8 @@ function Format-Selection([string]$Marker){
     $tab=$model.Active()
     $bit=if($Marker -eq '**'){1}elseif($Marker -eq '_'){2}else{4}
     if(Apply-InlineStyle $tab $bit){$ui.Focus='editor-area';return}
-    [int]$start=[Math]::Min($tab.Anchor,$tab.Focus)
-    [int]$end=[Math]::Max($tab.Anchor,$tab.Focus)
+    [int]$start=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
+    [int]$end=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
     if($start -eq $end){
         $ui.Focus='editor-area'
         $range=Get-WordRange $tab $start
@@ -17613,10 +17803,10 @@ function Format-Selection([string]$Marker){
         $model.Insert($replacement,$false)
         $model.Select($start,($start+$replacement.Length))
     }
-    $tab.Markdown=$true;$ui.Focus='editor-area'
+    $tab.Document.Markdown=$true;$ui.Focus='editor-area'
 }
 function Format-Lines([string]$Prefix,[bool]$Heading,[int]$Indent=0){
-    $tab=$model.Active();$start=[Math]::Min($tab.Anchor,$tab.Focus);$end=[Math]::Max($tab.Anchor,$tab.Focus)
+    $tab=$model.Active();$start=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$end=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
     # From the start of the first selected line to the end of the last, by the document's line index.
     $lineStart=$tab.Document.LineStart($tab.Document.LineOf($start))
     $lastLine=$tab.Document.LineOf($(if($end -gt $start){$end-1}else{$end}));$lineEnd=if($lastLine+1 -ge $tab.Document.LineCount()){$tab.Document.Length}else{$tab.Document.LineStart($lastLine+1)-1}
@@ -17651,7 +17841,7 @@ function Format-Lines([string]$Prefix,[bool]$Heading,[int]$Indent=0){
     }
     $text=[string]::Join("`n",$formatted)
     if($text -ceq $original){return}
-    $model.Select($lineStart,$lineEnd);$model.Insert($text,$false);$model.Select($lineStart,($lineStart+$text.Length));$tab.Markdown=$true;$ui.Focus='editor-area'
+    $model.Select($lineStart,$lineEnd);$model.Insert($text,$false);$model.Select($lineStart,($lineStart+$text.Length));$tab.Document.Markdown=$true;$ui.Focus='editor-area'
 }
 function Get-LinkAddress([string]$Value){
     $value=$Value.Trim()
@@ -17661,12 +17851,12 @@ function Get-LinkAddress([string]$Value){
     return $uri.AbsoluteUri
 }
 function Open-Find([bool]$Replace){
-    $ui.Find=$true;$state.Find.Open=$true;$ui.Replace=$Replace;$ui.Menu='';$tab=$model.Active();$selected=$tab.Slice([Math]::Min($tab.Anchor,$tab.Focus),[Math]::Abs($tab.Focus-$tab.Anchor))
-    if($selected -and -not $selected.Contains("`n")){$state.Find.Query=$selected}
+    $model.Active().View.Find.Open=$true;$model.Active().View.ReplaceOpen=$Replace;$ui.Menu='';$tab=$model.Active();$selected=$tab.Slice([Math]::Min($tab.View.Anchor,$tab.View.Focus),[Math]::Abs($tab.View.Focus-$tab.View.Anchor))
+    if($selected -and -not $selected.Contains("`n")){$model.Active().View.Find.Query=$selected}
     $model.Find();$model.SelectMatch(0);Focus-Input 'find-query-input'
 }
-function Input-Value([string]$Id){if($ui.ColorPicker -and $Id.StartsWith('picker-input-')){return $ui.ColorPicker.Inputs[$Id.Substring(13)]};switch($Id){'find-query-input'{$state.Find.Query};'replace-query-input'{$state.Find.Replacement};'dialog-input'{$ui.Modal.Value};'link-text-input'{$ui.Modal.LinkText};default{''}}}
-function Set-InputValue([string]$Id,[string]$Value){if($ui.ColorPicker -and $Id.StartsWith('picker-input-')){Set-ColorPickerText $Id.Substring(13) $Value;return};switch($Id){'find-query-input'{$state.Find.Query=$Value;$model.Find();$model.SelectMatch(0)};'replace-query-input'{$state.Find.Replacement=$Value};'dialog-input'{$ui.Modal.Value=$Value};'link-text-input'{$ui.Modal.LinkText=$Value}}}
+function Input-Value([string]$Id){if($ui.ColorPicker -and $Id.StartsWith('picker-input-')){return $ui.ColorPicker.Inputs[$Id.Substring(13)]};switch($Id){'find-query-input'{$model.Active().View.Find.Query};'replace-query-input'{$model.Active().View.Find.Replacement};'dialog-input'{$ui.Modal.Value};'link-text-input'{$ui.Modal.LinkText};default{''}}}
+function Set-InputValue([string]$Id,[string]$Value){if($ui.ColorPicker -and $Id.StartsWith('picker-input-')){Set-ColorPickerText $Id.Substring(13) $Value;return};switch($Id){'find-query-input'{$model.Active().View.Find.Query=$Value;$model.Find();$model.SelectMatch(0)};'replace-query-input'{$model.Active().View.Find.Replacement=$Value};'dialog-input'{$ui.Modal.Value=$Value};'link-text-input'{$ui.Modal.LinkText=$Value}}}
 function Focus-Input([string]$Id){$ui.Focus=$Id;$value=Input-Value $Id;$ui.InputAnchor=0;$ui.InputFocus=$value.Length}
 function Input-Adjacent([string]$Value,[int]$Position,[bool]$Backward){
     $previous=0
@@ -17680,13 +17870,13 @@ function Input-Adjacent([string]$Value,[int]$Position,[bool]$Backward){
 }
 function Input-Insert([string]$Text){$value=Input-Value $ui.Focus;$start=[Math]::Min($ui.InputAnchor,$ui.InputFocus);$end=[Math]::Max($ui.InputAnchor,$ui.InputFocus);Set-InputValue $ui.Focus ($value.Substring(0,$start)+$Text+$value.Substring($end));$ui.InputFocus=$start+$Text.Length;$ui.InputAnchor=$ui.InputFocus}
 
-# The editor gate. The text is a strip of lines; the gate shows whole lines from the top line ($tab.ScrollY, a line
+# The editor gate. The text is a strip of lines; the gate shows whole lines from the top line ($tab.View.ScrollY, a line
 # number) down until it is full, and only those lines are laid out and drawn. Scrolling advances the strip by whole
 # lines, so the heights of the lines above the gate never need computing, with or without word wrap.
 
 # Where each line of the tab's text starts, rebuilt only when the text changes.
 function Update-LineStarts([CodepadTab]$Tab){
-    $key="$($Tab.Id)|$($Tab.Revision)|$($Tab.Document.Length)"
+    $key="$($Tab.Id)|$($Tab.Document.Revision)|$($Tab.Document.Length)"
     if($key -eq $ui.LineStartsKey){return}
     $ui.LineStarts=$Tab.Document.LineStarts();$ui.LineStartsKey=$key
 }
@@ -17726,13 +17916,13 @@ function Get-SyntaxEntryState([int]$Line,[string]$Language){
 
 function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='',[string]$Language=''){
     if($null -eq $ui.LineLayouts){$ui.LineLayouts=[Collections.Generic.Dictionary[string,IntPtr]]::new();$ui.LineLayoutsUsed=[Collections.Generic.HashSet[string]]::new()}
-    $fontSize=[int]$settings.fontSize*96/72*([int]$settings.zoom/100)
+    $fontSize=[int]$settings.fontSize*96/72*([int]$model.Active().View.Zoom/100)
     $weight=if($settings.fontStyle.Contains('Bold')){700}else{400};$italic=$settings.fontStyle.Contains('Italic')
     $available=[Math]::Max(1,$ui.Width-32-12)
-    $key="$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($settings.wordWrap)|$($ui.RightToLeft)|$available|$Language|$SyntaxState|$PaletteKey|$Text"
+    $key="$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($model.Active().View.Wrap)|$($model.Active().View.RightToLeft)|$available|$Language|$SyntaxState|$PaletteKey|$Text"
     if(-not $ui.LineLayouts.ContainsKey($key)){
-        $layout=$graphics.Layout($Text,$settings.fontFamily,$fontSize,$available,[bool]$settings.wordWrap,$weight,$italic,($fontSize*1.45))
-        if($ui.RightToLeft){$graphics.ReadRightToLeft($layout)}
+        $layout=$graphics.Layout($Text,$settings.fontFamily,$fontSize,$available,[bool]$model.Active().View.Wrap,$weight,$italic,($fontSize*1.45))
+        if($model.Active().View.RightToLeft){$graphics.ReadRightToLeft($layout)}
         if($SyntaxState -ge 0){
             $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
             if($Language -eq 'c'){$null=[CodepadCLexer]::Scan($Text,$SyntaxState,$spans)}
@@ -17746,16 +17936,16 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
 }
 
 function Get-InlineLayout([string]$Source,[CodepadInlineLine]$Inline,[bool]$Table=$false){
-    $fontSize=[int]$settings.fontSize*96/72*([int]$settings.zoom/100)
+    $fontSize=[int]$settings.fontSize*96/72*([int]$model.Active().View.Zoom/100)
     $available=[Math]::Max(1,$ui.Width-44)
-    $key="inline|$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($settings.wordWrap)|$($ui.RightToLeft)|$available|$Table|$($Inline.Text.Length)|$($Inline.Text)|$Source"
+    $key="inline|$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($model.Active().View.Wrap)|$($model.Active().View.RightToLeft)|$available|$Table|$($Inline.Text.Length)|$($Inline.Text)|$Source"
     if(!$ui.LineLayouts.ContainsKey($key)){
         $baseBold=$settings.fontStyle.Contains('Bold');$baseItalic=$settings.fontStyle.Contains('Italic')
         $weight=if($baseBold){700}else{400}
         $fontFamily=if($Table){'Consolas'}else{$settings.fontFamily}
-        $layout=$graphics.Layout($Inline.Text,$fontFamily,$fontSize,$available,(!$Table -and $settings.wordWrap),$weight,$baseItalic,($fontSize*1.45))
+        $layout=$graphics.Layout($Inline.Text,$fontFamily,$fontSize,$available,(!$Table -and $model.Active().View.Wrap),$weight,$baseItalic,($fontSize*1.45))
         try{
-            if($ui.RightToLeft){$graphics.ReadRightToLeft($layout)}
+            if($model.Active().View.RightToLeft){$graphics.ReadRightToLeft($layout)}
             $start=0
             while($start -lt $Inline.Styles.Length){
                 $style=$Inline.Styles[$start];$end=$start+1
@@ -17792,14 +17982,14 @@ function Get-TableView([int]$Line,[CodepadTableRow]$Row){
 }
 
 function Move-TableCell([CodepadTab]$Tab,[bool]$Backward){
-    if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $false}
+    if(!$Tab.View.Formatted){return $false}
     Update-LineStarts $Tab
-    $line=$Tab.Document.LineOf($Tab.Focus)
+    $line=$Tab.Document.LineOf($Tab.View.Focus)
     $row=[CodepadTableRow]::Parse((Get-LineText $line))
     if(!$row){return $false}
     $view=Get-TableView $line $row
     if(!$view){return $false}
-    $offset=$Tab.Focus-$ui.LineStarts[$line]
+    $offset=$Tab.View.Focus-$ui.LineStarts[$line]
     $column=0
     while($column+2 -lt $row.Pipes.Length -and $offset -gt $row.Pipes[$column+1]){$column++}
     if($Backward){
@@ -17830,14 +18020,14 @@ function Move-TableCell([CodepadTab]$Tab,[bool]$Backward){
 }
 
 function Edit-TableStructure([CodepadTab]$Tab,[string]$Operation){
-    if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return}
+    if(!$Tab.View.Formatted){return}
     Update-LineStarts $Tab
-    $line=$Tab.Document.LineOf($Tab.Focus)
+    $line=$Tab.Document.LineOf($Tab.View.Focus)
     $row=[CodepadTableRow]::Parse((Get-LineText $line))
     if(!$row){return}
     $view=Get-TableView $line $row
     if(!$view){return}
-    $column=0;$offset=$Tab.Focus-$ui.LineStarts[$line]
+    $column=0;$offset=$Tab.View.Focus-$ui.LineStarts[$line]
     while($column+2 -lt $row.Pipes.Length -and $offset -gt $row.Pipes[$column+1]){$column++}
     if($Operation -eq 'remove-row' -and $line -le $view.FirstLine+1){return}
     if($Operation -eq 'remove-column' -and $row.Pipes.Length -le 2){return}
@@ -17886,13 +18076,13 @@ function Get-EditorGeometryLayout([string]$Text,[bool]$Formatted){
 }
 
 function Uses-Spelling([CodepadTab]$Tab){
-    return $settings.spellCheck -and [IO.Path]::GetExtension($Tab.Path) -in @('','.txt','.md','.markdown')
+    return $settings.spellCheck -and [IO.Path]::GetExtension($Tab.Document.Path) -in @('','.txt','.md','.markdown')
 }
 
 function Check-VisibleSpelling {
     if($ui.SpellingUnavailable -or $ui.Settings -or $ui.Minimized -or $ui.EntranceStatus -eq 'Animating' -or $null -eq $ui.GateLines){return}
     $tab=$model.Active()
-    if(!(Uses-Spelling $tab) -or $ui.LineStartsKey -ne "$($tab.Id)|$($tab.Revision)|$($tab.Document.Length)"){return}
+    if(!(Uses-Spelling $tab) -or $ui.LineStartsKey -ne "$($tab.Id)|$($tab.Document.Revision)|$($tab.Document.Length)"){return}
     if(![object]::ReferenceEquals($ui.SpellingGate,$ui.GateLines)){
         $ui.SpellingGate=$ui.GateLines;$ui.SpellingLine=0
     }
@@ -17917,13 +18107,13 @@ function Paint-Editor {
     Node 'editor-area' 0 80 $ui.Width $h ([FluentAction]::Editor) $null 'text'
     $available=[Math]::Max(1,$ui.Width-32-12);$view=$h-28
     Update-LineStarts $tab
-    $formatted=$tab.Markdown -and $ui.MarkdownFormattedTabs.Contains($tab.Id)
+    $formatted=$tab.Document.Markdown -and $tab.View.Formatted
     if($null -ne $ui.LineLayoutsUsed){$ui.LineLayoutsUsed.Clear()}
     $starts=$ui.LineStarts;$lineCount=$starts.Length
-    $caretLine=Get-LineIndex $tab.Focus
+    $caretLine=Get-LineIndex $tab.View.Focus
     if($ui.EnsureCaret){
         $caretText=Get-LineText $caretLine
-        $caretPosition=$tab.Focus-$starts[$caretLine]
+        $caretPosition=$tab.View.Focus-$starts[$caretLine]
         $caretLayout=Get-LineLayout $caretText
         if($formatted){
             $caretInline=[CodepadInlineLine]::Map($caretText)
@@ -17934,20 +18124,20 @@ function Paint-Editor {
         $caretLineHeight=$graphics.Metrics($caretLayout).Height
         # Above the gate: the caret line becomes the top. Below it: the top moves down until the caret line ends
         # inside the gate.
-        if($caretLine -lt [Math]::Floor($tab.ScrollY)){$tab.ScrollY=$caretLine}
+        if($caretLine -lt [Math]::Floor($tab.View.ScrollY)){$tab.View.ScrollY=$caretLine}
         else{
             $sum=0.0;$first=$caretLine
-            while($first -ge [Math]::Floor($tab.ScrollY)){$sum+=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $first) $formatted)).Height;if($sum -gt $view){break};$first--}
-            if($sum -gt $view){$tab.ScrollY=[Math]::Min($caretLine,$first+1)}
+            while($first -ge [Math]::Floor($tab.View.ScrollY)){$sum+=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $first) $formatted)).Height;if($sum -gt $view){break};$first--}
+            if($sum -gt $view){$tab.View.ScrollY=[Math]::Min($caretLine,$first+1)}
         }
-        if($settings.wordWrap -and [Math]::Floor($tab.ScrollY) -eq $caretLine){
-            $offset=($tab.ScrollY-$caretLine)*$caretLineHeight
+        if($model.Active().View.Wrap -and [Math]::Floor($tab.View.ScrollY) -eq $caretLine){
+            $offset=($tab.View.ScrollY-$caretLine)*$caretLineHeight
             $offset=[Math]::Clamp($offset,[Math]::Max(0,$caretAt.Y+$caretAt.Height-$view),$caretAt.Y)
-            $tab.ScrollY=$caretLine+$offset/[Math]::Max(1,$caretLineHeight)
+            $tab.View.ScrollY=$caretLine+$offset/[Math]::Max(1,$caretLineHeight)
         }
-        if(-not $settings.wordWrap){
-            if($caretAt.X -lt $tab.ScrollX){$tab.ScrollX=$caretAt.X};if($caretAt.X -gt $tab.ScrollX+$available-2){$tab.ScrollX=$caretAt.X-$available+2}
-        }else{$tab.ScrollX=0.0}
+        if(-not $model.Active().View.Wrap){
+            if($caretAt.X -lt $tab.View.ScrollX){$tab.View.ScrollX=$caretAt.X};if($caretAt.X -gt $tab.View.ScrollX+$available-2){$tab.View.ScrollX=$caretAt.X-$available+2}
+        }else{$tab.View.ScrollX=0.0}
         $ui.EnsureCaret=$false
     }
     # Find the earliest starting point that still fills the viewport with the end of the document.
@@ -17961,16 +18151,16 @@ function Paint-Editor {
     }
     $maxTop=$tailLine+[Math]::Max(0,($tailHeight+$lineHeight-$view)/[Math]::Max(1,$lineHeight))
     $ui.EditorMaxScrollY=$maxTop
-    $tab.ScrollY=[Math]::Clamp([double]$tab.ScrollY,0,$maxTop);$top=[int][Math]::Floor($tab.ScrollY)
+    $tab.View.ScrollY=[Math]::Clamp([double]$tab.View.ScrollY,0,$maxTop);$top=[int][Math]::Floor($tab.View.ScrollY)
     $topLayout=Get-EditorGeometryLayout (Get-LineText $top) $formatted
     $topHeight=$graphics.Metrics($topLayout).Height
     $rowHeight=$graphics.Caret($topLayout,0,$false).Height
     $ui.WheelStep=[Math]::Min(3,3*$rowHeight/[Math]::Max(1,$topHeight))
-    $ox=16-$tab.ScrollX;$y=94.0-($tab.ScrollY-$top)*$topHeight;$ui.EditorOrigin=@($ox,$y)
+    $ox=16-$tab.View.ScrollX;$y=94.0-($tab.View.ScrollY-$top)*$topHeight;$ui.EditorOrigin=@($ox,$y)
     $graphics.Clip(0,94,($ui.Width-12),[Math]::Max(1,$h-14))
-    $selStart=[Math]::Min($tab.Anchor,$tab.Focus);$selEnd=[Math]::Max($tab.Anchor,$tab.Focus)
+    $selStart=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$selEnd=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
     $foreground=Role-Color 'foreground';$selectionBack=Role-Color 'selectionBackground';$selectionFore=Color 'selection-text'
-    $extension=[IO.Path]::GetExtension($tab.Path)
+    $extension=[IO.Path]::GetExtension($tab.Document.Path)
     $language=''
     if($extension -in @('.c','.h')){$language='c'}
     elseif($extension -in @('.ps1','.psm1','.psd1')){$language='powershell'}
@@ -18016,7 +18206,7 @@ function Paint-Editor {
         $paintLayout=$layout
         if($language -and !$formatted){$paintLayout=Get-LineLayout $lineText (Get-SyntaxEntryState $line $language) $syntaxPalette $language}
         $graphics.DrawLayout($paintLayout,$ox,$y,$foreground)
-        if($ui.ShowControls){
+        if($model.Active().View.ShowControls){
             $controls=[Text.RegularExpressions.Regex]::Matches($tab.Slice($start,$end-$start),'[\p{Cf}\u001E\u001F]')
             foreach($control in $controls){
                 $controlPosition=$control.Index
@@ -18038,7 +18228,7 @@ function Paint-Editor {
             }
         }
         if($line -eq $caretLine -and $ui.Focus -eq 'editor-area' -and $ui.Focused -and $ui.Blink -and -not $ui.Modal -and -not $ui.Settings){
-            $position=$tab.Focus-$start
+            $position=$tab.View.Focus-$start
             if($inline){$position=$inline.VisibleAtSource[$position]}
             $caretAt=$graphics.Caret($layout,[uint32]$position,$false);$graphics.Fill(($ox+$caretAt.X),($y+$caretAt.Y),1,$caretAt.Height,(Role-Color 'cursor'),0)
         }
@@ -18056,7 +18246,7 @@ function Paint-Editor {
     # The scrollbar measures in lines: the thumb's share of the track is the gate's share of the lines.
     $ui.ScrollTrack=$null
     if($maxTop -gt 0){
-        $track=$h-6;$thumb=[Math]::Max(24,$track*($lineCount-$maxTop)/$lineCount);$ty=81+($track-$thumb)*$tab.ScrollY/$maxTop
+        $track=$h-6;$thumb=[Math]::Max(24,$track*($lineCount-$maxTop)/$lineCount);$ty=81+($track-$thumb)*$tab.View.ScrollY/$maxTop
         $ui.ScrollTrack=@(81.0,[double]$track,[double]$thumb,$maxTop)
         $thumbWidth=if($ui.Hover -eq 'editor-scrollbar' -or $ui.ScrollDrag){10}else{6}
         $graphics.Fill(($ui.Width-3-$thumbWidth),$ty,$thumbWidth,$thumb,(Color 'text-secondary'),3)
@@ -18118,7 +18308,7 @@ function Paint-Chrome {
         Node $id $x 5.2 $tw 34 ([FluentAction]::SwitchTab) $document.Id
         $graphics.Clip(($x+12),8,($tw-62),28);Label $document.Caption() ($x+12) 14 ($tw-62) (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'})) 12;$graphics.Unclip()
         $cx=$x+$tw-28
-        if($document.Modified){$graphics.Fill(($x+12),34,16,2,(Color 'accent-color'),1)}
+        if($document.Document.Dirty){$graphics.Fill(($x+12),34,16,2,(Color 'accent-color'),1)}
         Node ($id+'-close') $cx 12.2 20 20 ([FluentAction]::CloseSpecific) $document.Id
         if($ui.Hover -eq $id+'-close'){$graphics.Fill($cx,12.2,20,20,(Color 'bg-control-hover'),4)}
         Icon 'close' ($cx+4) 16 12 (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'}))
@@ -18142,7 +18332,7 @@ function Paint-Chrome {
     }
     if($settings.formatting){
         $fx=($w-386)/2
-        $headingLine=$tab.Document.LineOf($tab.Focus)
+        $headingLine=$tab.Document.LineOf($tab.View.Focus)
         $headingStart=$tab.Document.LineStart($headingLine)
         $headingEnd=if($headingLine+1 -lt $tab.Document.LineCount()){$tab.Document.LineStart($headingLine+1)-1}else{$tab.Length()}
         $headingLabel='P'
@@ -18166,12 +18356,12 @@ function Paint-Chrome {
         Button 'format-more' ($fx+212) 45 30 30 ([FluentAction]::ToggleMenu) '' '' 'formatMore';Label ([string][char]0xE712) ($fx+219) 52 20 (Color 'text-primary') 16 'Segoe Fluent Icons'
         Button 'format-table' ($fx+244) 45 34 30 ([FluentAction]::ToggleMenu) '' '' 'table'
         Label '▦' ($fx+251) 50 22 (Color 'text-primary') 17
-        $clearAction=if($tab.Anchor -ne $tab.Focus){[FluentAction]::ClearFormatting}else{[FluentAction]::None}
+        $clearAction=if($tab.View.Anchor -ne $tab.View.Focus){[FluentAction]::ClearFormatting}else{[FluentAction]::None}
         Button 'format-clear' ($fx+280) 45 30 30 $clearAction
         Label ([string][char]0xE75C) ($fx+287) 52 20 $(if($clearAction -eq [FluentAction]::None){Color 'text-disabled'}else{$inlineColor}) 16 'Segoe Fluent Icons'
         Button 'format-view' ($fx+312) 45 34 30 ([FluentAction]::ToggleMarkdownSource)
         Label '</>' ($fx+317) 51 25 $inlineColor 14 'Consolas'
-        if($ui.MarkdownFormattedTabs.Contains($tab.Id)){$graphics.Stroke(($fx+312),45,34,30,(Color 'accent-color'),4,1)}
+        if($tab.View.Formatted){$graphics.Stroke(($fx+312),45,34,30,(Color 'accent-color'),4,1)}
     }
     # One copy button, in the centre ribbon after the formatting buttons, or alone in the centre when formatting is off.
     $copyX=if($settings.formatting){($w-386)/2+350}else{($w-32)/2}
@@ -18182,7 +18372,7 @@ function Paint-Chrome {
         $y=$ui.Height-37;if(-not $settings.gradientEnabled){$graphics.Fill(0,$y,$w,37,(Surface-Color 'bg-statusbar'),0)}
         $status=$model.Status();$cursor="Ln $($status.Line), Col $($status.Column)";$count=if($status.Selected){"$($status.Selected) selected"}else{"$($status.Characters) characters"}
 
-        [CodepadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=$(if($tab.Markdown){'Markdown'}else{'Plain text'});Width=100;Action=[FluentAction]::None},@{Id='sb-zoom-level';Text=([string]$settings.zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Encoding;Width=74;Action=[FluentAction]::None})
+        [CodepadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=$(if($tab.Document.Markdown){'Markdown'}else{'Plain text'});Width=100;Action=[FluentAction]::None},@{Id='sb-zoom-level';Text=([string]$model.Active().View.Zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.Document.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Document.Encoding;Width=74;Action=[FluentAction]::None})
         # Each item is at least its base width and wide enough for its text at Windows' text size; the row ends 16 px
         # from the right edge.
         foreach($item in $items){$item.Width=[Math]::Max($item.Width,(Measure-LabelWidth $item.Text 12)+20)}
@@ -18200,22 +18390,22 @@ function Paint-Chrome {
     }
 }
 function Paint-Find {
-    if(-not $ui.Find){return}
-    $w=460.0;$x=$ui.Width-24-$w;$y=88.0;$h=if($ui.Replace){88}else{48}
+    if(-not $model.Active().View.Find.Open){return}
+    $w=460.0;$x=$ui.Width-24-$w;$y=88.0;$h=if($model.Active().View.ReplaceOpen){88}else{48}
     $graphics.Fill($x,$y,$w,$h,(Surface-Color 'bg-flyout' 0.35),8);$graphics.Stroke($x,$y,$w,$h,(Color 'border-control'),8,1)
     Node 'find-replace-panel' $x $y $w $h ([FluentAction]::None)
 
-    $count=if(-not $state.Find.Query){'0 of 0'}elseif(-not $state.Find.Matches.Count){'No results'}else{"$($state.Find.Index+1) of $($state.Find.Matches.Count)"}
+    $count=if(-not $model.Active().View.Find.Query){'0 of 0'}elseif(-not $model.Active().View.Find.Matches.Count){'No results'}else{"$($model.Active().View.Find.Index+1) of $($model.Active().View.Find.Matches.Count)"}
     $counterWidth=[Math]::Clamp((Measure-LabelWidth $count 12)+6,62.0,110.0)
     $queryWidth=222-$counterWidth
-    InputBox 'find-query-input' $state.Find.Query ($x+10) ($y+9) $queryWidth 'Find' 28
+    InputBox 'find-query-input' $model.Active().View.Find.Query ($x+10) ($y+9) $queryWidth 'Find' 28
     Label $count ($x+16+$queryWidth) ($y+16) $counterWidth (Color 'text-secondary') 12
     $bx=$x+244
     foreach($button in [CodepadFindButton[]]@(@{Id='prev';Icon='arrowUp';Action=[FluentAction]::FindPrevious},@{Id='next';Icon='arrowDown';Action=[FluentAction]::FindNext},@{Id='case';Icon='caseSensitive';Action=[FluentAction]::FindCase},@{Id='wrap';Icon='wrapAround';Action=[FluentAction]::FindWrap},@{Id='replace';Icon='chevronDown';Action=[FluentAction]::ToggleReplace},@{Id='close';Icon='close';Action=[FluentAction]::CloseFind})){
-        if(($button.Action -eq [FluentAction]::FindCase -and $state.Find.MatchCase) -or ($button.Action -eq [FluentAction]::FindWrap -and $state.Find.Wrap)){$graphics.Fill($bx,($y+9),28,28,(Color 'bg-control-active'),4)}
+        if(($button.Action -eq [FluentAction]::FindCase -and $model.Active().View.Find.MatchCase) -or ($button.Action -eq [FluentAction]::FindWrap -and $model.Active().View.Find.Wrap)){$graphics.Fill($bx,($y+9),28,28,(Color 'bg-control-active'),4)}
         Button ('find-btn-'+$button.Id) $bx ($y+9) 28 28 $button.Action '' $button.Icon $null $false $false 14;$bx+=34
     }
-    if($ui.Replace){InputBox 'replace-query-input' $state.Find.Replacement ($x+10) ($y+47) 253 'Replace with' 28;Button 'btn-do-replace' ($x+269) ($y+47) 74 28 ([FluentAction]::DoReplace) 'Replace' '' $null $false $true;Button 'btn-do-replace-all' ($x+349) ($y+47) 100 28 ([FluentAction]::DoReplaceAll) 'Replace all' '' $null $false $true}
+    if($model.Active().View.ReplaceOpen){InputBox 'replace-query-input' $model.Active().View.Find.Replacement ($x+10) ($y+47) 253 'Replace with' 28;Button 'btn-do-replace' ($x+269) ($y+47) 74 28 ([FluentAction]::DoReplace) 'Replace' '' $null $false $true;Button 'btn-do-replace-all' ($x+349) ($y+47) 100 28 ([FluentAction]::DoReplaceAll) 'Replace all' '' $null $false $true}
 }
 function Menu-SelectionColor {
     if($ui.Theme -eq 'light'){return '#cce2fc'}
@@ -18270,11 +18460,11 @@ function Paint-EditorMenu {
     }
     $mainY=[Math]::Clamp($ui.ContextY,4,($ui.Height-$mainHeight-4))
     $rowHeight=28.0
-    $selected=$tab.Anchor -ne $tab.Focus
+    $selected=$tab.View.Anchor -ne $tab.View.Focus
     [CodepadMenuRow[]]$mainRows=@(
         @{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z';Disabled=$tab.Document.JournalPosition -eq 0},
         @{Text='Redo';Action=[FluentAction]::Redo;Shortcut='Ctrl+Y';Disabled=$tab.Document.JournalPosition -eq $tab.Document.Journal.Count},
-        @{Text='Insert Markdown table';Action=[FluentAction]::InsertTable;Disabled=!$tab.Markdown},
+        @{Text='Insert Markdown table';Action=[FluentAction]::InsertTable;Disabled=!$tab.Document.Markdown},
         @{Separator=$true},
         @{Text=$(if($opensLeft){'‹ Display and Unicode'}else{'Display and Unicode ›'});Action=[FluentAction]::ContextPage;Data=$(if($ui.ContextPage -eq 'edit'){'display'}else{'edit'})}
     )
@@ -18285,7 +18475,7 @@ function Paint-EditorMenu {
         @{Text='Copy';Glyph=[string][char]0xE8C8;Action=[FluentAction]::Copy;Disabled=!$selected},
         @{Text='Paste';Glyph=[string][char]0xE77F;Action=[FluentAction]::Paste;Disabled=[Win32Clipboard]::IsClipboardFormatAvailable(13) -eq 0},
         @{Text='Select all';Glyph=[string][char]0xE8B3;Action=[FluentAction]::SelectAll;Disabled=$tab.Length() -eq 0},
-        @{Text='Delete';Glyph=[string][char]0xE74D;Action=[FluentAction]::Delete;Disabled=!$selected -and $tab.Focus -eq $tab.Length()}
+        @{Text='Delete';Glyph=[string][char]0xE74D;Action=[FluentAction]::Delete;Disabled=!$selected -and $tab.View.Focus -eq $tab.Length()}
     )
     $toolWidth=($mainWidth-12)/$tools.Length
     for($i=0;$i -lt $tools.Length;$i++){
@@ -18308,8 +18498,8 @@ function Paint-EditorMenu {
     [CodepadMenuRow[]]$rows=switch($ui.ContextPage){
         'display' {
             [CodepadMenuRow[]]@(
-                @{Text='Right-to-left reading order';Action=[FluentAction]::ReadingDirection;Checked=$ui.RightToLeft},
-                @{Text='Show Unicode control characters';Action=[FluentAction]::ShowControls;Checked=$ui.ShowControls},
+                @{Text='Right-to-left reading order';Action=[FluentAction]::ReadingDirection;Checked=$model.Active().View.RightToLeft},
+                @{Text='Show Unicode control characters';Action=[FluentAction]::ShowControls;Checked=$model.Active().View.ShowControls},
                 @{Text='Insert Unicode control character ›';Action=[FluentAction]::ContextPage;Data='unicode'}
             )
         }
@@ -18346,6 +18536,15 @@ function Paint-EditorMenu {
 function Paint-Menus {
     if(!$ui.Menu){return}
     if($ui.Menu -eq 'context'){Paint-EditorMenu;return}
+    if($ui.Menu -eq 'tab'){
+        [CodepadMenuRow[]]$tabRows=@(
+            @{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab;Data=$ui.ContextTabId},
+            @{Text='Close tab';Action=[FluentAction]::CloseSpecific;Data=$ui.ContextTabId}
+        )
+        $tabX=[Math]::Clamp($ui.ContextX,4.0,[Math]::Max(4.0,$ui.Width-184))
+        Paint-MenuRows $tabRows $tabX $ui.ContextY 180 'flyout-tab'
+        return
+    }
     [CodepadHitNode]$anchor=$null
     foreach($node in $ui.NextHits){
         if($node.Action -eq [FluentAction]::ToggleMenu -and [string]$node.Data -eq $ui.Menu){
@@ -18362,9 +18561,9 @@ function Paint-Menus {
         $y=$menuTop
         $activeTab=$model.Active()
         $table=$null;$caretRow=$null;$caretLine=0
-        if($ui.MarkdownFormattedTabs.Contains($activeTab.Id)){
+        if($activeTab.View.Formatted){
             Update-LineStarts $activeTab
-            $caretLine=$activeTab.Document.LineOf($activeTab.Focus)
+            $caretLine=$activeTab.Document.LineOf($activeTab.View.Focus)
             $caretRow=[CodepadTableRow]::Parse((Get-LineText $caretLine))
             if($caretRow){$table=Get-TableView $caretLine $caretRow}
         }
@@ -18415,9 +18614,9 @@ function Paint-Menus {
             if(!$recentList.Count){$recentList.Add([CodepadMenuRow]@{Text='No recent files';Disabled=$true})}
             $recentRow=[CodepadMenuRow]@{Text='Recent';Action=[FluentAction]::Submenu;Data='recent';Submenu='recent';Disabled=!$settings.recentFilesEnabled}
             $recentRow.Rows=$recentList.ToArray()
-            [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit})}
-        'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.Anchor -eq $currentTab.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
-        'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$settings.wordWrap},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Markdown';Action=[FluentAction]::Submenu;Data='markdown';Submenu='markdown';Rows=@(@{Text='Preview Markdown';Action=[FluentAction]::ToggleMarkdownPreview})})}
+            [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit})}
+        'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.View.Anchor -eq $currentTab.View.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
+        'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Markdown';Action=[FluentAction]::Submenu;Data='markdown';Submenu='markdown';Rows=@(@{Text='Preview Markdown';Action=[FluentAction]::ToggleMarkdownPreview})})}
         'headings'{[CodepadMenuRow[]]@(
             @{Text='Title';Shortcut='H1';FontSize=24;Action=[FluentAction]::FormatHeading;Data='# '},
             @{Text='Subtitle';Shortcut='H2';FontSize=21;Action=[FluentAction]::FormatHeading;Data='## '},
@@ -18429,8 +18628,8 @@ function Paint-Menus {
         )}
         'lists'{
             $activeTab=$model.Active()
-            $firstSelected=[Math]::Min($activeTab.Anchor,$activeTab.Focus)
-            $lastSelected=[Math]::Max($activeTab.Anchor,$activeTab.Focus)
+            $firstSelected=[Math]::Min($activeTab.View.Anchor,$activeTab.View.Focus)
+            $lastSelected=[Math]::Max($activeTab.View.Anchor,$activeTab.View.Focus)
             $firstLine=$activeTab.Document.LineStart($activeTab.Document.LineOf($firstSelected))
             $lastLineIndex=$activeTab.Document.LineOf([Math]::Max($firstSelected,$lastSelected-1))
             $endOfLines=if($lastLineIndex+1 -lt $activeTab.Document.LineCount()){$activeTab.Document.LineStart($lastLineIndex+1)-1}else{$activeTab.Length()}
@@ -18448,7 +18647,7 @@ function Paint-Menus {
         }
         'formatMore'{
             $formatTab=$model.Active()
-            $selectionEmpty=$formatTab.Anchor -eq $formatTab.Focus
+            $selectionEmpty=$formatTab.View.Anchor -eq $formatTab.View.Focus
             [CodepadMenuRow[]]@(
                 @{Text='Bold';Action=[FluentAction]::FormatBold;Shortcut='Ctrl+B'},
                 @{Text='Italic';Action=[FluentAction]::FormatItalic;Shortcut='Ctrl+I'},
@@ -18750,7 +18949,7 @@ function Paint-Tooltip {
     $text=switch($ui.Hover){
         'format-clear'{'Clear formatting'}
         'format-table'{'Insert table'}
-        'format-view'{if($ui.MarkdownFormattedTabs.Contains($model.Active().Id)){'Show Markdown source'}else{'Show formatted text'}}
+        'format-view'{if($model.Active().View.Formatted){'Show Markdown source'}else{'Show formatted text'}}
         'btn-copy-document'{if($settings.copyAsFile){'Copy whole document as .txt file'}else{'Copy whole document'}}
         default{''}
     }
@@ -18834,7 +19033,7 @@ function Step-DragScroll([datetime]$Instant){
     $past=if($ui.DragY -lt $edgeTop){$ui.DragY-$edgeTop}elseif($ui.DragY -gt $edgeBottom){$ui.DragY-$edgeBottom}else{0.0}
     $stepSeconds=[Math]::Min(0.1,($Instant-$ui.DragTick).TotalSeconds);$ui.DragTick=$Instant
     if($past -eq 0){return}
-    $tab=$model.Active();$tab.ScrollY=[Math]::Clamp($tab.ScrollY+[Math]::Sign($past)*(4+[Math]::Abs($past)*0.36)*$stepSeconds*$ui.WheelStep/3,0.0,$ui.EditorMaxScrollY)
+    $tab=$model.Active();$tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+[Math]::Sign($past)*(4+[Math]::Abs($past)*0.36)*$stepSeconds*$ui.WheelStep/3,0.0,$ui.EditorMaxScrollY)
     Editor-Hit $ui.DragX ([Math]::Clamp($ui.DragY,$edgeTop+1,$edgeBottom-1)) $true
     $ui.EnsureCaret=$false
 }
@@ -18842,14 +19041,14 @@ function Step-DragScroll([datetime]$Instant){
 # A point in the editor to a text position, through the line of the last frame's gate under it (the last line when
 # the point is below them all).
 function Move-InlineCaret([CodepadTab]$Tab,[bool]$Backward,[bool]$Extend){
-    if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $false}
-    $line=$Tab.Document.LineOf($Tab.Focus)
+    if(!$Tab.View.Formatted){return $false}
+    $line=$Tab.Document.LineOf($Tab.View.Focus)
     $start=$Tab.Document.LineStart($line)
     $end=$Tab.Length()
     if($line+1 -lt $Tab.Document.LineCount()){$end=$Tab.Document.LineStart($line+1)-1}
     $inline=[CodepadInlineLine]::Map($Tab.Slice($start,$end-$start))
     if($inline.Text.Length -eq $end-$start){return $false}
-    $position=$inline.VisibleAtSource[$Tab.Focus-$start]
+    $position=$inline.VisibleAtSource[$Tab.View.Focus-$start]
     $bounds=[Globalization.StringInfo]::ParseCombiningCharacters($inline.Text)
     $destination=-1
     if($Backward){
@@ -18867,13 +19066,13 @@ function Move-InlineCaret([CodepadTab]$Tab,[bool]$Backward,[bool]$Extend){
             $target=$end+1
         }
     }else{$target=$start+$inline.SourceAtVisible[$destination]}
-    $anchor=if($Extend){$Tab.Anchor}else{$target}
+    $anchor=if($Extend){$Tab.View.Anchor}else{$target}
     $model.Select($anchor,$target)
     return $true
 }
 
 function Get-SelectedDisplayText([CodepadTab]$Tab,[int]$Start,[int]$Length){
-    if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $Tab.Slice($Start,$Length)}
+    if(!$Tab.View.Formatted){return $Tab.Slice($Start,$Length)}
     $end=$Start+$Length
     Update-LineStarts $Tab
     $firstLine=$Tab.Document.LineOf($Start)
@@ -18920,9 +19119,9 @@ function Write-InlineBlock([int]$Start,[string]$Source,[string]$Serialized){
 }
 
 function Edit-InlineText([CodepadTab]$Tab,[string]$Replacement,[int]$Direction){
-    if(!$ui.MarkdownFormattedTabs.Contains($Tab.Id)){return $false}
-    $from=[Math]::Min($Tab.Anchor,$Tab.Focus)
-    $to=[Math]::Max($Tab.Anchor,$Tab.Focus)
+    if(!$Tab.View.Formatted){return $false}
+    $from=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus)
+    $to=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
     $firstLine=$Tab.Document.LineOf($from)
     $lastLine=$Tab.Document.LineOf($to)
     Update-LineStarts $Tab
@@ -19002,7 +19201,7 @@ function Edit-InlineText([CodepadTab]$Tab,[string]$Replacement,[int]$Direction){
 }
 
 function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
-    $tab=$model.Active();$position=$tab.Focus
+    $tab=$model.Active();$position=$tab.View.Focus
     $null=$ui.InlineTyping.Remove($tab.Id)
     if($null -ne $ui.GateLines -and $ui.GateLines.Count){
         [CodepadGateLine]$under=$ui.GateLines[$ui.GateLines.Count-1]
@@ -19012,7 +19211,7 @@ function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
         if($under.Inline){$offset=$under.Inline.SourceAtVisible[[Math]::Min($offset,$under.Inline.Text.Length)]}
         $position=$under.Start+$offset
     }
-    $anchor=if($Extend){$tab.Anchor}else{$position};$model.Select($anchor,$position);$ui.Focus='editor-area';Invalidate $true
+    $anchor=if($Extend){$tab.View.Anchor}else{$position};$model.Select($anchor,$position);$ui.Focus='editor-area';Invalidate $true
 }
 function Key-Input([CodepadWindowEvent]$Event){
     $key=[int]$Event.W;$ctrl=$Event.Ctrl;$shift=$Event.Shift
@@ -19032,8 +19231,8 @@ function Key-Input([CodepadWindowEvent]$Event){
         $tab=$model.Active()
         $x=16.0;$y=94.0
         foreach($visibleLine in $ui.GateLines){
-            if($tab.Focus -ge $visibleLine.Start -and $tab.Focus -le $visibleLine.Start+$visibleLine.Length){
-                $position=$tab.Focus-$visibleLine.Start
+            if($tab.View.Focus -ge $visibleLine.Start -and $tab.View.Focus -le $visibleLine.Start+$visibleLine.Length){
+                $position=$tab.View.Focus-$visibleLine.Start
                 if($visibleLine.Inline){$position=$visibleLine.Inline.VisibleAtSource[$position]}
                 $caret=$graphics.Caret($visibleLine.Layout,[uint32]$position,$false)
                 $x=$ui.EditorOrigin[0]+$caret.X;$y=$visibleLine.Top+$caret.Y+$caret.Height
@@ -19070,7 +19269,7 @@ function Key-Input([CodepadWindowEvent]$Event){
         }
         return
     }
-    if($key -eq 27){if($ui.Dropdown){$ui.Dropdown=$null}elseif($ui.ColorPicker){$ui.ColorPicker=$null;$ui.Focus='settings';Persist}elseif($ui.Modal){$ui.Modal=$null;$ui.Focus='editor-area'}elseif($ui.Menu){$ui.Menu='';$ui.Submenu=''}elseif($ui.Find){$ui.Find=$false;$state.Find.Open=$false;$ui.Focus='editor-area'}elseif($ui.Settings){$ui.Settings=$false;$ui.Focus='editor-area'};Invalidate;return}
+    if($key -eq 27){if($ui.Dropdown){$ui.Dropdown=$null}elseif($ui.ColorPicker){$ui.ColorPicker=$null;$ui.Focus='settings';Persist}elseif($ui.Modal){$ui.Modal=$null;$ui.Focus='editor-area'}elseif($ui.Menu){$ui.Menu='';$ui.Submenu=''}elseif($model.Active().View.Find.Open){$model.Active().View.Find.Open=$false;$ui.Focus='editor-area'}elseif($ui.Settings){$ui.Settings=$false;$ui.Focus='editor-area'};Invalidate;return}
     if($ui.ColorPicker -and $key -eq 9){$fields=@('picker-input-hex','picker-input-c0','picker-input-c1','picker-input-c2');$index=[array]::IndexOf($fields,$ui.Focus);$index=($index+$(if($shift){3}else{1}))%4;Focus-Input $fields[$index];Invalidate;return}
     if($ui.Focus -eq 'opacity-slider' -and $key -in @(37,39,36,35,33,34)){
         # The focused slider's setting: Home 0, End 100, arrows by 1, Page Up and Down by 10.
@@ -19096,7 +19295,7 @@ function Key-Input([CodepadWindowEvent]$Event){
         }elseif($key -in @(37,39,36,35)){
             $pos=switch($key){37{Input-Adjacent $value $ui.InputFocus $true};39{Input-Adjacent $value $ui.InputFocus $false};36{0};35{$value.Length}};$ui.InputFocus=$pos;if(-not $shift){$ui.InputAnchor=$pos}
         }elseif($key -eq 13){if($ui.Modal -and $ui.Modal.Link){$ui.ContextEnter=$true;Command ([FluentAction]::InsertLink)}elseif($ui.ColorPicker){if(-not $ui.ColorPicker.Invalid){$ui.ColorPicker=$null;$ui.Focus='settings';Persist}}elseif($ui.Focus -eq 'dialog-input'){$m=$ui.Modal;$ui.Modal=$null;$button=$null;foreach($candidate in $m.Buttons){if($candidate.Primary){$button=$candidate;break}};Command $button.Action $m.Value}elseif($shift){$model.SelectMatch(-1)}else{$model.SelectMatch(1)}}
-        elseif($key -eq 9){if($ui.Modal -and $ui.Modal.Link){Focus-Input $(if($ui.Focus -eq 'link-text-input'){'dialog-input'}else{'link-text-input'})}elseif($ui.Focus -eq 'find-query-input' -and $ui.Replace){Focus-Input 'replace-query-input'}else{$ui.Focus='editor-area'}}
+        elseif($key -eq 9){if($ui.Modal -and $ui.Modal.Link){Focus-Input $(if($ui.Focus -eq 'link-text-input'){'dialog-input'}else{'link-text-input'})}elseif($ui.Focus -eq 'find-query-input' -and $model.Active().View.ReplaceOpen){Focus-Input 'replace-query-input'}else{$ui.Focus='editor-area'}}
         Invalidate $true;return
     }
     if($ctrl){
@@ -19110,18 +19309,18 @@ function Key-Input([CodepadWindowEvent]$Event){
     $tab=$model.Active()
     switch($key){
         8{if(!(Edit-InlineText $tab '' -1)){$model.Delete($true)}};46{if(!(Edit-InlineText $tab '' 1)){$model.Delete($false)}}
-        37{if($ctrl -or (!$shift -and $tab.Anchor -ne $tab.Focus) -or !(Move-InlineCaret $tab $true $shift)){$model.Move('left',$shift,$ctrl)}}
-        39{if($ctrl -or (!$shift -and $tab.Anchor -ne $tab.Focus) -or !(Move-InlineCaret $tab $false $shift)){$model.Move('right',$shift,$ctrl)}}
+        37{if($ctrl -or (!$shift -and $tab.View.Anchor -ne $tab.View.Focus) -or !(Move-InlineCaret $tab $true $shift)){$model.Move('left',$shift,$ctrl)}}
+        39{if($ctrl -or (!$shift -and $tab.View.Anchor -ne $tab.View.Focus) -or !(Move-InlineCaret $tab $false $shift)){$model.Move('right',$shift,$ctrl)}}
         36{$model.Move('home',$shift,$ctrl)};35{$model.Move('end',$shift,$ctrl)}
         {$_ -in @(38,40,33,34)}{
             # Up and Down move a wrapped row within the line, then into the neighbouring line; Page Up and Down move
             # the caret and the gate by the gate's height in lines. Each lays out only the lines it touches.
             $tab=$model.Active();Update-LineStarts $tab;$starts=$ui.LineStarts
-            $line=Get-LineIndex $tab.Focus;$layout=Get-LineLayout (Get-LineText $line)
-            $caret=$graphics.Caret($layout,[uint32]($tab.Focus-$starts[$line]),$false);$position=$tab.Focus
+            $line=Get-LineIndex $tab.View.Focus;$layout=Get-LineLayout (Get-LineText $line)
+            $caret=$graphics.Caret($layout,[uint32]($tab.View.Focus-$starts[$line]),$false);$position=$tab.View.Focus
             if($key -in @(33,34)){
                 $step=[Math]::Max(1,$(if($null -ne $ui.GateLines){$ui.GateLines.Count}else{1})-1);if($key -eq 33){$step=-$step}
-                $target=[Math]::Clamp($line+$step,0,$starts.Length-1);$tab.ScrollY=[Math]::Clamp($tab.ScrollY+$step,0,$starts.Length-1)
+                $target=[Math]::Clamp($line+$step,0,$starts.Length-1);$tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+$step,0,$starts.Length-1)
                 $hit=$graphics.HitText((Get-LineLayout (Get-LineText $target)),$caret.X,1);$position=$starts[$target]+$hit.Position
             }else{
                 $rowY=$caret.Y+$caret.Height/2+$(if($key -eq 38){-$caret.Height}else{$caret.Height})
@@ -19129,7 +19328,7 @@ function Key-Input([CodepadWindowEvent]$Event){
                 elseif($key -eq 38 -and $line -gt 0){$above=Get-LineLayout (Get-LineText ($line-1));$hit=$graphics.HitText($above,$caret.X,($graphics.Metrics($above).Height-1));$position=$starts[$line-1]+$hit.Position}
                 elseif($key -eq 40 -and $line+1 -lt $starts.Length){$hit=$graphics.HitText((Get-LineLayout (Get-LineText ($line+1))),$caret.X,1);$position=$starts[$line+1]+$hit.Position}
             }
-            $model.Select($(if($shift){$tab.Anchor}else{$position}),$position)
+            $model.Select($(if($shift){$tab.View.Anchor}else{$position}),$position)
         }
     }
     # Only a key that edits or moves the caret brings the caret into view; Shift, Ctrl, Alt and the like only repaint.
@@ -19159,8 +19358,8 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
             Invalidate
         }elseif($ui.GestureSurface -eq 2 -and !$ui.Settings){
             $tab=$model.Active()
-            $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*([int]$settings.zoom/100.0)*1.45))
-            $tab.ScrollY=[Math]::Clamp($tab.ScrollY+$delta/$lineHeight,0.0,$ui.EditorMaxScrollY)
+            $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*([int]$model.Active().View.Zoom/100.0)*1.45))
+            $tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+$delta/$lineHeight,0.0,$ui.EditorMaxScrollY)
             $ui.EnsureCaret=$false
             Invalidate
         }
@@ -19171,11 +19370,11 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
         $ui.PinchDistance=0
         if(!$ui.Settings -and $y -ge $ui.EditorRect[1] -and $y -lt $ui.EditorRect[1]+$ui.EditorRect[3]){
             $ui.PinchDistance=$Event.GestureDistance
-            $ui.PinchZoom=[int]$settings.zoom
+            $ui.PinchZoom=[int]$model.Active().View.Zoom
         }
     }elseif($ui.PinchDistance -gt 0 -and $Event.GestureDistance -gt 0 -and !$ui.Settings){
         $zoom=[int][Math]::Round([Math]::Clamp($ui.PinchZoom*$Event.GestureDistance/$ui.PinchDistance,20.0,500.0))
-        if($zoom -ne $settings.zoom){$settings.zoom=$zoom;$ui.EnsureCaret=$false;Invalidate}
+        if($zoom -ne $model.Active().View.Zoom){$model.Active().View.Zoom=$zoom;$ui.EnsureCaret=$false;Invalidate}
         if($ending){$ui.PinchDistance=0;Persist}
     }
 }
@@ -19245,7 +19444,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         elseif($Event.Ctrl -and $Event.Shift){$settings.backgroundOpacity=[Math]::Clamp([int]$settings.backgroundOpacity+$(if($delta -gt 0){5}else{-5}),0,100);Persist;Invalidate}
         elseif($Event.Ctrl){Command $(if($delta -gt 0){[FluentAction]::ZoomIn}else{[FluentAction]::ZoomOut})}
         elseif($ui.Settings){$ui.SettingsScroll=[Math]::Clamp($ui.SettingsScroll-$delta/120*72,0,[Math]::Max(0,$ui.SettingsExtent-$ui.Height+40));Invalidate}
-        elseif(-not $ui.Modal){$tab=$model.Active();$tab.ScrollY=[Math]::Max(0,$tab.ScrollY-$delta/120*$ui.WheelStep);$ui.EnsureCaret=$false;Invalidate}
+        elseif(-not $ui.Modal){$tab=$model.Active();$tab.View.ScrollY=[Math]::Max(0,$tab.View.ScrollY-$delta/120*$ui.WheelStep);$ui.EnsureCaret=$false;Invalidate}
         $ui.ScrollSequence++;Invalidate;return
     }
     [CodepadHitNode]$hit=Hit $x $y;$id=if($hit){$hit.Id}else{''}
@@ -19259,9 +19458,14 @@ function Handle-Event([CodepadWindowEvent]$Event){
     if($msg -eq 0x204){return}
     if($msg -eq 0x205){
         if($hit -and $hit.Action -eq [FluentAction]::CycleIcon){Step-WindowIcon -1}
+        elseif($hit -and !$ui.Modal -and !$ui.Settings -and $hit.Action -in @([FluentAction]::SwitchTab,[FluentAction]::CloseSpecific)){
+            $ui.ContextTabId=[int]$hit.Data
+            $ui.ContextX=$x;$ui.ContextY=$y
+            $ui.Menu='tab';$ui.Submenu='';Invalidate
+        }
         elseif($hit -and $hit.Action -eq [FluentAction]::Editor -and !$ui.Modal -and !$ui.Settings){
             $tab=$model.Active()
-            if($tab.Anchor -eq $tab.Focus){Editor-Hit $x $y}else{$ui.Focus='editor-area'}
+            if($tab.View.Anchor -eq $tab.View.Focus){Editor-Hit $x $y}else{$ui.Focus='editor-area'}
             $ui.EnsureCaret=$false
             Open-EditorMenu $x $y
         }elseif($ui.Menu -eq 'context'){$ui.Menu='';Invalidate}
@@ -19304,7 +19508,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if($hit -and $hit.Action -in @([FluentAction]::PickerSpectrum,[FluentAction]::PickerValue)){$ui.ColorDrag=if($hit.Action -eq [FluentAction]::PickerSpectrum){'spectrum'}else{'value'};$window.Capture($true);Set-ColorPickerPoint $ui.ColorDrag $x $y;return}
         if($hit -and $hit.Action -eq [FluentAction]::Scrollbar -and $ui.ScrollTrack){
             $scrollTrack=$ui.ScrollTrack
-            $offset=if($ui.Settings){$ui.SettingsScroll}else{$model.Active().ScrollY}
+            $offset=if($ui.Settings){$ui.SettingsScroll}else{$model.Active().View.ScrollY}
             $thumbTop=$scrollTrack[0]+($scrollTrack[1]-$scrollTrack[2])*$offset/$scrollTrack[3]
             $ui.ScrollGrab=if($y -ge $thumbTop -and $y -lt $thumbTop+$scrollTrack[2]){$y-$thumbTop}else{$scrollTrack[2]/2}
             $ui.ScrollDrag=$true;$window.Capture($true);Set-ScrollFromPoint $y;return
@@ -19315,13 +19519,13 @@ function Handle-Event([CodepadWindowEvent]$Event){
             $tab=$model.Active()
             $clickTime=[DateTime]::UtcNow
             if($msg -eq 0x203){
-                $word=Get-WordRange $tab $tab.Focus
+                $word=Get-WordRange $tab $tab.View.Focus
                 $model.Select($word[0],$word[1])
                 $ui.WordClickTime=$clickTime;$ui.WordClickX=$px;$ui.WordClickY=$py
             }elseif(($clickTime-$ui.WordClickTime).TotalMilliseconds -le [CodepadWindow]::GetDoubleClickTime() -and
                 [Math]::Abs($px-$ui.WordClickX)*2 -le [CodepadWindow]::GetSystemMetrics(36) -and
                 [Math]::Abs($py-$ui.WordClickY)*2 -le [CodepadWindow]::GetSystemMetrics(37)){
-                $line=$tab.Document.LineOf($tab.Focus)
+                $line=$tab.Document.LineOf($tab.View.Focus)
                 $lineEnd=if($line+1 -lt $tab.Document.LineCount()){$tab.Document.LineStart($line+1)}else{$tab.Length()}
                 $model.Select($tab.Document.LineStart($line),$lineEnd)
                 $ui.WordClickTime=[DateTime]::MinValue
@@ -19375,7 +19579,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
     }
 }
 
-if($Path -and !$SeparateWindow){try{Remember-RecentFile $model.Active().Path}catch{}}
+if($Path -and !$SeparateWindow){try{Remember-RecentFile $model.Active().Document.Path}catch{}}
 Resolve-Theme
 try{
     $window=Invoke-Window.Windows -Width $Width -Height $Height -Title ([CodepadIdentity]::Name())
