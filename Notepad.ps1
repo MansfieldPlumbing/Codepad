@@ -422,11 +422,21 @@ class NotepadModel {
         return $saved
     }
 
+    [System.Runtime.InteropServices.LibraryImport('kernel32.dll')]
+    static [uint] GetACP() { throw 'native' }
+
     hidden static [Text.Encoding] FileEncoding([string]$Name, [bool]$Bom) {
         switch ($Name) {
             'UTF-16 LE' { return [Text.UnicodeEncoding]::new($false, $Bom, $true) }
             'UTF-16 BE' { return [Text.UnicodeEncoding]::new($true, $Bom, $true) }
-            default { return [Text.UTF8Encoding]::new($Bom, $true) }
+            default {
+                if($Name.StartsWith('Windows CP ')){
+                    $encoding=[Text.CodePagesEncodingProvider]::Instance.GetEncoding([int]$Name.Substring(11),[Text.EncoderFallback]::ExceptionFallback,[Text.DecoderFallback]::ExceptionFallback)
+                    if(!$encoding){throw 'This Windows code page is unavailable.'}
+                    return $encoding
+                }
+                return [Text.UTF8Encoding]::new($Bom,$true)
+            }
         }
         return $null
     }
@@ -448,7 +458,21 @@ class NotepadModel {
             $name = 'UTF-16 BE'; $offset = 2
         }
         $encoding = [NotepadModel]::FileEncoding($name, $false)
-        $text = $encoding.GetString($bytes, $offset, $bytes.Length - $offset)
+        [string]$text=''
+        try{$text=$encoding.GetString($bytes,$offset,$bytes.Length-$offset)}
+        catch [Text.DecoderFallbackException] {
+            if($offset -ne 0){throw 'The file contains invalid data for its byte-order mark.'}
+            $codePage=[NotepadModel]::GetACP()
+            if($codePage -eq 65001){throw 'This file is not valid UTF-8.'}
+            $name='Windows CP '+$codePage
+            $encoding=[NotepadModel]::FileEncoding($name,$false)
+            $text=$encoding.GetString($bytes)
+            $roundTrip=$encoding.GetBytes($text)
+            if($roundTrip.Length -ne $bytes.Length){throw 'The Windows code page cannot decode this file losslessly.'}
+            for($index=0;$index -lt $bytes.Length;$index++){
+                if($roundTrip[$index] -ne $bytes[$index]){throw 'The Windows code page cannot decode this file losslessly.'}
+            }
+        }
         $tab = $this.NewTab([IO.Path]::GetFileName($Path), $text, [IO.Path]::GetFullPath($Path), $Path.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
         $tab.Bom = $offset -ne 0
         $tab.Encoding = $name
@@ -2273,6 +2297,10 @@ class NotepadGraphics {
         $this.Guid('b859ee5a-d838-4b5b-a2e8-1adc7d93db48', 0)
         [NotepadGraphics]::Check([NotepadGraphics]::DWriteCreateFactory(0, $this.scratch, $out))
         $this.writeFactory = [Runtime.InteropServices.Marshal]::ReadIntPtr($out)
+        $this.CreateTarget($Hwnd,$Width,$Height,$Dpi)
+    }
+
+    hidden [void] CreateTarget([IntPtr]$Hwnd,[int]$Width,[int]$Height,[single]$Dpi) {
         # D2D1_RENDER_TARGET_PROPERTIES is 28 bytes. D2D1_HWND_RENDER_TARGET_PROPERTIES
         # is 24 bytes on x64: HWND, SIZE_U, present options, alignment padding.
         for ($i = 0; $i -lt 128; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
@@ -2330,13 +2358,37 @@ class NotepadGraphics {
         $this.Floats([single[]]@(([Convert]::ToInt32($hex.Substring(0, 2), 16) / 255.0), ([Convert]::ToInt32($hex.Substring(2, 2), 16) / 255.0), ([Convert]::ToInt32($hex.Substring(4, 2), 16) / 255.0), $Opacity))
         [NotepadGraphics]::Clear([NotepadGraphics]::Slot($this.target, 47), $this.target, $this.scratch)
     }
-    [void] End() {
-        [NotepadGraphics]::Check([NotepadGraphics]::EndDraw([NotepadGraphics]::Slot($this.target, 49), $this.target, [IntPtr]::Zero, [IntPtr]::Zero))
+    static [bool] TargetSucceeded([int]$Status) {
+        if($Status -eq -2003238900){return $false} # D2DERR_RECREATE_TARGET, 0x8899000C
+        [NotepadGraphics]::Check($Status)
+        return $true
     }
+
+    [bool]$TargetLost
+    [void] End() {
+        $this.TargetLost=![NotepadGraphics]::TargetSucceeded([NotepadGraphics]::EndDraw([NotepadGraphics]::Slot($this.target, 49), $this.target, [IntPtr]::Zero, [IntPtr]::Zero))
+    }
+
+    [void] RecreateTarget([IntPtr]$Hwnd,[int]$Width,[int]$Height,[single]$Dpi) {
+        # Drawing effects on DirectWrite layouts retain brushes from the old target.
+        foreach($layout in $this.layouts){[NotepadGraphics]::ReleaseCom($layout)}
+        $this.layouts.Clear()
+        foreach($bitmap in $this.bitmaps.Values){[NotepadGraphics]::ReleaseCom($bitmap)}
+        $this.bitmaps.Clear()
+        foreach($brush in $this.gradientBrushes.Values){[NotepadGraphics]::ReleaseCom($brush)}
+        $this.gradientBrushes.Clear()
+        foreach($brush in $this.brushes.Values){[NotepadGraphics]::ReleaseCom($brush)}
+        $this.brushes.Clear()
+        [NotepadGraphics]::ReleaseCom($this.target)
+        $this.target=[IntPtr]::Zero
+        $this.CreateTarget($Hwnd,$Width,$Height,$Dpi)
+    }
+
     [void] Resize([int]$Width, [int]$Height, [single]$Dpi) {
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 0, [Math]::Max(1, $Width))
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 4, [Math]::Max(1, $Height))
-        [NotepadGraphics]::Check([NotepadGraphics]::ResizeTarget([NotepadGraphics]::Slot($this.target, 58), $this.target, $this.scratch))
+        $this.TargetLost=![NotepadGraphics]::TargetSucceeded([NotepadGraphics]::ResizeTarget([NotepadGraphics]::Slot($this.target, 58), $this.target, $this.scratch))
+        if($this.TargetLost){return}
         [NotepadGraphics]::SetDpi([NotepadGraphics]::Slot($this.target, 51), $this.target, $Dpi, $Dpi)
     }
     [void] Fill([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color) { $this.Fill($X, $Y, $W, $H, $Color, 0) }
@@ -12695,6 +12747,7 @@ try{
         }
     }finally{$graphics.ReleaseLayout($inline)}
     $graphics.End()
+    if($graphics.TargetLost){throw 'Graphics smoke render target was lost.'}
     if($metrics.Lines -ne 2){throw 'Text line metrics mismatch'}
     if($hit.Position -ne 5){throw "Caret hit-test round-trip mismatch: $($hit.Position)"}
     if($selection.Count -lt 1){throw 'Missing selection rectangles'}
@@ -15588,6 +15641,11 @@ $store=[IO.Path]::Join([Environment]::GetFolderPath('LocalApplicationData'),'Not
 # Settings live in config.ini beside the program; the open tabs in session.bin in the user's application data.
 [NotepadSettings]$defaultSettings=$settings.Copy()
 [string]$configPath=[IO.Path]::Join($PSScriptRoot,'config.ini')
+[string]$userConfigPath=[IO.Path]::Join($store,'config.ini')
+[string]$configReadPath=$configPath
+if([IO.File]::Exists($userConfigPath) -and (![IO.File]::Exists($configPath) -or [IO.File]::GetLastWriteTimeUtc($userConfigPath) -gt [IO.File]::GetLastWriteTimeUtc($configPath))){
+    $configReadPath=$userConfigPath
+}
 $sessionPath=[IO.Path]::Join($store,'session.bin')
 $recentPath=[IO.Path]::Join($store,'recent.txt')
 # Where the window was left, beside the session.
@@ -15596,8 +15654,8 @@ $placementPath=[IO.Path]::Join($store,'window.bin')
 if(-not $NoSession -and -not $SeparateWindow -and [IO.Path]::Exists($placementPath)){
     try{$placementReader=[IO.BinaryReader]::new([IO.File]::OpenRead($placementPath));try{$placement=[NotepadPlacement]::Read($placementReader)}finally{$placementReader.Dispose()}}catch{}
 }
-if(-not $NoSession -and [IO.Path]::Exists($configPath)){
-    try{$configReader=[IO.StreamReader]::new($configPath);try{$settings.ReadIni($configReader)}finally{$configReader.Dispose()}}catch{}
+if(-not $NoSession -and [IO.Path]::Exists($configReadPath)){
+    try{$configReader=[IO.StreamReader]::new($configReadPath);try{$settings.ReadIni($configReader)}finally{$configReader.Dispose()}}catch{}
 }
 if($Backdrop){$settings.backdrop=$Backdrop};if($CornerStyle){$settings.cornerStyle=$CornerStyle}
 [NotepadModel]$model=Invoke-Model -Settings $settings
@@ -15617,7 +15675,13 @@ if($DetachedSession){
     if($state.Tabs.Count -ne 1){throw 'The detached tab payload is invalid.'}
 }
 if(-not $state.Tabs.Count){$null=$model.NewTab()}
-if($Path){$null=$model.Open($Path);if($state.Tabs[0].Document.Length -eq 0 -and $state.Tabs.Count -eq 2){$model.CloseTab($state.Tabs[0].Id)}}
+[string]$startupOpenError=''
+if($Path){
+    try{
+        $null=$model.Open($Path)
+        if($state.Tabs[0].Document.Length -eq 0 -and $state.Tabs.Count -eq 2){$model.CloseTab($state.Tabs[0].Id)}
+    }catch{$startupOpenError=$_.Exception.Message}
+}
 [NotepadWindow]$window=$null;[NotepadGraphics]$graphics=$null
 # A choice in a dropdown: the text shown and the setting value it stands for.
 class NotepadOption {
@@ -16401,6 +16465,8 @@ class NotepadUi {
     [bool]$ScrollDrag
     [double]$ScrollGrab
     [double]$EditorMaxScrollY
+    [string]$ClipboardError
+    [datetime]$ClipboardErrorUntil
     [double[]]$ScrollTrack
     # The editor's gate: where each line of the active text starts (rebuilt when LineStartsKey changes), each
     # line's layout keyed by its format and text with the keys used this frame, and the lines the last frame drew.
@@ -16652,6 +16718,16 @@ function Step-WindowIcon([int]$Step){
     }
     Persist;Invalidate
 }
+function Write-NotepadConfig([string]$Destination){
+    $temporary=$Destination+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+    try{
+        $writer=[IO.StreamWriter]::new($temporary,$false,[Text.UTF8Encoding]::new($false))
+        try{$settings.WriteIni($writer,$defaultSettings)}finally{$writer.Dispose()}
+        [IO.File]::Move($temporary,$Destination,$true)
+    }finally{
+        if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}
+    }
+}
 function Persist {
     if($NoSession -or $SeparateWindow -or $DetachedSession){return}
     if($window -and $window.Info().Alive){
@@ -16662,14 +16738,13 @@ function Persist {
         [IO.File]::Move($temporary,$placementPath,$true)
     }
     # Each file is written beside its destination and moved over it, so a reader never sees half a file.
-    $temporary=$configPath+'.tmp'
-    try{
-        $configWriter=[IO.StreamWriter]::new($temporary,$false,[Text.UTF8Encoding]::new($false))
-        try{$settings.WriteIni($configWriter,$defaultSettings)}finally{$configWriter.Dispose()}
-        [IO.File]::Move($temporary,$configPath,$true)
-        $ui.PersistError=''
-    }catch [UnauthorizedAccessException] {$ui.PersistError='config.ini cannot be written beside the program: '+$_.Exception.Message;$ui.Dirty=$true}
     $null=[IO.Directory]::CreateDirectory($store)
+    try{
+        try{Write-NotepadConfig $configPath}
+        catch [UnauthorizedAccessException]{Write-NotepadConfig $userConfigPath}
+        catch [IO.IOException]{Write-NotepadConfig $userConfigPath}
+        $ui.PersistError=''
+    }catch{$ui.PersistError='Settings could not be saved: '+$_.Exception.Message;$ui.Dirty=$true}
     $temporary=$sessionPath+'.tmp'
     $sessionWriter=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
     try{$model.WriteSession($sessionWriter,($settings.startupOption -eq 'continueSession'))}finally{$sessionWriter.Dispose()}
@@ -16733,6 +16808,19 @@ function Open-Modal([string]$Title,[string]$Message,[NotepadModalButton[]]$Butto
     $ui.Menu='';$ui.Dropdown=$null;$ui.Modal=[NotepadModal]@{Title=$Title;Message=$Message;Buttons=$Buttons;Input=$HasInput;Value=$Value}
     if($HasInput){$ui.Focus='dialog-input';$ui.InputAnchor=0;$ui.InputFocus=$Value.Length}else{$ui.Focus='modal'}
     Invalidate
+}
+function Report-ClipboardFailure {
+    $ui.ClipboardError='Clipboard unavailable. Try again.'
+    $ui.ClipboardErrorUntil=[DateTime]::UtcNow.AddSeconds(4)
+    Invalidate
+}
+function Copy-ClipboardText([string]$Text){
+    try{[Win32Clipboard]::WriteText($window.Handle(),$Text);return $true}
+    catch{Report-ClipboardFailure;return $false}
+}
+function Read-ClipboardText {
+    try{return [Win32Clipboard]::ReadText($window.Handle())}
+    catch{Report-ClipboardFailure;return ''}
 }
 function Show-PowerShell {
     Open-Modal 'PowerShell' '' @(@{Text='Run';Action=[FluentAction]::RunPowerShell;Primary=$true},@{Text='End session';Action=[FluentAction]::StopPowerShell},@{Text='Close';Action=[FluentAction]::Dismiss}) $true
@@ -16927,7 +17015,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::Undo){$model.Undo($false)}
         ([FluentAction]::Redo){$model.Undo($true)}
         ([FluentAction]::SelectAll){$model.Select(0,$tab.Document.Length)}
-        ([FluentAction]::Copy){$start=[Math]::Min($tab.Anchor,$tab.Focus);$length=[Math]::Abs($tab.Focus-$tab.Anchor);if($length){[Win32Clipboard]::WriteText($window.Handle(),(Get-SelectedDisplayText $tab $start $length))}}
+        ([FluentAction]::Copy){$start=[Math]::Min($tab.Anchor,$tab.Focus);$length=[Math]::Abs($tab.Focus-$tab.Anchor);if($length){$null=Copy-ClipboardText (Get-SelectedDisplayText $tab $start $length)}}
         ([FluentAction]::CopyDocument){try{if($settings.copyAsFile){[Win32Clipboard]::WriteFile($window.Handle(),$tab.Content(),$tab.Title)}else{[Win32Clipboard]::WriteText($window.Handle(),$tab.Content())}}catch{Open-Modal 'Copy document' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
         ([FluentAction]::EditColor){Open-CanvasColorPicker $Data -1}
         ([FluentAction]::EditAnsi){Open-CanvasColorPicker '' ([int]$Data)}
@@ -16967,8 +17055,8 @@ function Command([FluentAction]$Action,[object]$Data=$null){
             $model.Insert(('['+$linkText+']('+$destination+')'),$false)
             $tab.Markdown=$true;$ui.Modal=$null;$ui.Focus='editor-area'
         }
-        ([FluentAction]::Cut){$start=[Math]::Min($tab.Anchor,$tab.Focus);$length=[Math]::Abs($tab.Focus-$tab.Anchor);if($length){[Win32Clipboard]::WriteText($window.Handle(),(Get-SelectedDisplayText $tab $start $length));if(!(Edit-InlineText $tab '' 0)){$model.Insert('',$false)}}}
-        ([FluentAction]::Paste){$text=[Win32Clipboard]::ReadText($window.Handle());if($text.Length){if(!(Edit-InlineText $tab $text 0)){$model.Insert($text,$false)}}}
+        ([FluentAction]::Cut){$start=[Math]::Min($tab.Anchor,$tab.Focus);$length=[Math]::Abs($tab.Focus-$tab.Anchor);if($length -and (Copy-ClipboardText (Get-SelectedDisplayText $tab $start $length))){if(!(Edit-InlineText $tab '' 0)){$model.Insert('',$false)}}}
+        ([FluentAction]::Paste){$text=Read-ClipboardText;if($text.Length){if(!(Edit-InlineText $tab $text 0)){$model.Insert($text,$false)}}}
         ([FluentAction]::Delete){if(!(Edit-InlineText $tab '' 1)){$model.Delete($false)}}
         ([FluentAction]::TimeDate){$now=[DateTime]::Now;$model.Insert(($now.ToString('t')+' '+$now.ToString('M/d/yyyy',[Globalization.CultureInfo]::InvariantCulture)),$false)}
         ([FluentAction]::Find) {Open-Find $false}
@@ -17764,7 +17852,7 @@ function Paint-Chrome {
     $x=[Math]::Min($x+4,$right-36)
     Button 'btn-add-tab' $x 6 32 32 ([FluentAction]::NewTab) '' 'plus' $null $false $false 14
     Button 'btn-win-min' ([NotepadWindow]::CaptionButtonLeft($w,3)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 10
-    Button 'btn-win-max' ([NotepadWindow]::CaptionButtonLeft($w,2)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' 'maximize' $null $false $false 10
+    Button 'btn-win-max' ([NotepadWindow]::CaptionButtonLeft($w,2)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([NotepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 10
     Button 'btn-win-close' ([NotepadWindow]::CaptionButtonLeft($w,1)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 10
     if($paintChrome){$graphics.Fill(0,42,$w,38,(Surface-Hex $ribbonColor),0)}
     $mx=8.0
@@ -17814,14 +17902,21 @@ function Paint-Chrome {
     if($settings.showStatusBar){
         $y=$ui.Height-37;if(-not $settings.gradientEnabled){$graphics.Fill(0,$y,$w,37,(Surface-Color 'bg-statusbar'),0)}
         $status=$model.Status();$cursor="Ln $($status.Line), Col $($status.Column)";$count=if($status.Selected){"$($status.Selected) selected"}else{"$($status.Characters) characters"}
-        Label $cursor 26 ($y+6) 170 (Color 'text-secondary') 12
-        $graphics.Fill(126,($y+7),0.8,14,(Color 'border-subtle'),0);Label $count 137 ($y+6) 200 (Color 'text-secondary') 12
+
         [NotepadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=$(if($tab.Markdown){'Markdown'}else{'Plain text'});Width=100;Action=[FluentAction]::None},@{Id='sb-zoom-level';Text=([string]$settings.zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Encoding;Width=74;Action=[FluentAction]::None})
         # Each item is at least its base width and wide enough for its text at Windows' text size; the row ends 16 px
         # from the right edge.
         foreach($item in $items){$item.Width=[Math]::Max($item.Width,(Measure-LabelWidth $item.Text 12)+20)}
         $itemsWidth=0.0;foreach($item in $items){$itemsWidth+=$item.Width}
-        $sx=$w-16-$itemsWidth
+        $sx=[Math]::Max(16.0,$w-16-$itemsWidth)
+        if($sx -gt 38){
+            $leftWidth=$sx-26
+            $cursorWidth=[Math]::Min((Measure-LabelWidth $cursor 12)+8,$leftWidth*0.55)
+            Label $cursor 26 ($y+6) $cursorWidth (Color 'text-secondary') 12
+            $separatorX=26+$cursorWidth
+            $graphics.Fill($separatorX,($y+7),0.8,14,(Color 'border-subtle'),0)
+            Label $count ($separatorX+10) ($y+6) ([Math]::Max(1.0,$sx-$separatorX-14)) (Color 'text-secondary') 12
+        }
         foreach($item in $items){Node $item.Id $sx $y $item.Width 28 $item.Action;if($ui.Hover -eq $item.Id){$graphics.Fill($sx,$y,$item.Width,28,(Color 'bg-control-hover'),0)};Label $item.Text ($sx+10) ($y+6) ($item.Width-20) (Color 'text-secondary') 12;$sx+=$item.Width;$graphics.Fill($sx,($y+7),0.8,14,(Color 'border-subtle'),0)}
     }
 }
@@ -17830,9 +17925,12 @@ function Paint-Find {
     $w=460.0;$x=$ui.Width-24-$w;$y=88.0;$h=if($ui.Replace){88}else{48}
     $graphics.Fill($x,$y,$w,$h,(Surface-Color 'bg-flyout' 0.35),8);$graphics.Stroke($x,$y,$w,$h,(Color 'border-control'),8,1)
     Node 'find-replace-panel' $x $y $w $h ([FluentAction]::None)
-    InputBox 'find-query-input' $state.Find.Query ($x+10) ($y+9) 228 'Find' 28
+
     $count=if(-not $state.Find.Query){'0 of 0'}elseif(-not $state.Find.Matches.Count){'No results'}else{"$($state.Find.Index+1) of $($state.Find.Matches.Count)"}
-    Label $count ($x+174) ($y+16) 62 (Color 'text-secondary') 12
+    $counterWidth=[Math]::Clamp((Measure-LabelWidth $count 12)+6,62.0,110.0)
+    $queryWidth=222-$counterWidth
+    InputBox 'find-query-input' $state.Find.Query ($x+10) ($y+9) $queryWidth 'Find' 28
+    Label $count ($x+16+$queryWidth) ($y+16) $counterWidth (Color 'text-secondary') 12
     $bx=$x+244
     foreach($button in [NotepadFindButton[]]@(@{Id='prev';Icon='arrowUp';Action=[FluentAction]::FindPrevious},@{Id='next';Icon='arrowDown';Action=[FluentAction]::FindNext},@{Id='case';Icon='caseSensitive';Action=[FluentAction]::FindCase},@{Id='wrap';Icon='wrapAround';Action=[FluentAction]::FindWrap},@{Id='replace';Icon='chevronDown';Action=[FluentAction]::ToggleReplace},@{Id='close';Icon='close';Action=[FluentAction]::CloseFind})){
         if(($button.Action -eq [FluentAction]::FindCase -and $state.Find.MatchCase) -or ($button.Action -eq [FluentAction]::FindWrap -and $state.Find.Wrap)){$graphics.Fill($bx,($y+9),28,28,(Color 'bg-control-active'),4)}
@@ -18150,7 +18248,7 @@ function Paint-Settings {
     Node 'titlebar-drag' 0 0 $w 40 ([FluentAction]::Drag) $null 'default'
     Button 'settings-btn-back' 8 4 32 32 ([FluentAction]::Back) '' 'back';Paint-AppIcon 'settings-app-icon' 48 11 18;Label 'Notepad' 88 12 200 (Color 'text-primary') 12
     Button 'settings-win-min' ([NotepadWindow]::CaptionButtonLeft($w,3)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 10
-    Button 'settings-win-max' ([NotepadWindow]::CaptionButtonLeft($w,2)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' 'maximize' $null $false $false 10
+    Button 'settings-win-max' ([NotepadWindow]::CaptionButtonLeft($w,2)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([NotepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 10
     Button 'settings-win-close' ([NotepadWindow]::CaptionButtonLeft($w,1)) 0 ([NotepadWindow]::CaptionButtonWidth()) ([NotepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 10
     $col=[Math]::Min(650,$w-118);$left=($w-$col)/2;$right=$left
     $y=74-$ui.SettingsScroll
@@ -18400,6 +18498,18 @@ function Paint-TabDrag {
         return
     }
 }
+function Recover-RenderTarget {
+    $info=$window.Info()
+    $ui.TextCache.Clear()
+    if($ui.LineLayouts){$ui.LineLayouts.Clear()}
+    if($ui.LineLayoutsUsed){$ui.LineLayoutsUsed.Clear()}
+    $ui.EditorLayout=[IntPtr]::Zero
+    $ui.GateLines=$null
+    $ui.SpellingGate=$null
+    $graphics.RecreateTarget($window.Handle(),$info.Width,$info.Height,$info.Dpi)
+    Invalidate $true
+}
+
 function Paint {
     $ui.NextHits=[Collections.Generic.List[NotepadHitNode]]::new()
     $baseAlpha=1.0
@@ -18415,7 +18525,13 @@ function Paint {
     if($settings.gradientEnabled){$graphics.FourCorner(0,0,$ui.Width,$ui.Height,[string[]]@($settings.colors.topLeft,$settings.colors.topRight,$settings.colors.bottomLeft,$settings.colors.bottomRight),[single]$gradientAlpha)}
     if($ui.Settings){Paint-Settings}else{Paint-Editor;Paint-Chrome;Paint-Find;Paint-Menus}
     Paint-TabDrag;Paint-CanvasColorPicker;Paint-Dropdown;Paint-Tooltip;Paint-Modal
+    if($ui.ClipboardError){
+        $messageY=$ui.Height-75
+        $graphics.Fill(16,$messageY,280,32,(Color 'bg-flyout'),5)
+        Label $ui.ClipboardError 25 ($messageY+7) 262 (Color 'text-primary') 12
+    }
     $graphics.End()
+    if($graphics.TargetLost){Recover-RenderTarget;return}
     $ui.Generation++;$ui.Hits=$ui.NextHits;$ui.Dirty=$false
     Write-ApplicationDiagnostic
     if($ui.TextCache.Count -gt 1000){foreach($layout in $ui.TextCache.Values){$graphics.ReleaseLayout($layout)};$ui.TextCache.Clear()}
@@ -18678,11 +18794,15 @@ function Key-Input([NotepadWindowEvent]$Event){
     if($ui.Modal -and $ui.Focus -notin @('dialog-input','link-text-input')){
         if($key -eq 13){$button=$null;foreach($candidate in $ui.Modal.Buttons){if($candidate.Primary){$button=$candidate;break}};if(-not $button){$button=$ui.Modal.Buttons[0]};$ui.Modal=$null;Command $button.Action $button.Data};return
     }
+    if($ui.Focus -in @('find-query-input','replace-query-input')){
+        if($key -eq 114){Command $(if($shift){[FluentAction]::FindPrevious}else{[FluentAction]::FindNext});return}
+        if($ctrl -and $key -eq 72){Command ([FluentAction]::Replace);return}
+    }
     if($ui.Focus -in @('find-query-input','replace-query-input','dialog-input','link-text-input') -or ($ui.ColorPicker -and $ui.Focus.StartsWith('picker-input-'))){
         $value=Input-Value $ui.Focus
         if($ctrl -and $key -eq 65){$ui.InputAnchor=0;$ui.InputFocus=$value.Length}
-        elseif($ctrl -and $key -eq 86){Input-Insert ([Win32Clipboard]::ReadText($window.Handle()))}
-        elseif($ctrl -and $key -in @(67,88)){$start=[Math]::Min($ui.InputAnchor,$ui.InputFocus);$len=[Math]::Abs($ui.InputFocus-$ui.InputAnchor);[Win32Clipboard]::WriteText($window.Handle(),$value.Substring($start,$len));if($key -eq 88){Input-Insert ''}}
+        elseif($ctrl -and $key -eq 86){$text=Read-ClipboardText;if($text){Input-Insert $text}}
+        elseif($ctrl -and $key -in @(67,88)){$start=[Math]::Min($ui.InputAnchor,$ui.InputFocus);$len=[Math]::Abs($ui.InputFocus-$ui.InputAnchor);if($len -and (Copy-ClipboardText $value.Substring($start,$len)) -and $key -eq 88){Input-Insert ''}}
         elseif($key -in @(8,46)){
             if($ui.InputAnchor -eq $ui.InputFocus){$ui.InputAnchor=Input-Adjacent $value $ui.InputFocus ($key -eq 8)}
             Input-Insert ''
@@ -18763,7 +18883,8 @@ function Handle-Event([NotepadWindowEvent]$Event){
         $wasMinimized=$ui.Minimized;$ui.Minimized=$false
         if($info.Dpi -eq $ui.Dpi -and $info.Width -eq [int][Math]::Round($ui.Width*$ui.Dpi/96) -and $info.Height -eq [int][Math]::Round($ui.Height*$ui.Dpi/96)){if($wasMinimized){Invalidate};return}
         $ui.Dpi=$info.Dpi;$ui.Width=$info.Width*96/$info.Dpi;$ui.Height=$info.Height*96/$info.Dpi
-        $graphics.Resize($info.Width,$info.Height,$info.Dpi);Invalidate $true;return
+        $graphics.Resize($info.Width,$info.Height,$info.Dpi)
+        if($graphics.TargetLost){Recover-RenderTarget};Invalidate $true;return
     }
     if($Event.Kind -ne 'input'){return}
     $msg=$Event.Message
@@ -18937,6 +19058,7 @@ try{
     Apply-WindowIcon ($settings.windowIcon -ne 'default' -or $shortcutExists)
     if($animateEntrance){$ui.BackdropActive=$false}
     if($animateEntrance){$travel=[int]$(if($DetachedSession){64}else{0});$ui.Entrance=$window.BeginEntrance(($settings.entranceAnimation -eq 'slide'),$travel);$initialEntrance=$window.Entrance(0);$null=Entrance-Easing 0.5}
+    if($startupOpenError){Open-Modal 'Open file' $startupOpenError @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}
     # Paint the entire first frame before the HWND becomes visible.
     Paint
     # A hidden PowerShell host can override the first ShowWindow call through STARTUPINFO.
@@ -18964,6 +19086,7 @@ try{
         }
         if(($now-$ui.LastBlink).TotalMilliseconds -ge 530){$ui.Blink=-not $ui.Blink;$ui.LastBlink=$now;if($ui.Focus -in @('editor-area','find-query-input','replace-query-input','dialog-input','link-text-input')){Invalidate}}
         if($ui.Dirty -and -not $ui.Minimized -and $ui.Width -gt 0 -and $ui.Height -gt 0 -and $ui.EntranceStatus -ne 'Animating'){Paint}
+        if($ui.ClipboardError -and $now -ge $ui.ClipboardErrorUntil){$ui.ClipboardError='';Invalidate}
         Check-VisibleSpelling
         if(($now-$ui.LastSession).TotalSeconds -ge 2){Persist;$ui.LastSession=$now}
         if($RunSeconds -gt 0 -and ($now-$start).TotalSeconds -ge $RunSeconds){$ui.Running=$false}
