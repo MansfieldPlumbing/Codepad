@@ -406,8 +406,17 @@ class NotepadModel {
         # Write a sibling temporary file first, then replace the destination. A
         # failed write cannot mark a document clean or truncate the old contents.
         $temporary = [IO.Path]::Combine([IO.Path]::GetDirectoryName($fullPath), '.notepad-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-        $encoding = [NotepadModel]::FileEncoding($tab.Encoding, $tab.Bom)
-        try { [IO.File]::WriteAllText($temporary, $text, $encoding); [IO.File]::Move($temporary, $fullPath, $true) }
+        try {
+            if($tab.Encoding.StartsWith('Windows CP ')){
+                $codePage=[uint]::Parse($tab.Encoding.Substring(11))
+                $data=[NotepadModel]::EncodeWindows($text,$codePage)
+                if([NotepadModel]::DecodeWindows($data,$codePage) -cne $text){throw 'The document contains text that cannot be saved in its Windows code page.'}
+                [IO.File]::WriteAllBytes($temporary,$data)
+            }else{
+                [IO.File]::WriteAllText($temporary,$text,[NotepadModel]::FileEncoding($tab.Encoding,$tab.Bom))
+            }
+            [IO.File]::Move($temporary,$fullPath,$true)
+        }
         finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
         $tab.Path = $fullPath
         $tab.Title = [IO.Path]::GetFileName($fullPath)
@@ -425,18 +434,61 @@ class NotepadModel {
     [System.Runtime.InteropServices.LibraryImport('kernel32.dll')]
     static [uint] GetACP() { throw 'native' }
 
+    [System.Runtime.InteropServices.LibraryImport('kernel32.dll')]
+    static [int] MultiByteToWideChar([uint]$CodePage,[uint]$Flags,[IntPtr]$Bytes,[int]$ByteCount,[IntPtr]$Text,[int]$CharCount) { throw 'native' }
+
+    [System.Runtime.InteropServices.LibraryImport('kernel32.dll')]
+    static [int] WideCharToMultiByte([uint]$CodePage,[uint]$Flags,[IntPtr]$Text,[int]$CharCount,[IntPtr]$Bytes,[int]$ByteCount,[IntPtr]$DefaultChar,[IntPtr]$UsedDefaultChar) { throw 'native' }
+
+    hidden static [string] DecodeWindows([byte[]]$Bytes,[uint]$CodePage) {
+        if(!$Bytes.Length){return ''}
+        $input=[Runtime.InteropServices.Marshal]::AllocHGlobal($Bytes.Length)
+        $output=[IntPtr]::Zero
+        try{
+            [Runtime.InteropServices.Marshal]::Copy($Bytes,0,$input,$Bytes.Length)
+            # MB_ERR_INVALID_CHARS rejects malformed byte sequences.
+            $count=[NotepadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,[IntPtr]::Zero,0)
+            if($count -le 0){throw 'The file contains invalid data for this Windows code page.'}
+            $output=[Runtime.InteropServices.Marshal]::AllocHGlobal([IntPtr](2L*$count))
+            if([NotepadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,$output,$count) -ne $count){throw 'Windows could not decode the file.'}
+            return [Runtime.InteropServices.Marshal]::PtrToStringUni($output,$count)
+        }finally{
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($output)
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($input)
+        }
+    }
+
+    hidden static [byte[]] EncodeWindows([string]$Text,[uint]$CodePage) {
+        if(!$Text.Length){return [byte[]]::new(0)}
+        $input=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Text)
+        $output=[IntPtr]::Zero
+        $substituted=[IntPtr]::Zero
+        try{
+            # WC_NO_BEST_FIT_CHARS disables approximate mappings.
+            $count=[NotepadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,[IntPtr]::Zero,0,[IntPtr]::Zero,[IntPtr]::Zero)
+            if($count -le 0){throw 'Windows could not encode the document in its code page.'}
+            $output=[Runtime.InteropServices.Marshal]::AllocHGlobal($count)
+            $substituted=[Runtime.InteropServices.Marshal]::AllocHGlobal(4)
+            [Runtime.InteropServices.Marshal]::WriteInt32($substituted,0)
+            $written=[NotepadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,$output,$count,[IntPtr]::Zero,$substituted)
+            if($written -ne $count -or [Runtime.InteropServices.Marshal]::ReadInt32($substituted) -ne 0){
+                throw 'The document contains text that cannot be saved in its Windows code page.'
+            }
+            $bytes=[byte[]]::new($count)
+            [Runtime.InteropServices.Marshal]::Copy($output,$bytes,0,$count)
+            return $bytes
+        }finally{
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($substituted)
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($output)
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($input)
+        }
+    }
+
     hidden static [Text.Encoding] FileEncoding([string]$Name, [bool]$Bom) {
         switch ($Name) {
             'UTF-16 LE' { return [Text.UnicodeEncoding]::new($false, $Bom, $true) }
             'UTF-16 BE' { return [Text.UnicodeEncoding]::new($true, $Bom, $true) }
-            default {
-                if($Name.StartsWith('Windows CP ')){
-                    $encoding=[Text.CodePagesEncodingProvider]::Instance.GetEncoding([int]$Name.Substring(11),[Text.EncoderFallback]::ExceptionFallback,[Text.DecoderFallback]::ExceptionFallback)
-                    if(!$encoding){throw 'This Windows code page is unavailable.'}
-                    return $encoding
-                }
-                return [Text.UTF8Encoding]::new($Bom,$true)
-            }
+            default { return [Text.UTF8Encoding]::new($Bom, $true) }
         }
         return $null
     }
@@ -465,9 +517,8 @@ class NotepadModel {
             $codePage=[NotepadModel]::GetACP()
             if($codePage -eq 65001){throw 'This file is not valid UTF-8.'}
             $name='Windows CP '+$codePage
-            $encoding=[NotepadModel]::FileEncoding($name,$false)
-            $text=$encoding.GetString($bytes)
-            $roundTrip=$encoding.GetBytes($text)
+            $text=[NotepadModel]::DecodeWindows($bytes,$codePage)
+            $roundTrip=[NotepadModel]::EncodeWindows($text,$codePage)
             if($roundTrip.Length -ne $bytes.Length){throw 'The Windows code page cannot decode this file losslessly.'}
             for($index=0;$index -lt $bytes.Length;$index++){
                 if($roundTrip[$index] -ne $bytes[$index]){throw 'The Windows code page cannot decode this file losslessly.'}

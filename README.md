@@ -16,7 +16,7 @@ development. A verified executable release for this revision is still pending.
    design data inline in `Notepad.ps1`: a PSD1-compatible `data` block holding the original CSS, the
    generated HTML tree and the SVGs. Node and TypeScript were needed to port, not to run.
 3. **The native port.** A direct Win32 window and input loop, Direct2D drawing and DirectWrite text, a
-   QuickPS-derived native delegate binder, retained application state with stable view IDs and hit
+   source-verification native delegate binder, retained application state with stable view IDs and hit
    regions, and a piece-table document. Layout is mapped into explicit drawing routines; there is no CSS
    cascade engine.
 4. **Measured against its sources.** `-Compare` runs real Windows Notepad, the reference page and this
@@ -131,4 +131,5 @@ The [PSC integration roadmap](https://github.com/MansfieldPlumbing/PSC#integrati
 - `reference/notepad.ts`, `reference/notepad.design.ts`: the TypeScript extracted from it, with their
   compiled JavaScript, source maps, trace build and `design-intent.clixml`.
 - `reference/PORT-STUDY.md`: the initial study of the source.
-- `QuickPS-LICENSE`: attribution and license for the native binder.
+- `LICENSE`: Notepad MIT license.
+- `THIRD-PARTY-NOTICES.txt`: .NET NativeAOT redistribution notices.
