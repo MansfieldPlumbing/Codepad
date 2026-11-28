@@ -14133,7 +14133,19 @@ if ($VerifyNativeFeatures) {
         Click-Replay 'format-clear'
         $cleared=(Read-Replay).Session.Tabs[0].Text
         $replayChecks.Add([pscustomobject]@{Property='Clear formatting preserves selected text';Expected='strong';Observed=$cleared;Verdict=if($cleared -ceq 'strong'){'TRUE'}else{'FALSE'}})
-        Click-Replay 'format-table'
+        foreach($menu in 'headings','lists','more','table'){
+            Click-Replay "format-$menu"
+            $snapshot=Read-Replay
+            $anchor=$snapshot.Nodes | Where-Object Id -eq "format-$menu"
+            $prefix=if($menu -eq 'more'){'formatMore'}else{$menu}
+            $popup=$snapshot.Nodes | Where-Object Id -eq "flyout-$prefix-background"
+            $margin=if($menu -eq 'table'){4}else{8}
+            $expectedLeft=if($popup){[Math]::Clamp($anchor.Rect[0],[double]$margin,[Math]::Max([double]$margin,$snapshot.Width-$popup.Rect[2]-$margin))}else{-1}
+            $expectedTop=$anchor.Rect[1]+$anchor.Rect[3]+5
+            $holds=$popup -and $popup.Rect[0] -eq $expectedLeft -and $popup.Rect[1] -eq $expectedTop
+            $replayChecks.Add([pscustomobject]@{Property="Formatting flyout follows $menu button";Expected="$expectedLeft, $expectedTop";Observed=if($popup){$popup.Rect[0..1] -join ', '};Verdict=if($holds){'TRUE'}else{'FALSE'}})
+            if($menu -ne 'table'){Click-Replay "format-$menu"}
+        }
         Click-Replay 'flyout-table-cell-3-2'
         $tableText=(Read-Replay).Session.Tabs[0].Text
         $expectedTable=[string]::Join([string][char]10,[string[]]@('| Column 1 | Column 2 | Column 3 |','| --- | --- | --- |','|  |  |  |'))
@@ -16388,6 +16400,7 @@ class NotepadUi {
     # (top, length, thumb length, largest scroll offset), empty when there is no scrollbar.
     [bool]$ScrollDrag
     [double]$ScrollGrab
+    [double]$EditorMaxScrollY
     [double[]]$ScrollTrack
     # The editor's gate: where each line of the active text starts (rebuilt when LineStartsKey changes), each
     # line's layout keyed by its format and text with the keys used this frame, and the lines the last frame drew.
@@ -17581,6 +17594,7 @@ function Paint-Editor {
         $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $tailLine) $formatted)).Height
     }
     $maxTop=$tailLine+[Math]::Max(0,($tailHeight+$lineHeight-$view)/[Math]::Max(1,$lineHeight))
+    $ui.EditorMaxScrollY=$maxTop
     $tab.ScrollY=[Math]::Clamp([double]$tab.ScrollY,0,$maxTop);$top=[int][Math]::Floor($tab.ScrollY)
     $topLayout=Get-EditorGeometryLayout (Get-LineText $top) $formatted
     $topHeight=$graphics.Metrics($topLayout).Height
@@ -17953,10 +17967,22 @@ function Paint-EditorMenu {
     Paint-MenuRows $rows $sideX $sideY $sideWidth 'flyout-context-side' $rowHeight
 }
 function Paint-Menus {
+    if(!$ui.Menu){return}
+    if($ui.Menu -eq 'context'){Paint-EditorMenu;return}
+    [NotepadHitNode]$anchor=$null
+    foreach($node in $ui.NextHits){
+        if($node.Action -eq [FluentAction]::ToggleMenu -and [string]$node.Data -eq $ui.Menu){
+            $anchor=$node
+            break
+        }
+    }
+    if(!$anchor){return}
+    $menuGap=if($anchor.Id.StartsWith('format-')){5}else{8}
+    $menuTop=$anchor.Rect[1]+$anchor.Rect[3]+$menuGap
     if($ui.Menu -eq 'table'){
         $cardWidth=190.0;$cell=30.0;$step=34.0
-        $x=[Math]::Clamp(($ui.Width-386)/2+244,4.0,[Math]::Max(4.0,$ui.Width-$cardWidth-4))
-        $y=83.0
+        $x=[Math]::Clamp($anchor.Rect[0],4.0,[Math]::Max(4.0,$ui.Width-$cardWidth-4))
+        $y=$menuTop
         $activeTab=$model.Active()
         $table=$null;$caretRow=$null;$caretLine=0
         if($ui.MarkdownFormattedTabs.Contains($activeTab.Id)){
@@ -17998,8 +18024,6 @@ function Paint-Menus {
         }
         return
     }
-    if(-not $ui.Menu){return}
-    if($ui.Menu -eq 'context'){Paint-EditorMenu;return}
     [NotepadMenuRow[]]$rows=switch($ui.Menu){
         'file'{
             $recentList=[Collections.Generic.List[NotepadMenuRow]]::new()
@@ -18059,17 +18083,17 @@ function Paint-Menus {
             )
         }
     }
-    $x=switch($ui.Menu){'file'{8};'edit'{54};'view'{100};'headings'{($ui.Width-280)/2};'lists'{($ui.Width-280)/2+44};'formatMore'{($ui.Width-280)/2+212}}
-    $x=[Math]::Clamp([double]$x,8,[Math]::Max(8,$ui.Width-268))
+    $x=[Math]::Clamp($anchor.Rect[0],8.0,[Math]::Max(8.0,$ui.Width-268))
+
     $preferredHeight=[double]$(if($ui.Menu -eq 'headings'){38}else{28})
     $separatorHeight=0.0
     $optionCount=0
     foreach($menuRow in $rows){
         if($menuRow.Separator){$separatorHeight+=7}else{$optionCount++}
     }
-    $availableHeight=$ui.Height-92-$separatorHeight
+    $availableHeight=$ui.Height-$menuTop-12-$separatorHeight
     $menuRowHeight=[Math]::Max(22,[Math]::Min($preferredHeight,$availableHeight/[Math]::Max(1,$optionCount)))
-    Paint-MenuRows $rows $x 80 260 ('flyout-'+$ui.Menu) $menuRowHeight
+    Paint-MenuRows $rows $x $menuTop 260 ('flyout-'+$ui.Menu) $menuRowHeight
 }
 function Select-Control([string]$Id,[string]$Key,[NotepadOption[]]$Options,[double]$X,[double]$Y,[double]$W){
     $text=[string]$settings.Get($Key);foreach($option in $Options){if($option.Value -eq [string]$settings.Get($Key)){$text=$option.Text;break}}
@@ -18407,7 +18431,7 @@ function Step-DragScroll([datetime]$Instant){
     $past=if($ui.DragY -lt $edgeTop){$ui.DragY-$edgeTop}elseif($ui.DragY -gt $edgeBottom){$ui.DragY-$edgeBottom}else{0.0}
     $stepSeconds=[Math]::Min(0.1,($Instant-$ui.DragTick).TotalSeconds);$ui.DragTick=$Instant
     if($past -eq 0){return}
-    $tab=$model.Active();$tab.ScrollY=[Math]::Max(0,$tab.ScrollY+[Math]::Sign($past)*(4+[Math]::Abs($past)*0.36)*$stepSeconds*$ui.WheelStep/3)
+    $tab=$model.Active();$tab.ScrollY=[Math]::Clamp($tab.ScrollY+[Math]::Sign($past)*(4+[Math]::Abs($past)*0.36)*$stepSeconds*$ui.WheelStep/3,0.0,$ui.EditorMaxScrollY)
     Editor-Hit $ui.DragX ([Math]::Clamp($ui.DragY,$edgeTop+1,$edgeBottom-1)) $true
     $ui.EnsureCaret=$false
 }
