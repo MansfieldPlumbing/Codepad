@@ -13,6 +13,47 @@ param(
     [switch]$VerifyModel,[switch]$VerifyGraphics,[switch]$VerifyWindow,[switch]$InteractiveWindowVerification
 )
 
+class NotepadIdentity {
+    static [string] Name() { return 'Notepad' }
+    static [string] AppId() { return 'MansfieldPlumbing.Notepad' }
+    static [string] WindowClassPrefix() { return 'MansfieldPlumbing_Notepad_' }
+    static [string] DefaultIconColor() { return '#0090F1' }
+    static [string] Storage() {
+        return [IO.Path]::Join([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData),'MansfieldPlumbing','Notepad')
+    }
+    static [string] Shortcut() {
+        return [IO.Path]::Join([NotepadIdentity]::Storage(),'Notepad (custom icon).lnk')
+    }
+    static [void] Migrate([string]$Legacy,[string]$Destination) {
+        if(![IO.Directory]::Exists($Legacy)){return}
+        $null=[IO.Directory]::CreateDirectory($Destination)
+        foreach($name in [string[]]@('config.ini','session.bin','window.bin','recent.txt')){
+            $source=[IO.Path]::Join($Legacy,$name)
+            $target=[IO.Path]::Join($Destination,$name)
+            if(![IO.File]::Exists($source) -or [IO.File]::Exists($target)){continue}
+            $temporary=$target+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+            try{
+                [IO.File]::Copy($source,$temporary,$false)
+                [IO.File]::Move($temporary,$target,$false)
+            }catch [IO.IOException]{
+                if(![IO.File]::Exists($target)){throw}
+            }finally{
+                if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}
+            }
+        }
+    }
+    [System.Runtime.InteropServices.LibraryImport('kernel32.dll')]
+    static [int] GetUserDefaultLocaleName([IntPtr]$Buffer,[int]$Length) { throw 'native' }
+    static [string] UserLocale() {
+        $buffer=[Runtime.InteropServices.Marshal]::AllocHGlobal(170)
+        try{
+            $length=[NotepadIdentity]::GetUserDefaultLocaleName($buffer,85)
+            if($length -le 1){return ''}
+            return [Runtime.InteropServices.Marshal]::PtrToStringUni($buffer,$length-1)
+        }finally{[Runtime.InteropServices.Marshal]::FreeHGlobal($buffer)}
+    }
+}
+
 # Folded from src\Model.ps1
 # The editor model. A document's text, selection and history; the find state; the open documents.
 class NotepadTab {
@@ -343,7 +384,7 @@ class NotepadModel {
         }
         $find.Matches = $positions.ToArray()
         if ($positions.Count) {
-            $find.Index = 0
+            if($find.Wrap){$find.Index=0}
             for ($i = 0; $i -lt $positions.Count; $i++) { if ($positions[$i].Start -ge [Math]::Min($tab.Anchor, $tab.Focus)) { $find.Index = $i; break } }
         }
     }
@@ -355,6 +396,10 @@ class NotepadModel {
         if ($find.Stale -or $find.DocumentId -ne $tab.Id -or $find.Revision -ne $tab.Revision -or -not $find.Matches.Count) { $this.Find() }
         if (-not $find.Matches.Count) { return }
         $next = $find.Index + $Step
+        if($find.Index -lt 0 -and !$find.Wrap){
+            if($Step -ge 0){return}
+            $next=$find.Matches.Count-1
+        }
         if ($find.Wrap) { $next = ($next + $find.Matches.Count) % $find.Matches.Count }
         elseif ($next -lt 0 -or $next -ge $find.Matches.Count) { return }
         $find.Index = $next
@@ -390,6 +435,7 @@ class NotepadModel {
             $this.RefreshFind()
         }
         else {
+            if($find.Index -lt 0){return}
             $m = $find.Matches[$find.Index]
             $this.Select($m.Start, $m.End)
             $this.Insert($find.Replacement)
@@ -1486,10 +1532,10 @@ class NotepadWindow {
         $this.procedureScratch = [Runtime.InteropServices.Marshal]::AllocHGlobal(64)
         # The app thread is per-monitor aware too, so window sizes and DPI read from it are physical pixels.
         $this.previousDpi = [NotepadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
-        $appId = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('MansfieldPlumbing.NotepadPS1')
+        $appId = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([NotepadIdentity]::AppId())
         try { $null = [NotepadWindow]::SetCurrentProcessExplicitAppUserModelID($appId) } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($appId) }
         $this.hmodule = [NotepadWindow]::GetModuleHandleW([IntPtr]::Zero)
-        $this.classPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('NotepadPS_' + [Guid]::NewGuid().ToString('N'))
+        $this.classPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([NotepadIdentity]::WindowClassPrefix() + [Guid]::NewGuid().ToString('N'))
         $this.requestedWidth = $Width; $this.requestedHeight = $Height; $this.requestedTitle = $Title
         $this.sourceMode = [IO.Path]::GetFileNameWithoutExtension([Environment]::ProcessPath) -eq 'pwsh'
         if ($this.sourceMode) { $this.CreateNativeWindow(); return }
@@ -1581,7 +1627,7 @@ class NotepadWindow {
         if ($target -eq [IntPtr]::Zero -or $target -eq $this.hwnd) { return $drop }
         if ([NotepadWindow]::GetClassNameW($target,$this.scratch,128) -le 0) { return $drop }
         $class = [Runtime.InteropServices.Marshal]::PtrToStringUni($this.scratch)
-        if (!$class.StartsWith('NotepadPS_',[StringComparison]::Ordinal)) { return $drop }
+        if (!$class.StartsWith([NotepadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)) { return $drop }
         if ([NotepadWindow]::ScreenToClient($target,$point) -eq 0) { return $drop }
         $dpi = [Math]::Max(96,[int][NotepadWindow]::GetDpiForWindow($target))
         $clientY = [Runtime.InteropServices.Marshal]::ReadInt32($point,4) * 96.0 / $dpi
@@ -1860,7 +1906,7 @@ class Win32Clipboard {
 
     # A file holding Text, named for Title, as a file list: a durable UTF-8 snapshot the clipboard points at.
     static [void] WriteFile([IntPtr]$Owner, [string]$Text, [string]$Title) {
-        [string]$folder = [IO.Path]::Join([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData), 'NotepadPS1', 'Clipboard', [guid]::NewGuid().ToString('N'))
+        [string]$folder = [IO.Path]::Join([NotepadIdentity]::Storage(),'Clipboard',[guid]::NewGuid().ToString('N'))
         $null = [IO.Directory]::CreateDirectory($folder)
         [string]$name = [IO.Path]::GetFileNameWithoutExtension($Title)
         foreach ($invalid in [IO.Path]::GetInvalidFileNameChars()) { $name = $name.Replace($invalid, [char]'_') }
@@ -1959,7 +2005,7 @@ class Win32FileDialog {
 
 function Invoke-Window.Windows {
 [CmdletBinding()]
-param([int]$Width=1280,[int]$Height=720,[string]$Title='Notepad — PowerShell')
+param([int]$Width=1280,[int]$Height=720,[string]$Title)
 if($MyInvocation.InvocationName -eq '.'){throw 'Invoke Window.Windows.ps1 with &.'}
 [NotepadWindow]::new($Width, $Height, $Title)
 }
@@ -2418,6 +2464,20 @@ class NotepadGraphics {
     [bool]$TargetLost
     [void] End() {
         $this.TargetLost=![NotepadGraphics]::TargetSucceeded([NotepadGraphics]::EndDraw([NotepadGraphics]::Slot($this.target, 49), $this.target, [IntPtr]::Zero, [IntPtr]::Zero))
+        if($this.TargetLost){return}
+        # Drop cache references after submission; layouts retain brushes used for drawing effects.
+        if($this.brushes.Count -gt 256){
+            foreach($brush in $this.brushes.Values){[NotepadGraphics]::ReleaseCom($brush)}
+            $this.brushes.Clear()
+        }
+        if($this.bitmaps.Count -gt 64){
+            foreach($bitmap in $this.bitmaps.Values){[NotepadGraphics]::ReleaseCom($bitmap)}
+            $this.bitmaps.Clear()
+        }
+        if($this.gradientBrushes.Count -gt 64){
+            foreach($brush in $this.gradientBrushes.Values){[NotepadGraphics]::ReleaseCom($brush)}
+            $this.gradientBrushes.Clear()
+        }
     }
 
     [void] RecreateTarget([IntPtr]$Hwnd,[int]$Width,[int]$Height,[single]$Dpi) {
@@ -12931,7 +12991,7 @@ try{
                 if($candidate -ne [IntPtr]::Zero){
                     $length=$getClassName.DynamicInvoke($candidate,$scratch,128)
                     $class=[Runtime.InteropServices.Marshal]::PtrToStringUni($scratch,$length)
-                    if($class.StartsWith('NotepadPS_',[StringComparison]::Ordinal)){$hwnd=$candidate}
+                    if($class.StartsWith([NotepadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)){$hwnd=$candidate}
                 }
             }
             if($hwnd -eq [IntPtr]::Zero){Record "$material window" 'a window' 'none' $false;continue}
@@ -13819,7 +13879,7 @@ function Get-NativeAppWindowHandle {
                 try {
                     $pidValue = Get-UiaProperty $child 30002
                     $nameValue = Get-UiaProperty $child 30005
-                    if ($pidValue -eq $ProcessId -and $nameValue -eq 'Notepad — PowerShell') {
+                    if ($pidValue -eq $ProcessId -and $nameValue -eq ([NotepadIdentity]::Name())) {
                         return [IntPtr](Get-UiaProperty $child 30020)
                     }
                     $next = Get-ComElementOut $walker 6 $child
@@ -15664,10 +15724,20 @@ class NotepadSettings {
             if ($equals -le 0) { continue }
             $key = $line.Substring(0, $equals).Trim()
             $value = $line.Substring($equals + 1).Trim()
-            if ($section -eq 'Colors') { $this.colors[$key] = $value; continue }
+            if ($section -eq 'Colors') {
+                if(!$this.colors.ContainsKey($key)){continue}
+                $corner=$key -in 'topLeft','topRight','bottomLeft','bottomRight'
+                if(!$value -and !$corner){$this.colors[$key]='';continue}
+                if([Text.RegularExpressions.Regex]::IsMatch($value,'^#[0-9a-fA-F]{3}$')){
+                    $value='#'+$value.Substring(1,1)*2+$value.Substring(2,1)*2+$value.Substring(3,1)*2
+                }
+                if([Text.RegularExpressions.Regex]::IsMatch($value,'^#[0-9a-fA-F]{6}$')){$this.colors[$key]=$value}
+                continue
+            }
             if ($section -eq 'AnsiColors') {
-                $index = [int]::Parse($key, [Globalization.NumberStyles]::None, $culture)
-                if ($index -lt $this.ansiColors.Length) { $this.ansiColors[$index] = $value }
+                $index=0
+                if(![int]::TryParse($key,[Globalization.NumberStyles]::None,$culture,[ref]$index)){continue}
+                if ($index -lt $this.ansiColors.Length -and [Text.RegularExpressions.Regex]::IsMatch($value,'^#[0-9a-fA-F]{6}$')) { $this.ansiColors[$index] = $value }
                 continue
             }
             if ($section -ne 'Notepad' -or $key -notin $this.SettingNames() -or $key -in 'colors', 'ansiColors') { continue }
@@ -15688,7 +15758,12 @@ $settings.backgroundOpacity=85;$settings.gradientEnabled=$false;$settings.gradie
 $settings.colors=[NotepadSettings]::ColorTable(@{foreground='';tabs='';cursor='';selectionBackground='';topLeft='#272727';topRight='#272727';bottomLeft='#272727';bottomRight='#272727';chrome=''})
 $settings.ansiColors=@('#0C0C0C','#C50F1F','#13A10E','#C19C00','#0037DA','#881798','#3A96DD','#CCCCCC','#767676','#E74856','#16C60C','#F9F1A5','#3B78FF','#B4009E','#61D6D6','#F2F2F2')
 $settings.windowIcon='default'
-$store=[IO.Path]::Join([Environment]::GetFolderPath('LocalApplicationData'),'NotepadPS1')
+$store=[NotepadIdentity]::Storage()
+if(!$NoSession){
+    $legacyStore=[IO.Path]::Join([Environment]::GetFolderPath('LocalApplicationData'),'NotepadPS1')
+    try{[NotepadIdentity]::Migrate($legacyStore,$store)}
+    catch{[Console]::Error.WriteLine('Could not migrate legacy Notepad data: '+$_.Exception.Message)}
+}
 # Settings live in config.ini beside the program; the open tabs in session.bin in the user's application data.
 [NotepadSettings]$defaultSettings=$settings.Copy()
 [string]$configPath=[IO.Path]::Join($PSScriptRoot,'config.ini')
@@ -16555,7 +16630,7 @@ class NotepadUi {
     [NotepadPowerShell]$PowerShell = [NotepadPowerShell]::new()
     [NotepadIconChoice[]]$IconCatalog
     [datetime]$IconPressAt
-    [string[]]$IconColors = @('#38A5A8','#448BDA','#A270C5','#40A990','#EC6763','#F69B44','#E9C64D','#7FAE53','#46C2CD','#5876D1','#7551B4','#DC7BB3','#C64C6E','#C98970','#A58A62','#BCC6D1','#80909F','#536375','#E0EAF1')
+    [string[]]$IconColors = @([NotepadIdentity]::DefaultIconColor(),'#448BDA','#A270C5','#40A990','#EC6763','#F69B44','#E9C64D','#7FAE53','#46C2CD','#5876D1','#7551B4','#DC7BB3','#C64C6E','#C98970','#A58A62','#BCC6D1','#80909F','#536375','#E0EAF1')
     [double]$WheelStep = 3.0
     [Nullable[IntPtr]]$WindowIconHandle
     [double[]]$OpacityTrack
@@ -16633,7 +16708,6 @@ function Write-ColorIcon([string]$Path,[string]$Color) {
         for($x=0;$x -lt 32;$x++){
             $ink=''
             if($x -ge 4 -and $x -lt 28 -and $y -ge 4 -and $y -lt 30){$ink=$Color}
-            if($x -ge 6 -and $x -lt 26 -and $y -ge 6 -and $y -lt 10){$ink='#DEF4FF'}
             if(($y -in @(14,15,18,19,22,23) -and $x -ge 8 -and $x -lt 24) -or ($y -lt 7 -and $x -in @(8,9,14,15,20,21))){$ink='#274658'}
             if(!$ink){continue}
             $offset=($y*32+$x)*4
@@ -16655,12 +16729,12 @@ function Update-IconShortcut([string]$IconPath){
     }elseif($hostName -eq 'dotnet'){
         $launchArgs='"'+[Reflection.Assembly]::GetEntryAssembly().Location+'"'
     }
-    $graphics.WriteShortcut([IO.Path]::Join($PSScriptRoot,'Notepad (custom icon).lnk'),$target,$launchArgs,$IconPath)
+    $graphics.WriteShortcut([NotepadIdentity]::Shortcut(),$target,$launchArgs,$IconPath)
 }
 function Apply-WindowIcon([bool]$UpdateShortcut=$false) {
     if(-not $window -or -not $graphics){return}
     $ui.WindowIconHandle=[IntPtr]::Zero
-    $iconDirectory=[IO.Path]::Join([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData),'NotepadPS1','Icons')
+    $iconDirectory=[IO.Path]::Join([NotepadIdentity]::Storage(),'Icons')
     $match=[Text.RegularExpressions.Regex]::Match($settings.windowIcon,'^color-([0-9]{1,2})$')
     $isPalette=$settings.windowIcon -eq 'default' -or $match.Success
     [NotepadIconChoice]$entry=$null
@@ -16672,7 +16746,7 @@ function Apply-WindowIcon([bool]$UpdateShortcut=$false) {
     if($isPalette){
         $index=0
         if($match.Success){$index=[Math]::Clamp([int]$match.Groups[1].Value,0,$ui.IconColors.Length-1)}
-        $iconPath=[IO.Path]::Join($iconDirectory,('palette-'+$ui.IconColors[$index].Substring(1)+'.ico'))
+        $iconPath=[IO.Path]::Join($iconDirectory,('notebook-'+$ui.IconColors[$index].Substring(1)+'.ico'))
         try{
             $null=[IO.Directory]::CreateDirectory($iconDirectory)
             if(![IO.File]::Exists($iconPath)){Write-ColorIcon $iconPath $ui.IconColors[$index]}
@@ -16697,13 +16771,12 @@ function Paint-AppIcon([string]$Id,[double]$X,[double]$Y,[double]$Size){
     if($ui.WindowIconHandle -ne [IntPtr]::Zero){
         $graphics.NativeIcon([IntPtr]$ui.WindowIconHandle,$settings.windowIcon,$X,$Y,$Size)
     }else{
-        # Bondi Blue, then the five fruit colors, followed by the rest of the palette.
+        # The app blue, then the alternate palette colors.
         $colors=$ui.IconColors
         $index=0
         $match=[Text.RegularExpressions.Regex]::Match($settings.windowIcon,'^color-([0-9]{1,2})$');if($match.Success){$index=[Math]::Clamp([int]$match.Groups[1].Value,0,$colors.Length-1)}
         $u=$Size/16
         $graphics.Fill(($X+2*$u),($Y+2*$u),(12*$u),(13*$u),$colors[$index],(2*$u))
-        $graphics.Fill(($X+3*$u),($Y+3*$u),(10*$u),(2*$u),'#DEF4FF',(0.8*$u))
         for($i=0;$i -lt 3;$i++){
             $graphics.Fill(($X+4*$u),($Y+(7+2*$i)*$u),(8*$u),(0.8*$u),'#274658',0)
         }
@@ -17116,7 +17189,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::FindNext){$model.SelectMatch(1)}
         ([FluentAction]::FindPrevious){$model.SelectMatch(-1)}
         ([FluentAction]::FindCase){$state.Find.MatchCase=-not $state.Find.MatchCase;$model.Find();$model.SelectMatch(0)}
-        ([FluentAction]::FindWrap){$state.Find.Wrap=-not $state.Find.Wrap}
+        ([FluentAction]::FindWrap){$state.Find.Wrap=-not $state.Find.Wrap;if($state.Find.Index -lt 0){$model.Find()}}
         ([FluentAction]::ToggleReplace){$ui.Replace=-not $ui.Replace;if($ui.Replace){Focus-Input 'replace-query-input'}}
         ([FluentAction]::DoReplace){$model.Replace($false)}
         ([FluentAction]::DoReplaceAll){$model.Replace($true)}
@@ -17674,7 +17747,7 @@ function Check-VisibleSpelling {
         if($line.Length -eq 0 -or $line.Length -gt 4096){continue}
         $text=$tab.Slice($line.Start,$line.Length)
         if($ui.Spelling.ContainsKey($text) -or [string]::IsNullOrWhiteSpace($text)){continue}
-        if(!$graphics.OpenSpelling([Globalization.CultureInfo]::CurrentUICulture.Name)){$ui.SpellingUnavailable=$true;return}
+        if(!$graphics.OpenSpelling([NotepadIdentity]::UserLocale())){$ui.SpellingUnavailable=$true;return}
         if($ui.Spelling.Count -ge 256){$ui.Spelling.Clear()}
         try{$ui.Spelling[$text]=$graphics.CheckSpelling($text)}
         catch{$ui.Spelling[$text]=[NotepadSpellingSpan[]]::new(0)}
@@ -17707,10 +17780,10 @@ function Paint-Editor {
         $caretLineHeight=$graphics.Metrics($caretLayout).Height
         # Above the gate: the caret line becomes the top. Below it: the top moves down until the caret line ends
         # inside the gate.
-        if($caretLine -lt [int]$tab.ScrollY){$tab.ScrollY=$caretLine}
+        if($caretLine -lt [Math]::Floor($tab.ScrollY)){$tab.ScrollY=$caretLine}
         else{
             $sum=0.0;$first=$caretLine
-            while($first -ge [int]$tab.ScrollY){$sum+=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $first) $formatted)).Height;if($sum -gt $view){break};$first--}
+            while($first -ge [Math]::Floor($tab.ScrollY)){$sum+=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $first) $formatted)).Height;if($sum -gt $view){break};$first--}
             if($sum -gt $view){$tab.ScrollY=[Math]::Min($caretLine,$first+1)}
         }
         if($settings.wordWrap -and [Math]::Floor($tab.ScrollY) -eq $caretLine){
@@ -19096,7 +19169,7 @@ function Handle-Event([NotepadWindowEvent]$Event){
 if($Path -and !$SeparateWindow){try{Remember-RecentFile $model.Active().Path}catch{}}
 Resolve-Theme
 try{
-    $window=Invoke-Window.Windows -Width $Width -Height $Height
+    $window=Invoke-Window.Windows -Width $Width -Height $Height -Title ([NotepadIdentity]::Name())
     if($detachedPoint){$window.PlaceNearDrop($detachedPoint[0],$detachedPoint[1])}
     elseif($placement){$window.Place($placement)}
     # A window opening maximized fills its monitor at once; the entrance moves a restored window.
@@ -19105,7 +19178,7 @@ try{
     $graphics=Invoke-Graphics.Windows -Hwnd $window.Handle() -Width $info.Width -Height $info.Height -Dpi $info.Dpi
     
     Apply-WindowAppearance
-    $shortcutExists=[IO.File]::Exists([IO.Path]::Join($PSScriptRoot,'Notepad (custom icon).lnk'))
+    $shortcutExists=[IO.File]::Exists([NotepadIdentity]::Shortcut())
     Apply-WindowIcon ($settings.windowIcon -ne 'default' -or $shortcutExists)
     if($animateEntrance){$ui.BackdropActive=$false}
     if($animateEntrance){$travel=[int]$(if($DetachedSession){64}else{0});$ui.Entrance=$window.BeginEntrance(($settings.entranceAnimation -eq 'slide'),$travel);$initialEntrance=$window.Entrance(0);$null=Entrance-Easing 0.5}
