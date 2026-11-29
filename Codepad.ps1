@@ -71,7 +71,18 @@ class CodepadIdentity {
 
 # Folded from src\Model.ps1
 # The editor model. A document's text, selection and history; the find state; the open documents.
+# A named scheme has the 16 ANSI slots and four color roles used by Windows Terminal.
+class CodepadColorScheme {
+    [string]$Name
+    [string]$Foreground
+    [string]$Background
+    [string]$CursorColor
+    [string]$SelectionBackground
+    [string[]]$Ansi
+}
+
 class CodepadProfile {
+    [CodepadColorScheme]$Scheme
     [string]$Id
     [string]$Name
     [Nullable[int]]$Zoom
@@ -90,6 +101,8 @@ class CodepadViewport {
     [int]$Focus
     [double]$ScrollX
     [double]$ScrollY
+    [double]$MaxScrollY
+    [double]$WheelStep = 3.0
     [datetime]$LastEdit = [datetime]::MinValue
     [int]$LastEditEnd = -1
     [int]$Zoom = 100
@@ -106,6 +119,7 @@ class CodepadViewport {
 class CodepadTab {
     [int]$Id
     [string]$ProfileId = 'plain-text'
+    [CodepadColorScheme]$Scheme
     [CodepadViewport]$View = [CodepadViewport]::new()
     [CodepadDocument]$Document
 
@@ -174,8 +188,24 @@ class CodepadSaved {
 class CodepadModel {
     hidden static [CodepadProfile[]]$Profiles=@(
         [CodepadProfile]::new('plain-text','Plain text',$null,$null),
-        [CodepadProfile]::new('writing','Writing',110,$true)
+        [CodepadProfile]::new('writing','Writing',110,$true),
+        [CodepadModel]::CodeProfile('code-dark','Code (dark)',[CodepadColorScheme]@{
+            Name='Codepad Dark'; Foreground='#E6E9EF'; Background='#1F232B'; CursorColor='#FFFFFF'; SelectionBackground='#40516A'
+            Ansi=[string[]]@('#141820','#C75D68','#84BC81','#C6A86B','#7C9BDC','#AC83C7','#70B8C1','#CDD3DE',
+                            '#9DA8BA','#FF8994','#A5DB9F','#F0CE8B','#9DBBFF','#D5A8F0','#98DEE7','#F8F9FB')
+        }),
+        [CodepadModel]::CodeProfile('code-light','Code (light)',[CodepadColorScheme]@{
+            Name='Codepad Light'; Foreground='#242C3B'; Background='#F7F8FA'; CursorColor='#1C2638'; SelectionBackground='#C5D8F3'
+            Ansi=[string[]]@('#222B39','#953642','#38683B','#786026','#365D9C','#754486','#316B75','#666E7A',
+                            '#626B79','#B42943','#28652A','#745208','#2959A5','#803277','#246970','#E9EDF3')
+        })
     )
+
+    hidden static [CodepadProfile] CodeProfile([string]$Id,[string]$Name,[CodepadColorScheme]$Scheme){
+        $profile=[CodepadProfile]::new($Id,$Name,$null,$false)
+        $profile.Scheme=$Scheme
+        return $profile
+    }
 
     static [CodepadProfile[]] BuiltinProfiles() { return [CodepadModel]::Profiles }
 
@@ -190,6 +220,7 @@ class CodepadModel {
             if($candidate.Id -ceq $ProfileId){$profile=$candidate;break}
         }
         $Tab.ProfileId=$profile.Id
+        $Tab.Scheme=$profile.Scheme
         $zoom=100
         $wrap=$true
         if($null -ne $this.modelState.Settings){
@@ -1023,6 +1054,23 @@ try{
     $a=$reopened.State().Tabs[0];$b=$reopened.State().Tabs[1]
     Assert ([object]::ReferenceEquals($a.Document,$b.Document) -and $a.View.Zoom -eq 170 -and $b.View.Zoom -eq 110 -and $b.Content() -ceq 'XYZcdef') 'Session reopened shared views as independent writers.'
     $writer.Dispose()
+    $workspace.ApplyProfile($origin.Id,'code-dark')
+    Assert ($origin.Scheme.Name -eq 'Codepad Dark' -and $origin.Scheme.Ansi.Length -eq 16 -and $null -eq $clone.Scheme) 'Scheme leaked across tabs or lost an ANSI color.'
+    $workspace.ApplyProfile($clone.Id,'code-light')
+    Assert ($clone.Scheme.Background -ne $origin.Scheme.Background) 'Two tabs did not retain independent color schemes.'
+    $workspace.ApplyProfile($clone.Id,'plain-text')
+    $document=[CodepadDocument]::new("/* open`nresume`n*/")
+    $cache=[CodepadLexicalCache]::new()
+    $c=[CodepadLexerProvider]::ForExtension('.c')
+    Assert ($cache.Entry($document,$c,0,2) -eq 1) 'Lexical cache did not propagate incoming line state.'
+    $revision=$document.Revision
+    $replacement=[CodepadLexerProvider]::new([CodepadLexerKind]::C,1,2)
+    Assert ($cache.Entry($document,$replacement,0,2) -eq 1 -and $cache.ProviderRevision -eq 2 -and $document.Revision -eq $revision) 'Provider replacement did not invalidate lexical state independently of content.'
+    $grammar=[CodepadLexerProvider]::new([CodepadLexerKind]::C,2,2)
+    Assert ($cache.Entry($document,$grammar,1,0) -eq 1 -and $cache.GrammarRevision -eq 2) 'A new grammar or initial state did not invalidate the cache.'
+    Assert ($cache.Entry($document,$grammar,0,0) -eq 0) 'A different initial state reused a stale cache entry.'
+    $document.Replace(0,2,'//')
+    Assert ($cache.Entry($document,$grammar,0,2) -eq 0 -and $document.Revision -ne $revision) 'A content edit did not invalidate downstream lexical state.'
     $workspace.ApplyProfile($origin.Id,'writing')
     Assert ($origin.ProfileId -eq 'writing' -and $origin.View.Zoom -eq 170 -and !$origin.View.Wrap -and $clone.ProfileId -eq 'plain-text') 'Profile discarded an explicit override or leaked into a sibling tab.'
     $workspace.SwitchTab($origin.Id);$workspace.ResetZoom()
@@ -1285,7 +1333,7 @@ class CodepadWindow {
     # The window lives on a thread of its own: that thread creates it, pumps its messages and runs the window
     # procedure, and is the one held inside Windows' own loop while the user drags an edge or the caption. The app's
     # thread keeps handling events and painting from the queue meanwhile, so resizing repaints live.
-    static [CodepadWindow]$Current
+    hidden [Runtime.InteropServices.GCHandle]$callbackOwner
     hidden [Collections.Concurrent.ConcurrentQueue[CodepadWindowEvent]]$events = [Collections.Concurrent.ConcurrentQueue[CodepadWindowEvent]]::new()
     hidden [Exception]$callbackError
     # Set by the window thread once the window exists (or creating it failed), and when the thread ends.
@@ -1573,13 +1621,32 @@ class CodepadWindow {
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [System.Runtime.CompilerServices.CallConvStdcall])]
     static [IntPtr] WndProc([IntPtr]$Handle, [uint]$Message, [IntPtr]$WParam, [IntPtr]$LParam) {
-        return [CodepadWindow]::Current.Procedure($Handle, $Message, $WParam, $LParam)
+        # WM_NCCREATE supplies the owner in CREATESTRUCTW.lpCreateParams. Later messages
+        # recover it from this HWND's GWLP_USERDATA.
+        if ($Message -eq 0x0081) {
+            $ownerAddress = [Runtime.InteropServices.Marshal]::ReadIntPtr($LParam)
+            $null = [CodepadWindow]::SetWindowLongPtrW($Handle, -21, $ownerAddress)
+        } else {
+            $ownerAddress = [CodepadWindow]::GetWindowLongPtrW($Handle, -21)
+        }
+        if ($ownerAddress -eq [IntPtr]::Zero) {
+            return [CodepadWindow]::DefWindowProcW($Handle, $Message, $WParam, $LParam)
+        }
+        $ownerHandle = [Runtime.InteropServices.GCHandle]::FromIntPtr($ownerAddress)
+        $owner = [CodepadWindow]$ownerHandle.Target
+        $result = $owner.Procedure($Handle, $Message, $WParam, $LParam)
+        if ($Message -eq 0x0082) {
+            $null = [CodepadWindow]::SetWindowLongPtrW($Handle, -21, [IntPtr]::Zero)
+        }
+        return $result
     }
 
     # The window thread's entry, started by CreateThread.
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [System.Runtime.CompilerServices.CallConvStdcall])]
     static [uint] WindowThread([IntPtr]$ThreadArgument) {
-        return [CodepadWindow]::Current.Pump()
+        $ownerHandle = [Runtime.InteropServices.GCHandle]::FromIntPtr($ThreadArgument)
+        $owner = [CodepadWindow]$ownerHandle.Target
+        return $owner.Pump()
     }
 
     # On the window thread: register the class, create the window, signal the app thread, then pump messages until
@@ -1600,7 +1667,7 @@ class CodepadWindow {
             [Runtime.InteropServices.Marshal]::WriteIntPtr($class, 64, $this.classPtr)
             if ([CodepadWindow]::RegisterClassExW($class) -eq 0) { throw 'RegisterClassExW failed' }
             # Keep resizing and the maximize hit target without enabling DWM's duplicate system buttons.
-            $this.hwnd = [CodepadWindow]::CreateWindowExW([uint]0x40000, $this.classPtr, $titlePtr, [uint]0x00050000L, 100, 80, [Math]::Max(768, $this.requestedWidth), [Math]::Max(478, $this.requestedHeight), [IntPtr]::Zero, [IntPtr]::Zero, $this.hmodule, [IntPtr]::Zero)
+            $this.hwnd = [CodepadWindow]::CreateWindowExW([uint]0x40000, $this.classPtr, $titlePtr, [uint]0x00050000L, 100, 80, [Math]::Max(768, $this.requestedWidth), [Math]::Max(478, $this.requestedHeight), [IntPtr]::Zero, [IntPtr]::Zero, $this.hmodule, [Runtime.InteropServices.GCHandle]::ToIntPtr($this.callbackOwner))
         }
         finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($class); [Runtime.InteropServices.Marshal]::FreeHGlobal($titlePtr) }
         if ($this.hwnd -eq [IntPtr]::Zero) { throw 'CreateWindowExW failed' }
@@ -1807,7 +1874,7 @@ class CodepadWindow {
     }
 
     CodepadWindow([int]$Width, [int]$Height, [string]$Title) {
-        [CodepadWindow]::Current = $this
+
         $this.arrow = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32512)
         $this.ibeam = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32513)
         $this.hand = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32649)
@@ -1824,14 +1891,21 @@ class CodepadWindow {
         $this.classPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([CodepadIdentity]::WindowClassPrefix() + [Guid]::NewGuid().ToString('N'))
         $this.requestedWidth = $Width; $this.requestedHeight = $Height; $this.requestedTitle = $Title
         $this.sourceMode = [IO.Path]::GetFileNameWithoutExtension([Environment]::ProcessPath) -eq 'pwsh'
-        if ($this.sourceMode) { $this.CreateNativeWindow(); return }
-        $start = [CodepadWindow].GetMethod('WindowThread').MethodHandle.GetFunctionPointer()
-        $thread = [CodepadWindow]::CreateThread([IntPtr]::Zero, [IntPtr]::Zero, $start, [IntPtr]::Zero, [uint]0, [IntPtr]::Zero)
-        if ($thread -eq [IntPtr]::Zero) { throw 'CreateThread failed' }
-        $null = [CodepadWindow]::CloseHandle($thread)
-        $this.ready.Wait()
-        if ($null -ne $this.callbackError) { throw $this.callbackError }
-        if ($this.hwnd -eq [IntPtr]::Zero) { throw 'CreateWindowExW failed' }
+        $this.callbackOwner = [Runtime.InteropServices.GCHandle]::Alloc($this)
+        try {
+            if ($this.sourceMode) { $this.CreateNativeWindow(); return }
+            $start = [CodepadWindow].GetMethod('WindowThread').MethodHandle.GetFunctionPointer()
+            $argument = [Runtime.InteropServices.GCHandle]::ToIntPtr($this.callbackOwner)
+            $thread = [CodepadWindow]::CreateThread([IntPtr]::Zero, [IntPtr]::Zero, $start, $argument, [uint]0, [IntPtr]::Zero)
+            if ($thread -eq [IntPtr]::Zero) { $this.exited.Set(); throw 'CreateThread failed' }
+            $null = [CodepadWindow]::CloseHandle($thread)
+            $this.ready.Wait()
+            if ($null -ne $this.callbackError) { throw $this.callbackError }
+            if ($this.hwnd -eq [IntPtr]::Zero) { throw 'CreateWindowExW failed' }
+        } catch {
+            $this.Dispose()
+            throw
+        }
     }
 
     [IntPtr] Handle() { return $this.hwnd }
@@ -2187,13 +2261,14 @@ class CodepadWindow {
     [void] Dispose() {
         $this.CloseTabPreview()
         if ($this.sourceMode) {
-            if ($this.alive) { $null = [CodepadWindow]::DestroyWindow($this.hwnd) }
+            if ($this.alive -and $this.hwnd -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyWindow($this.hwnd) }
         } else {
             if ($this.alive) { $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8002, [IntPtr]::Zero, [IntPtr]::Zero) }
-            $null = $this.exited.Wait(5000)
+            if (!$this.exited.Wait(5000)) { throw 'Window thread did not exit.' }
         }
         if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyIcon($this.windowIcon) }
         $null = [CodepadWindow]::UnregisterClassW($this.classPtr, $this.hmodule)
+        if ($this.callbackOwner.IsAllocated) { $this.callbackOwner.Free() }
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.classPtr)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.scratch)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.pumpMessage)
@@ -13500,6 +13575,7 @@ class CodepadDocument {
     [int] $SavedJournalPosition
     [int] $Length
     [int] $Revision
+    [CodepadLexicalCache]$LexicalCache
     # The group the next recorded edit joins; BeginGroup starts a new one.
     [int] $Group
     static [int] $ChunkLength = 65536
@@ -16460,13 +16536,69 @@ class CodepadSourceSpan {
     }
 }
 
-class CodepadCLexer {
-    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+class CodepadLexerWord {
+    [string]$Text
+    [int]$Palette
+    CodepadLexerWord([string]$Text,[int]$Palette){$this.Text=$Text;$this.Palette=$Palette}
+}
+
+class CodepadLexerWords {
+    hidden [Collections.Generic.Dictionary[int,Collections.Generic.List[CodepadLexerWord]]]$Buckets =
+        [Collections.Generic.Dictionary[int,Collections.Generic.List[CodepadLexerWord]]]::new()
+    hidden [bool]$IgnoreCase
+    hidden [StringComparison]$Comparison = [StringComparison]::Ordinal
+
+    CodepadLexerWords([string[]]$Keywords,[string[]]$Secondary,[bool]$IgnoreCase){
+        $this.IgnoreCase=$IgnoreCase
+        if($IgnoreCase){$this.Comparison=[StringComparison]::OrdinalIgnoreCase}
+        $this.Add($Keywords,13)
+        $this.Add($Secondary,14)
+    }
+
+    hidden [int] Key([char]$First,[int]$Length){
+        if($this.IgnoreCase){$First=[char]::ToUpperInvariant($First)}
+        return ($Length -shl 16) -bor [int]$First
+    }
+
+    hidden [void] Add([string[]]$Words,[int]$Palette){
+        foreach($word in $Words){
+            $key=$this.Key($word[0],$word.Length)
+            if(!$this.Buckets.ContainsKey($key)){$this.Buckets[$key]=[Collections.Generic.List[CodepadLexerWord]]::new()}
+            $this.Buckets[$key].Add([CodepadLexerWord]::new($word,$Palette))
+        }
+    }
+
+    [int] Classify([string]$Text,[int]$Start,[int]$Length){
+        $key=$this.Key($Text[$Start],$Length)
+        if(!$this.Buckets.ContainsKey($key)){return -1}
+        $bucket=$this.Buckets[$key]
+        for($i=0;$i -lt $bucket.Count;$i++){
+            $word=$bucket[$i]
+            if([string]::Compare($Text,$Start,$word.Text,0,$Length,$this.Comparison) -eq 0){return $word.Palette}
+        }
+        return -1
+    }
+}
+
+class CodepadDelimitedGrammar {
+    [char]$CommentStart
+    [char]$LineComment
+    [char]$BlockComment
+    [string]$BlockEnd
+    [CodepadLexerWords]$Words
+}
+
+class CodepadDelimitedLexer {
+    static [int] Scan([CodepadDelimitedGrammar]$Grammar,[string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
         $i=0
         $length=$Text.Length
         $block=($State -band 1) -ne 0
         $directive=($State -band 2) -ne 0
-        if(!$block -and !$directive){$directive=$Text.TrimStart().StartsWith('#',[StringComparison]::Ordinal)}
+        if(!$block -and !$directive){
+            $leading=0
+            while($leading -lt $length -and [char]::IsWhiteSpace($Text[$leading])){$leading++}
+            $directive=$leading -lt $length -and $Text[$leading] -eq '#'
+        }
         $quote=$State -shr 2
         while($i -lt $length){
             $start=$i
@@ -16474,12 +16606,12 @@ class CodepadCLexer {
             $next=[char]0
             if($i+1 -lt $length){$next=$Text[$i+1]}
             $color=-1
-            if($block -or ($quote -eq 0 -and $c -eq '/' -and $next -eq '*')){
+            if($block -or ($quote -eq 0 -and $c -eq $Grammar.CommentStart -and $next -eq $Grammar.BlockComment)){
                 if(!$block){$i+=2;$block=$true}
-                $close=$Text.IndexOf('*/',$i,[StringComparison]::Ordinal)
+                $close=$Text.IndexOf($Grammar.BlockEnd,$i,[StringComparison]::Ordinal)
                 if($close -lt 0){$i=$length}else{$i=$close+2;$block=$false}
                 $color=8
-            }elseif($quote -eq 0 -and $c -eq '/' -and $next -eq '/'){
+            }elseif($quote -eq 0 -and $c -eq $Grammar.CommentStart -and $next -eq $Grammar.LineComment){
                 $i=$length;$color=8
             }elseif($quote -ne 0 -or $c -eq '"' -or $c -eq "'"){
                 if($quote -eq 0){$quote=[int]$c;$i++}
@@ -16494,16 +16626,14 @@ class CodepadCLexer {
                 while($i -lt $length -and ([char]::IsLetterOrDigit($Text[$i]) -or $Text[$i] -eq '_')){$i++}
                 if($directive){$color=9}
                 elseif($null -ne $Spans){
-                    $word=$Text.Substring($start,$i-$start)
-                    if($word -cin @('if','else','for','while','do','switch','case','default','break','continue','goto','return','struct','union','enum','typedef','static','extern','const','volatile','restrict','inline','sizeof','auto','register')){$color=13}
-                    elseif($word -cin @('void','char','short','int','long','float','double','signed','unsigned','bool','_Bool','size_t','intptr_t','uintptr_t','int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t')){$color=14}
+                    $color=$Grammar.Words.Classify($Text,$start,$i-$start)
                 }
             }elseif([char]::IsDigit($c) -or ($c -eq '.' -and [char]::IsDigit($next))){
                 $i++
                 while($i -lt $length){
                     $ch=$Text[$i]
                     if([char]::IsLetterOrDigit($ch) -or $ch -eq '.' -or $ch -eq '_'){$i++;continue}
-                    if(($ch -eq '+' -or $ch -eq '-') -and $Text[$i-1] -cin @('e','E','p','P')){$i++;continue}
+                    if(($ch -eq '+' -or $ch -eq '-') -and ($Text[$i-1] -eq 'e' -or $Text[$i-1] -eq 'E' -or $Text[$i-1] -eq 'p' -or $Text[$i-1] -eq 'P')){$i++;continue}
                     break
                 }
                 $color=11
@@ -16522,7 +16652,31 @@ class CodepadCLexer {
     }
 }
 
+class CodepadCLexer {
+    hidden static [CodepadDelimitedGrammar]$Grammar = [CodepadDelimitedGrammar]@{
+        CommentStart=[char]47
+        LineComment=[char]47
+        BlockComment=[char]42
+        BlockEnd='*/'
+        Words=[CodepadLexerWords]::new([string[]]@('if','else','for','while','do','switch','case','default','break','continue','goto','return','struct','union','enum','typedef','static','extern','const','volatile','restrict','inline','sizeof','auto','register'),[string[]]@('void','char','short','int','long','float','double','signed','unsigned','bool','_Bool','size_t','intptr_t','uintptr_t','int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t'),$false)
+    }
+
+    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+        return [CodepadDelimitedLexer]::Scan([CodepadCLexer]::Grammar,$Text,$State,$Spans)
+    }
+}
+
 class CodepadPowerShellLexer {
+    hidden static [CodepadLexerWords]$Words = [CodepadLexerWords]::new(
+        [string[]]@('begin','process','end','clean','param','function','filter','class','enum','using','if','elseif','else','switch','for','foreach','while','do','until','return','break','continue','throw','try','catch','finally','trap','exit','in','hidden','static','dynamicparam','workflow'),
+        [string[]]@('-eq','-ne','-lt','-le','-gt','-ge','-ceq','-cne','-like','-notlike','-match','-notmatch','-replace','-contains','-notcontains','-in','-notin','-is','-isnot','-as','-and','-or','-xor','-not','-band','-bor','-bxor','-bnot','-shl','-shr','-split','-join','-f'),$true)
+
+    hidden static [bool] WhiteSpaceToEnd([string]$Text,[int]$Start){
+        for($i=$Start;$i -lt $Text.Length;$i++){
+            if(![char]::IsWhiteSpace($Text[$i])){return $false}
+        }
+        return $true
+    }
     static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
         $end=$Text.Length
         $i=0
@@ -16547,7 +16701,7 @@ class CodepadPowerShellLexer {
                 $color=8
             }elseif($stateNow -eq 0 -and $c -eq '#'){
                 $i=$end;$color=8
-            }elseif($stateNow -eq 0 -and $c -eq '@' -and ($next -eq '"' -or $next -eq "'") -and [string]::IsNullOrWhiteSpace($Text.Substring($i+2))){
+            }elseif($stateNow -eq 0 -and $c -eq '@' -and ($next -eq '"' -or $next -eq "'") -and [CodepadPowerShellLexer]::WhiteSpaceToEnd($Text,$i+2)){
                 $stateNow=if($next -eq '"'){2}else{3}
                 $i=$end;$color=10
             }elseif($stateNow -ge 4 -or $c -eq '"' -or $c -eq "'"){
@@ -16562,7 +16716,7 @@ class CodepadPowerShellLexer {
                 $color=10
             }elseif($c -eq [char]96){
                 $i=[Math]::Min($end,$i+2)
-            }elseif(($c -eq '$' -or $c -eq '@') -and ([char]::IsLetterOrDigit($next) -or $next -in @('_','{','?','^','$'))){
+            }elseif(($c -eq '$' -or $c -eq '@') -and ([char]::IsLetterOrDigit($next) -or ($next -eq '_' -or $next -eq '{' -or $next -eq '?' -or $next -eq '^' -or $next -eq '$'))){
                 $i++
                 if($next -eq '{'){
                     $i++
@@ -16573,25 +16727,95 @@ class CodepadPowerShellLexer {
                     }
                 }else{
                     $i++
-                    while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or $Text[$i] -in @('_',':'))){$i++}
+                    while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '_' -or $Text[$i] -eq ':'))){$i++}
                 }
                 $color=12
             }elseif([char]::IsDigit($c)){
                 $i++
-                while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or $Text[$i] -in @('.','_'))){$i++}
+                while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '.' -or $Text[$i] -eq '_'))){$i++}
                 $color=11
             }elseif([char]::IsLetter($c) -or ($c -eq '-' -and [char]::IsLetter($next))){
                 $i++
-                while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or $Text[$i] -in @('_','-'))){$i++}
+                while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '_' -or $Text[$i] -eq '-'))){$i++}
                 if($null -ne $Spans){
-                    $word=$Text.Substring($start,$i-$start)
-                    if($word -in @('begin','process','end','clean','param','function','filter','class','enum','using','if','elseif','else','switch','for','foreach','while','do','until','return','break','continue','throw','try','catch','finally','trap','exit','in','hidden','static','dynamicparam','workflow')){$color=13}
-                    elseif($word -in @('-eq','-ne','-lt','-le','-gt','-ge','-ceq','-cne','-like','-notlike','-match','-notmatch','-replace','-contains','-notcontains','-in','-notin','-is','-isnot','-as','-and','-or','-xor','-not','-band','-bor','-bxor','-bnot','-shl','-shr','-split','-join','-f')){$color=14}
+                    $color=[CodepadPowerShellLexer]::Words.Classify($Text,$start,$i-$start)
                 }
             }else{$i++}
             if($null -ne $Spans -and $color -ge 0){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$color))}
         }
         return $stateNow
+    }
+}
+
+enum CodepadLexerKind {
+    C
+    PowerShell
+}
+
+# State belongs to this provider revision. Pass a null buffer to compute only the outgoing state.
+# With a buffer, Scan appends typed spans with UTF-16 offsets relative to the supplied line.
+class CodepadLexerProvider {
+    hidden [CodepadLexerKind]$Kind
+    [int]$GrammarRevision
+    [long]$ProviderRevision
+    hidden static [CodepadLexerProvider]$C = [CodepadLexerProvider]::new([CodepadLexerKind]::C,1,1)
+    hidden static [CodepadLexerProvider]$PowerShell = [CodepadLexerProvider]::new([CodepadLexerKind]::PowerShell,1,1)
+
+    CodepadLexerProvider([CodepadLexerKind]$Kind,[int]$GrammarRevision,[long]$ProviderRevision){
+        $this.Kind=$Kind
+        $this.GrammarRevision=$GrammarRevision
+        $this.ProviderRevision=$ProviderRevision
+    }
+
+    static [CodepadLexerProvider] ForExtension([string]$Extension){
+        switch($Extension){
+            '.c' {return [CodepadLexerProvider]::C}
+            '.h' {return [CodepadLexerProvider]::C}
+            '.ps1' {return [CodepadLexerProvider]::PowerShell}
+            '.psm1' {return [CodepadLexerProvider]::PowerShell}
+            '.psd1' {return [CodepadLexerProvider]::PowerShell}
+        }
+        return $null
+    }
+
+    [CodepadLexerKind] Identity(){return $this.Kind}
+
+    [int] Scan([string]$Text,[int]$IncomingState,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+        if($this.Kind -eq [CodepadLexerKind]::C){return [CodepadCLexer]::Scan($Text,$IncomingState,$Spans)}
+        return [CodepadPowerShellLexer]::Scan($Text,$IncomingState,$Spans)
+    }
+}
+
+# Each entry after the initial one is the preceding line's outgoing state.
+class CodepadLexicalCache {
+    hidden [int]$DocumentRevision
+    hidden [CodepadLexerKind]$Kind
+    hidden [int]$GrammarRevision
+    hidden [long]$ProviderRevision
+    hidden [int]$InitialState
+    hidden [Collections.Generic.List[int]]$Entries = [Collections.Generic.List[int]]::new()
+
+    [int] Entry([CodepadDocument]$Document,[CodepadLexerProvider]$Provider,[int]$InitialState,[int]$Line){
+        if($this.Entries.Count -eq 0 -or $this.DocumentRevision -ne $Document.Revision -or
+           $this.Kind -ne $Provider.Identity() -or $this.GrammarRevision -ne $Provider.GrammarRevision -or
+           $this.ProviderRevision -ne $Provider.ProviderRevision -or $this.InitialState -ne $InitialState){
+            $this.Entries.Clear()
+            $this.DocumentRevision=$Document.Revision
+            $this.Kind=$Provider.Identity()
+            $this.GrammarRevision=$Provider.GrammarRevision
+            $this.ProviderRevision=$Provider.ProviderRevision
+            $this.InitialState=$InitialState
+            $this.Entries.Add($InitialState)
+        }
+        if($this.Entries.Count -le $Line){
+            $starts=$Document.LineStarts()
+            while($this.Entries.Count -le $Line){
+                $previous=$this.Entries.Count-1
+                $text=$Document.GetText($starts[$previous],$starts[$previous+1]-$starts[$previous]-1)
+                $this.Entries.Add($Provider.Scan($text,$this.Entries[$previous],$null))
+            }
+        }
+        return $this.Entries[$Line]
     }
 }
 
@@ -17000,7 +17224,6 @@ class CodepadUi {
     [double]$PinchDistance
     [int]$PinchZoom
     [double]$ScrollGrab
-    [double]$EditorMaxScrollY
     [string]$ClipboardError
     [datetime]$ClipboardErrorUntil
     [double[]]$ScrollTrack
@@ -17008,8 +17231,6 @@ class CodepadUi {
     # line's layout keyed by its format and text with the keys used this frame, and the lines the last frame drew.
     [string]$LineStartsKey
     [int[]]$LineStarts
-    [string]$SyntaxStateKey
-    [Collections.Generic.List[int]]$SyntaxEntryStates
     [Collections.Generic.Dictionary[string,IntPtr]]$LineLayouts
     [Collections.Generic.HashSet[string]]$LineLayoutsUsed
     [Collections.Generic.List[CodepadGateLine]]$GateLines
@@ -17041,7 +17262,6 @@ class CodepadUi {
     [CodepadIconChoice[]]$IconCatalog
     [datetime]$IconPressAt
     [string[]]$IconColors = @([CodepadIdentity]::DefaultIconColor(),'#448BDA','#A270C5','#40A990','#EC6763','#F69B44','#E9C64D','#7FAE53','#46C2CD','#5876D1','#7551B4','#DC7BB3','#C64C6E','#C98970','#A58A62','#BCC6D1','#80909F','#536375','#E0EAF1','#000000','#FFFFFF')
-    [double]$WheelStep = 3.0
     [Nullable[IntPtr]]$WindowIconHandle
     [double[]]$OpacityTrack
     [double[]]$HitClip
@@ -18023,37 +18243,19 @@ function Get-LineText([int]$LineNumber){
 
 # The layout of one line in the editor's format, reused while the same text is drawn in the same format. Layouts
 # not used by a frame are released at the end of Paint-Editor.
-function Get-SyntaxEntryState([int]$Line,[string]$Language){
-    $key=$ui.LineStartsKey+'|'+$Language
-    if($ui.SyntaxStateKey -ne $key){
-        $ui.SyntaxStateKey=$key
-        $ui.SyntaxEntryStates=[Collections.Generic.List[int]]::new()
-        $ui.SyntaxEntryStates.Add(0)
-    }
-    while($ui.SyntaxEntryStates.Count -le $Line){
-        $previous=$ui.SyntaxEntryStates.Count-1
-        $text=Get-LineText $previous
-        $state=$ui.SyntaxEntryStates[$previous]
-        if($Language -eq 'c'){$ui.SyntaxEntryStates.Add([CodepadCLexer]::Scan($text,$state,$null))}
-        else{$ui.SyntaxEntryStates.Add([CodepadPowerShellLexer]::Scan($text,$state,$null))}
-    }
-    return $ui.SyntaxEntryStates[$Line]
-}
-
-function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='',[string]$Language=''){
+function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='',[CodepadLexerProvider]$Provider,[string]$LexicalKey='',[string[]]$AnsiColors){
     if($null -eq $ui.LineLayouts){$ui.LineLayouts=[Collections.Generic.Dictionary[string,IntPtr]]::new();$ui.LineLayoutsUsed=[Collections.Generic.HashSet[string]]::new()}
     $fontSize=[int]$settings.fontSize*96/72*([int]$model.Active().View.Zoom/100)
     $weight=if($settings.fontStyle.Contains('Bold')){700}else{400};$italic=$settings.fontStyle.Contains('Italic')
     $available=[Math]::Max(1,$ui.Width-32-12)
-    $key="$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($model.Active().View.Wrap)|$($model.Active().View.RightToLeft)|$available|$Language|$SyntaxState|$PaletteKey|$Text"
+    $key="$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($model.Active().View.Wrap)|$($model.Active().View.RightToLeft)|$available|$LexicalKey|$SyntaxState|$PaletteKey|$Text"
     if(-not $ui.LineLayouts.ContainsKey($key)){
         $layout=$graphics.Layout($Text,$settings.fontFamily,$fontSize,$available,[bool]$model.Active().View.Wrap,$weight,$italic,($fontSize*1.45))
         if($model.Active().View.RightToLeft){$graphics.ReadRightToLeft($layout)}
         if($SyntaxState -ge 0){
             $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
-            if($Language -eq 'c'){$null=[CodepadCLexer]::Scan($Text,$SyntaxState,$spans)}
-            else{$null=[CodepadPowerShellLexer]::Scan($Text,$SyntaxState,$spans)}
-            foreach($span in $spans){$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$settings.ansiColors[$span.Palette])}
+            $null=$Provider.Scan($Text,$SyntaxState,$spans)
+            foreach($span in $spans){$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$AnsiColors[$span.Palette])}
         }
         $ui.LineLayouts[$key]=$layout
     }
@@ -18229,7 +18431,11 @@ function Check-VisibleSpelling {
 function Paint-Editor {
     $tab=$model.Active();$bottom=if($settings.showStatusBar){37}else{0};$h=[Math]::Max(1,$ui.Height-80-$bottom)
     $ui.EditorRect=@(0.0,80.0,$ui.Width,$h)
-    if(-not $settings.gradientEnabled){$graphics.Fill(0,80,$ui.Width,$h,(Surface-Color 'bg-editor'),0)}
+    $scheme=$tab.Scheme
+    if(-not $settings.gradientEnabled){
+        $background=if($null -ne $scheme){Surface-Hex $scheme.Background}else{Surface-Color 'bg-editor'}
+        $graphics.Fill(0,80,$ui.Width,$h,$background,0)
+    }
     Node 'editor-area' 0 80 $ui.Width $h ([FluentAction]::Editor) $null 'text'
     $available=[Math]::Max(1,$ui.Width-32-12);$view=$h-28
     Update-LineStarts $tab
@@ -18276,22 +18482,33 @@ function Paint-Editor {
         $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $tailLine) $formatted)).Height
     }
     $maxTop=$tailLine+[Math]::Max(0,($tailHeight+$lineHeight-$view)/[Math]::Max(1,$lineHeight))
-    $ui.EditorMaxScrollY=$maxTop
+    $tab.View.MaxScrollY=$maxTop
     $tab.View.ScrollY=[Math]::Clamp([double]$tab.View.ScrollY,0,$maxTop);$top=[int][Math]::Floor($tab.View.ScrollY)
     $topLayout=Get-EditorGeometryLayout (Get-LineText $top) $formatted
     $topHeight=$graphics.Metrics($topLayout).Height
     $rowHeight=$graphics.Caret($topLayout,0,$false).Height
-    $ui.WheelStep=[Math]::Min(3,3*$rowHeight/[Math]::Max(1,$topHeight))
+    $tab.View.WheelStep=[Math]::Min(3,3*$rowHeight/[Math]::Max(1,$topHeight))
     $ox=16-$tab.View.ScrollX;$y=94.0-($tab.View.ScrollY-$top)*$topHeight;$ui.EditorOrigin=@($ox,$y)
     $graphics.Clip(0,94,($ui.Width-12),[Math]::Max(1,$h-14))
     $selStart=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$selEnd=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
     $foreground=Role-Color 'foreground';$selectionBack=Role-Color 'selectionBackground';$selectionFore=Color 'selection-text'
-    $extension=[IO.Path]::GetExtension($tab.Document.Path)
-    $language=''
-    if($extension -in @('.c','.h')){$language='c'}
-    elseif($extension -in @('.ps1','.psm1','.psd1')){$language='powershell'}
+    $cursorColor=Role-Color 'cursor'
+    $ansi=$settings.ansiColors
+    if($null -ne $scheme){
+        $foreground=$scheme.Foreground
+        $cursorColor=$scheme.CursorColor
+        $selectionBack=$scheme.SelectionBackground
+        $selectionFore=$scheme.Foreground
+        $ansi=$scheme.Ansi
+    }
+    $provider=[CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($tab.Document.Path))
     $syntaxPalette=''
-    if($language){$syntaxPalette=[string]::Join('|',$settings.ansiColors)}
+    $lexicalKey=''
+    if($provider -and !$formatted){
+        if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[CodepadLexicalCache]::new()}
+        $syntaxPalette=[string]::Join('|',$ansi)
+        $lexicalKey="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)|$($tab.Document.Revision)"
+    }
     $spell=Uses-Spelling $tab
     $gate=[Collections.Generic.List[CodepadGateLine]]::new()
     $tableView=$null
@@ -18330,7 +18547,10 @@ function Paint-Editor {
             $breakAt=$graphics.Caret($layout,[uint32]$lineEnd,$false);$graphics.Fill(($ox+$breakAt.X),($y+$breakAt.Y),6,$breakAt.Height,$selectionBack,0)
         }
         $paintLayout=$layout
-        if($language -and !$formatted){$paintLayout=Get-LineLayout $lineText (Get-SyntaxEntryState $line $language) $syntaxPalette $language}
+        if($provider -and !$formatted){
+            $incoming=$tab.Document.LexicalCache.Entry($tab.Document,$provider,0,$line)
+            $paintLayout=Get-LineLayout $lineText $incoming $syntaxPalette $provider $lexicalKey $ansi
+        }
         $graphics.DrawLayout($paintLayout,$ox,$y,$foreground)
         if($model.Active().View.ShowControls){
             $controls=[Text.RegularExpressions.Regex]::Matches($tab.Slice($start,$end-$start),'[\p{Cf}\u001E\u001F]')
@@ -18356,7 +18576,7 @@ function Paint-Editor {
         if($line -eq $caretLine -and $ui.Focus -eq 'editor-area' -and $ui.Focused -and $ui.Blink -and -not $ui.Modal -and -not $ui.Settings){
             $position=$tab.View.Focus-$start
             if($inline){$position=$inline.VisibleAtSource[$position]}
-            $caretAt=$graphics.Caret($layout,[uint32]$position,$false);$graphics.Fill(($ox+$caretAt.X),($y+$caretAt.Y),1,$caretAt.Height,(Role-Color 'cursor'),0)
+            $caretAt=$graphics.Caret($layout,[uint32]$position,$false);$graphics.Fill(($ox+$caretAt.X),($y+$caretAt.Y),1,$caretAt.Height,$cursorColor,0)
         }
         $y+=$gateLine.Height
     }
@@ -19166,7 +19386,7 @@ function Step-DragScroll([datetime]$Instant){
     $past=if($ui.DragY -lt $edgeTop){$ui.DragY-$edgeTop}elseif($ui.DragY -gt $edgeBottom){$ui.DragY-$edgeBottom}else{0.0}
     $stepSeconds=[Math]::Min(0.1,($Instant-$ui.DragTick).TotalSeconds);$ui.DragTick=$Instant
     if($past -eq 0){return}
-    $tab=$model.Active();$tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+[Math]::Sign($past)*(4+[Math]::Abs($past)*0.36)*$stepSeconds*$ui.WheelStep/3,0.0,$ui.EditorMaxScrollY)
+    $tab=$model.Active();$tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+[Math]::Sign($past)*(4+[Math]::Abs($past)*0.36)*$stepSeconds*$tab.View.WheelStep/3,0.0,$tab.View.MaxScrollY)
     Editor-Hit $ui.DragX ([Math]::Clamp($ui.DragY,$edgeTop+1,$edgeBottom-1)) $true
     $ui.EnsureCaret=$false
 }
@@ -19492,7 +19712,7 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
         }elseif($ui.GestureSurface -eq 2 -and !$ui.Settings){
             $tab=$model.Active()
             $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*([int]$model.Active().View.Zoom/100.0)*1.45))
-            $tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+$delta/$lineHeight,0.0,$ui.EditorMaxScrollY)
+            $tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+$delta/$lineHeight,0.0,$tab.View.MaxScrollY)
             $ui.EnsureCaret=$false
             Invalidate
         }
@@ -19577,7 +19797,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         elseif($Event.Ctrl -and $Event.Shift){$settings.backgroundOpacity=[Math]::Clamp([int]$settings.backgroundOpacity+$(if($delta -gt 0){5}else{-5}),0,100);Persist;Invalidate}
         elseif($Event.Ctrl){Command $(if($delta -gt 0){[FluentAction]::ZoomIn}else{[FluentAction]::ZoomOut})}
         elseif($ui.Settings){$ui.SettingsScroll=[Math]::Clamp($ui.SettingsScroll-$delta/120*72,0,[Math]::Max(0,$ui.SettingsExtent-$ui.Height+40));Invalidate}
-        elseif(-not $ui.Modal){$tab=$model.Active();$tab.View.ScrollY=[Math]::Max(0,$tab.View.ScrollY-$delta/120*$ui.WheelStep);$ui.EnsureCaret=$false;Invalidate}
+        elseif(-not $ui.Modal){$tab=$model.Active();$tab.View.ScrollY=[Math]::Max(0,$tab.View.ScrollY-$delta/120*$tab.View.WheelStep);$ui.EnsureCaret=$false;Invalidate}
         $ui.ScrollSequence++;Invalidate;return
     }
     [CodepadHitNode]$hit=Hit $x $y;$id=if($hit){$hit.Id}else{''}

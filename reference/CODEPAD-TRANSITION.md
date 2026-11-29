@@ -20,3 +20,11 @@ The [Codepad 0.3 specification](https://drive.google.com/open?id=1ETiEenQ-FiWW1p
 - Chromium's [tab strip model](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/ui/tabs/tab_strip_model.cc) is a reference for ownership transitions. Pin and verify the applicable source and tests before adapting any implementation.
 
 These references add no runtime dependencies.
+
+## Lexer and scheme foundations
+
+The C and PowerShell scanners use the same typed line contract. The caller supplies incoming state and an optional span buffer, and the provider returns outgoing state. A document caches line entry states by content revision, grammar identity and revision, provider revision, and initial state. C and header files share the table-driven delimited grammar. PowerShell retains specialized here-string, quotation, and variable rules. Codepad still selects these implementations by extension and calls existing static scanners through the typed provider.
+
+Code (dark) and Code (light) are tab profiles with named editor schemes. Their data model includes sixteen ANSI colors plus foreground, background, cursor, and selection background, following the pinned [Windows Terminal scheme data model](https://github.com/microsoft/terminal/blob/9a8127f201b7ef2c38e32280b9a72bf35db53d00/src/cascadia/TerminalSettingsModel/ColorScheme.cpp). Scheme interchange and user-defined schemes are later increments.
+
+Run the standalone scanner fixture with `tools/Test-CodepadLexers.ps1`. Its `-Emit` option generates a typed program from the actual scanner declarations for PSC comparison. `-Source` and `-Baseline` select the pre-provider checkpoint for comparison.

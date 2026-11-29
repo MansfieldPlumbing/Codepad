@@ -1,0 +1,119 @@
+param(
+    [string]$Source = (Join-Path $PSScriptRoot '../Codepad.ps1'),
+    [string]$Emit,
+    [switch]$Baseline
+)
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Resolve-Path -LiteralPath $Source).Path, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors.Message -join [Environment]::NewLine) }
+$types = @('CodepadSourceSpan','CodepadLexerWord','CodepadLexerWords','CodepadDelimitedGrammar','CodepadDelimitedLexer',
+    'CodepadCLexer','CodepadPowerShellLexer','CodepadLexerKind','CodepadLexerProvider')
+$declarations = $ast.FindAll({
+    param($node)
+    $node -is [System.Management.Automation.Language.TypeDefinitionAst] -and $node.Name -in $types
+}, $false)
+if ($declarations.Count -ne $(if ($Baseline) { 3 } else { $types.Length })) {
+    throw 'Unexpected scanner declarations in source'
+}
+
+$runner = @'
+class CodepadLexerFixture {
+FIXTURE_FIELDS
+    static [int] Scan([bool]$PowerShell,[string]$Line,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+        SCAN_BODY
+    }
+
+    static [void] Check([bool]$PowerShell,[string]$Line,[int]$Incoming,[int]$Outgoing,[string]$Expected){
+        $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+        $state=[CodepadLexerFixture]::Scan($PowerShell,$Line,$Incoming,$spans)
+        if($state -ne $Outgoing -or [CodepadLexerFixture]::Scan($PowerShell,$Line,$Incoming,$null) -ne $state){
+            throw 'Outgoing state disagrees with expected state or the state-only path.'
+        }
+        $actual=[Text.StringBuilder]::new()
+        foreach($span in $spans){
+            $null=$actual.Append($span.Start).Append(':').Append($span.Length).Append(':').Append($span.Palette).Append(';')
+        }
+        if($actual.ToString() -cne $Expected){throw ('Span mismatch: '+$actual.ToString()+' for '+$Line)}
+    }
+
+    static [void] Measure([bool]$PowerShell,[bool]$Capture,[string[]]$Lines){
+        $spans=[Collections.Generic.List[CodepadSourceSpan]]::new(32)
+        $sink=$null
+        if($Capture){$sink=$spans}
+        $bytes=0
+        foreach($line in $Lines){$bytes+=[Text.Encoding]::UTF8.GetByteCount($line)}
+        for($warm=0;$warm -lt 200;$warm++){
+            $state=0
+            foreach($line in $Lines){
+                $spans.Clear()
+                $state=[CodepadLexerFixture]::Scan($PowerShell,$line,$state,$sink)
+            }
+        }
+        $clock=[Diagnostics.Stopwatch]::new()
+        $start=[GC]::GetAllocatedBytesForCurrentThread()
+        $clock.Start()
+        $count=0
+        $checksum=0
+        $state=0
+        for($pass=0;$pass -lt 1000;$pass++){
+            $state=0
+            foreach($line in $Lines){
+                $spans.Clear()
+                $state=[CodepadLexerFixture]::Scan($PowerShell,$line,$state,$sink)
+                $count+=$spans.Count
+                foreach($span in $spans){$checksum+=$span.Start+$span.Length+$span.Palette}
+            }
+        }
+        $clock.Stop()
+        $allocated=[GC]::GetAllocatedBytesForCurrentThread()-$start
+        [Console]::WriteLine("{0},{1},{2},{3},{4},{5},{6}",$PowerShell,$Capture,($bytes*1000),$clock.Elapsed.TotalMilliseconds,$allocated,$count,$checksum)
+    }
+
+    static [void] Run(){
+        [CodepadLexerFixture]::Check($false,'/* open',0,1,'0:7:8;')
+        [CodepadLexerFixture]::Check($false,'*/ int IF 3',1,0,'0:2:8;3:3:14;10:1:11;')
+        [CodepadLexerFixture]::Check($false,' #define X \',0,2,'1:1:9;2:6:9;9:1:9;11:1:9;')
+        [CodepadLexerFixture]::Check($true,'$x = @"',0,2,'0:2:12;5:2:10;')
+        [CodepadLexerFixture]::Check($true,'<# text',2,2,'0:7:10;')
+        [CodepadLexerFixture]::Check($true,'"@; IF $x -EQ 3',2,0,'0:2:10;4:2:13;7:2:12;10:3:14;14:1:11;')
+        [CodepadLexerFixture]::Check($true,'<# open',0,1,'0:7:8;')
+        [CodepadLexerFixture]::Check($true,'#> return',1,0,'0:2:8;3:6:13;')
+        [Console]::WriteLine('powershell,capture,utf8_bytes,elapsed_ms,allocated_bytes,span_count,span_checksum')
+        $c=[string[]]@('  #define VALUE \','  0x1p+2','/* public API','continues */ static const int long_identifier = 42;',
+            'if (value > 0) return value; // words in comment','printf("text"); double d = 0.24e-5;')
+        $ps=[string[]]@('FUNCTION Test-Value { param($script:value)','  $here = @"','  <# plain here-string data',
+            '"@','  IF ($value -EQ 42) { return "done" } # comment','  <# opening','  continued #> throw "no"','}')
+        [CodepadLexerFixture]::Measure($false,$false,$c)
+        [CodepadLexerFixture]::Measure($false,$true,$c)
+        [CodepadLexerFixture]::Measure($true,$false,$ps)
+        [CodepadLexerFixture]::Measure($true,$true,$ps)
+    }
+}
+
+[CodepadLexerFixture]::Run()
+'@
+
+$body = if ($Baseline) {
+    @'
+if($PowerShell){return [CodepadPowerShellLexer]::Scan($Line,$State,$Spans)}
+        return [CodepadCLexer]::Scan($Line,$State,$Spans)
+'@
+} else {
+    @'
+if($PowerShell){return [CodepadLexerFixture]::PowerShellProvider.Scan($Line,$State,$Spans)}
+        return [CodepadLexerFixture]::CProvider.Scan($Line,$State,$Spans)
+'@
+}
+$fields=@'
+    hidden static [CodepadLexerProvider]$CProvider = [CodepadLexerProvider]::ForExtension('.c')
+    hidden static [CodepadLexerProvider]$PowerShellProvider = [CodepadLexerProvider]::ForExtension('.ps1')
+'@
+$program = ($declarations.Extent.Text -join [Environment]::NewLine) + [Environment]::NewLine + $runner.Replace('SCAN_BODY',$body).Replace('FIXTURE_FIELDS',$(if($Baseline){''}else{$fields}))
+if ($Emit) {
+    [IO.File]::WriteAllText([IO.Path]::GetFullPath($Emit),$program)
+} else {
+    & ([scriptblock]::Create($program))
+}
