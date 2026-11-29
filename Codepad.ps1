@@ -1161,6 +1161,24 @@ try{
     $converging.Replace(4,1,'P')
     $null=$converging.LexicalCache.Entry($converging,$c,0,3)
     Assert ($converging.LexicalCache.CachedThrough() -eq 3 -and $null -eq $converging.LexicalCache.Suffix) 'Lexical suffix failed to converge after a local edit.'
+    $bufferIndex=[CodepadDocument]::new(('abc'+[char]10)*18000+'last')
+    $bufferIndex.Replace(65532,8,('before'+[char]10+'after'+[char]10))
+    $bufferIndex.Replace(1,0,'Z')
+    $baselineStarts=$bufferIndex.LineStarts()
+    foreach($line in @(0,1,16382,16383,16384,16385,17999,18000)){
+        $lineStart=$bufferIndex.LineStart($line)
+        Assert ($baselineStarts[$line] -eq $lineStart -and $bufferIndex.LineOf($lineStart) -eq $line) 'Retained buffer offsets disagree with a flat index near a piece boundary.'
+    }
+    $multiple=[CodepadDocument]::new("/* open`nbody`nend */`nplain`nlast")
+    $multiple.LexicalCache=[CodepadLexicalCache]::new()
+    $null=$multiple.LexicalCache.Entry($multiple,$c,0,4)
+    $multiple.Replace(0,2,'//')
+    $null=$multiple.LexicalCache.Entry($multiple,$c,0,2)
+    $multiple.Replace(8,1,'B')
+    $freshCache=[CodepadLexicalCache]::new()
+    for($line=0;$line -lt $multiple.LineCount();$line++){
+        Assert ($multiple.LexicalCache.Entry($multiple,$c,0,$line) -eq $freshCache.Entry($multiple,$c,0,$line)) 'Overlapping edits disagreed with a full lexical rescan.'
+    }
     $splitModel=[CodepadModel]::new([CodepadSettings]::new())
     $split=$splitModel.NewTab('split','abcdef')
     $split.ToggleSplit()
@@ -13735,6 +13753,8 @@ class CodepadDocument {
 
     # Buffer 0 is the original text, buffer 1 the append-only add buffer.
     [char[]] $Original
+    hidden [Collections.Generic.List[int]]$OriginalBreaks = [Collections.Generic.List[int]]::new()
+    hidden [Collections.Generic.List[int]]$AddedBreaks = [Collections.Generic.List[int]]::new()
     [char[]] $Added
     [int] $AddedLength
     [System.Collections.Generic.List[CodepadPiece]] $Pieces
@@ -13760,6 +13780,8 @@ class CodepadDocument {
         $this.Revision = 0
         $this.Group = 0
         [int] $total = $this.Original.Length
+        [int]$newline=$this.NextBreak(0,0,$total)
+        while($newline -ge 0){$this.OriginalBreaks.Add($newline);$newline=$this.NextBreak(0,$newline+1,$total)}
         [int] $at = 0
         while ($at -lt $total) {
             [int] $take = [Math]::Min([CodepadDocument]::ChunkLength, $total - $at)
@@ -13783,11 +13805,14 @@ class CodepadDocument {
     }
 
     [int] CountBreaks([int] $buffer, [int] $start, [int] $length) {
-        [int] $count = 0
-        [int] $end = $start + $length
-        [int] $at = $this.NextBreak($buffer, $start, $end)
-        while ($at -ge 0) { $count = $count + 1; $at = $this.NextBreak($buffer, $at + 1, $end) }
-        return $count
+        if($buffer -eq 0){return [CodepadDocument]::BreakInsertionPoint($this.OriginalBreaks,$start+$length)-[CodepadDocument]::BreakInsertionPoint($this.OriginalBreaks,$start)}
+        return [CodepadDocument]::BreakInsertionPoint($this.AddedBreaks,$start+$length)-[CodepadDocument]::BreakInsertionPoint($this.AddedBreaks,$start)
+    }
+
+    hidden static [int] BreakInsertionPoint([Collections.Generic.List[int]]$Offsets,[int]$Position){
+        $slot=$Offsets.BinarySearch($Position)
+        if($slot -lt 0){return -1-$slot}
+        return $slot
     }
 
     [int] AppendText([string] $text) {
@@ -13801,6 +13826,8 @@ class CodepadDocument {
             $this.Added = $grown
         }
         $text.CopyTo(0, $this.Added, $start, $text.Length)
+        $newline=$this.NextBreak(1,$start,$needed)
+        while($newline -ge 0){$this.AddedBreaks.Add($newline);$newline=$this.NextBreak(1,$newline+1,$needed)}
         $this.AddedLength = $needed
         return $start
     }
@@ -13951,8 +13978,8 @@ class CodepadDocument {
     # The position where each line starts, in order; pieces without a line break are skipped whole.
     hidden [int[]]$cachedLineStarts
 
-    [int] IndexedLineEnd([int[]]$Starts,[int]$Line){
-        if($Line+1 -lt $Starts.Length){return $Starts[$Line+1]-1}
+    [int] LineEnd([int]$Line,[int]$Count){
+        if($Line+1 -lt $Count){return $this.LineStart($Line+1)-1}
         return $this.Length
     }
 
@@ -13997,13 +14024,10 @@ class CodepadDocument {
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
             [CodepadPiece] $piece = $this.Pieces[$index]
             if ($seen + $piece.LineBreaks -ge $line) {
-                [int] $end = $piece.Start + $piece.Length
-                [int] $at = $this.NextBreak($piece.Buffer, $piece.Start, $end)
-                while ($at -ge 0) {
-                    $seen = $seen + 1
-                    if ($seen -eq $line) { return $offset + ($at - $piece.Start) + 1 }
-                    $at = $this.NextBreak($piece.Buffer, $at + 1, $end)
-                }
+                [Collections.Generic.List[int]]$breaks=$this.OriginalBreaks
+                if($piece.Buffer -ne 0){$breaks=$this.AddedBreaks}
+                $slot=[CodepadDocument]::BreakInsertionPoint($breaks,$piece.Start)+$line-$seen-1
+                return $offset+$breaks[$slot]-$piece.Start+1
             }
             $seen = $seen + $piece.LineBreaks
             $offset = $offset + $piece.Length
@@ -17251,17 +17275,32 @@ class CodepadLexicalCache {
 
     hidden [Collections.Generic.List[int]]$Suffix
     hidden [int]$SuffixStart
+    hidden [int]$FixedSuffixStart=-1
+    hidden [int]$PendingCount
 
-    [int] CachedThrough(){return $this.Entries.Count-1}
+    [int] CachedThrough(){
+        if($this.FixedSuffixStart -ge 0){return $this.PendingCount-1}
+        return $this.Entries.Count-1
+    }
 
     [void] ContentChanged([int]$Revision,[int]$Line,[int]$OldSuffix,[int]$NewSuffix){
         $this.Suffix=$null
-        if($this.DocumentRevision -ne $Revision-1){$this.Entries.Clear()}
+        if($this.DocumentRevision -ne $Revision-1){$this.Entries.Clear();$this.FixedSuffixStart=-1}
+        $this.DocumentRevision=$Revision
+        if($OldSuffix -eq $NewSuffix -and $this.Entries.Count -gt $OldSuffix){
+            if($this.FixedSuffixStart -lt 0){$this.PendingCount=$Line+1}
+            else{$this.FixedSuffixStart=[Math]::Max($this.FixedSuffixStart,$this.PendingCount);$this.PendingCount=[Math]::Min($this.PendingCount,$Line+1)}
+            $this.FixedSuffixStart=[Math]::Max($this.FixedSuffixStart,$OldSuffix)
+            return
+        }
+        if($this.FixedSuffixStart -ge 0){
+            $this.Entries.RemoveRange($this.PendingCount,$this.Entries.Count-$this.PendingCount)
+            $this.FixedSuffixStart=-1
+        }
         if($this.Entries.Count -gt $OldSuffix){
             $this.Suffix=$this.Entries.GetRange($OldSuffix,$this.Entries.Count-$OldSuffix)
             $this.SuffixStart=$NewSuffix
         }
-        $this.DocumentRevision=$Revision
         $firstInvalid=$Line+1
         if($this.Entries.Count -gt $firstInvalid){
             $this.Entries.RemoveRange($firstInvalid,$this.Entries.Count-$firstInvalid)
@@ -17274,6 +17313,7 @@ class CodepadLexicalCache {
            $this.ProviderRevision -ne $Provider.ProviderRevision -or $this.InitialState -ne $InitialState){
             $this.Entries.Clear()
             $this.Suffix=$null
+            $this.FixedSuffixStart=-1
             $this.DocumentRevision=$Document.Revision
             $this.Kind=$Provider.Identity()
             $this.GrammarRevision=$Provider.GrammarRevision
@@ -17281,9 +17321,8 @@ class CodepadLexicalCache {
             $this.InitialState=$InitialState
             $this.Entries.Add($InitialState)
         }
-        if($this.Entries.Count -le $Line){
-            $starts=$Document.LineStarts()
-            while($this.Entries.Count -le $Line){
+        if($this.CachedThrough() -lt $Line){
+            while($this.CachedThrough() -lt $Line){
                 if($null -ne $this.Suffix){
                     $offset=$this.Entries.Count-1-$this.SuffixStart
                     if($offset -ge $this.Suffix.Count){$this.Suffix=$null}
@@ -17294,9 +17333,19 @@ class CodepadLexicalCache {
                         if($this.Entries.Count -gt $Line){break}
                     }
                 }
-                $previous=$this.Entries.Count-1
-                $text=$Document.GetText($starts[$previous],$starts[$previous+1]-$starts[$previous]-1)
-                $this.Entries.Add($Provider.Scan($text,$this.Entries[$previous],$null))
+                $previous=$this.CachedThrough()
+                $start=$Document.LineStart($previous)
+                $text=$Document.GetText($start,$Document.LineStart($previous+1)-$start-1)
+                $outgoing=$Provider.Scan($text,$this.Entries[$previous],$null)
+                if($this.FixedSuffixStart -lt 0){$this.Entries.Add($outgoing);continue}
+                $slot=$this.PendingCount
+                if($slot -ge $this.FixedSuffixStart -and $outgoing -eq $this.Entries[$slot]){
+                    $this.FixedSuffixStart=-1
+                }else{
+                    $this.Entries[$slot]=$outgoing
+                    $this.PendingCount++
+                    if($this.PendingCount -ge $this.Entries.Count){$this.FixedSuffixStart=-1}
+                }
             }
         }
         return $this.Entries[$Line]
@@ -17746,10 +17795,9 @@ class CodepadUi {
     [string]$ClipboardError
     [datetime]$ClipboardErrorUntil
     [double[]]$ScrollTrack
-    # The editor's gate: where each line of the active text starts (rebuilt when LineStartsKey changes), each
+    # The editor's gate: where each line of the active text starts (rebuilt when EditorRevisionKey changes), each
     # line's layout keyed by its format and text with the keys used this frame, and the lines the last frame drew.
-    [string]$LineStartsKey
-    [int[]]$LineStarts
+    [string]$EditorRevisionKey
     [CodepadSyntaxCache]$SyntaxLines = [CodepadSyntaxCache]::new()
     [Collections.Generic.Dictionary[string,IntPtr]]$LineLayouts
     [Collections.Generic.HashSet[string]]$LineLayoutsUsed
@@ -18762,24 +18810,22 @@ function Input-Insert([string]$Text){$value=Input-Value $ui.Focus;$start=[Math]:
 # lines, so the heights of the lines above the gate never need computing, with or without word wrap.
 
 # Where each line of the tab's text starts, rebuilt only when the text changes.
-function Update-LineStarts([CodepadTab]$Tab){
+function Update-EditorRevision([CodepadTab]$Tab){
     $key="$($Tab.Id)|$($Tab.Document.Revision)|$($Tab.Document.Length)"
-    if($key -eq $ui.LineStartsKey){return}
-    $ui.LineStarts=$Tab.Document.LineStarts();$ui.LineStartsKey=$key
+    if($key -eq $ui.EditorRevisionKey){return}
+    $ui.EditorRevisionKey=$key
 }
 
-# The line holding a position in the active text (Update-LineStarts first).
+# The line holding a position in the active document.
 function Get-LineIndex([int]$Position){
-    $starts=$ui.LineStarts;$low=0;$high=$starts.Length-1
-    while($low -lt $high){$middle=[int][Math]::Floor(($low+$high+1)/2);if($starts[$middle] -le $Position){$low=$middle}else{$high=$middle-1}}
-    return $low
+    return $model.Active().Document.LineOf($Position)
 }
 
-# A line of the active text without its line break (Update-LineStarts first).
+# A line of the active document without its line break.
 function Get-LineText([int]$LineNumber){
-    $active=$model.Active();$starts=$ui.LineStarts
-    $end=$active.Document.IndexedLineEnd($starts,$LineNumber)
-    return $active.Slice($starts[$LineNumber],$end-$starts[$LineNumber])
+    $active=$model.Active();$start=$active.Document.LineStart($LineNumber)
+    $end=$active.Document.LineEnd($LineNumber,$active.Document.LineCount())
+    return $active.Slice($start,$end-$start)
 }
 
 # The layout of one line in the editor's format, reused while the same text is drawn in the same format. Layouts
@@ -18848,7 +18894,7 @@ function Get-TableView([int]$Line,[CodepadTableRow]$Row){
     }
     if($first -gt 0 -and [CodepadTableRow]::Parse((Get-LineText ($first-1)))){return $null}
     $rows=[Collections.Generic.List[string]]::new()
-    for($number=$first;$number -lt $ui.LineStarts.Length;$number++){
+    for($number=$first;$number -lt $model.Active().Document.LineCount();$number++){
         $text=Get-LineText $number
         if(![CodepadTableRow]::Parse($text)){break}
         if($number-$first -ge 128){return $null}
@@ -18860,13 +18906,13 @@ function Get-TableView([int]$Line,[CodepadTableRow]$Row){
 
 function Move-TableCell([CodepadTab]$Tab,[bool]$Backward){
     if(!$Tab.View.Formatted){return $false}
-    Update-LineStarts $Tab
+    Update-EditorRevision $Tab
     $line=$Tab.Document.LineOf($Tab.View.Focus)
     $row=[CodepadTableRow]::Parse((Get-LineText $line))
     if(!$row){return $false}
     $view=Get-TableView $line $row
     if(!$view){return $false}
-    $offset=$Tab.View.Focus-$ui.LineStarts[$line]
+    $offset=$Tab.View.Focus-$Tab.Document.LineStart($line)
     $column=0
     while($column+2 -lt $row.Pipes.Length -and $offset -gt $row.Pipes[$column+1]){$column++}
     if($Backward){
@@ -18891,20 +18937,20 @@ function Move-TableCell([CodepadTab]$Tab,[bool]$Backward){
     while($start -lt $end -and $next.Source[$start] -eq ' '){$start++}
     while($end -gt $start -and $next.Source[$end-1] -eq ' '){$end--}
     $null=$ui.InlineTyping.Remove($Tab.Id)
-    $model.Select(($ui.LineStarts[$line]+$start),($ui.LineStarts[$line]+$end))
+    $model.Select(($Tab.Document.LineStart($line)+$start),($Tab.Document.LineStart($line)+$end))
     Invalidate $true
     return $true
 }
 
 function Edit-TableStructure([CodepadTab]$Tab,[string]$Operation){
     if(!$Tab.View.Formatted){return}
-    Update-LineStarts $Tab
+    Update-EditorRevision $Tab
     $line=$Tab.Document.LineOf($Tab.View.Focus)
     $row=[CodepadTableRow]::Parse((Get-LineText $line))
     if(!$row){return}
     $view=Get-TableView $line $row
     if(!$view){return}
-    $column=0;$offset=$Tab.View.Focus-$ui.LineStarts[$line]
+    $column=0;$offset=$Tab.View.Focus-$Tab.Document.LineStart($line)
     while($column+2 -lt $row.Pipes.Length -and $offset -gt $row.Pipes[$column+1]){$column++}
     if($Operation -eq 'remove-row' -and $line -le $view.FirstLine+1){return}
     if($Operation -eq 'remove-column' -and $row.Pipes.Length -le 2){return}
@@ -18930,9 +18976,9 @@ function Edit-TableStructure([CodepadTab]$Tab,[string]$Operation){
             $targetLine=$entries.Count-1
         }
     }
-    $start=$ui.LineStarts[$view.FirstLine]
+    $start=$Tab.Document.LineStart($view.FirstLine)
     $end=$Tab.Length()
-    if($view.LastLine+1 -lt $ui.LineStarts.Length){$end=$ui.LineStarts[$view.LastLine+1]-1}
+    if($view.LastLine+1 -lt $model.Active().Document.LineCount()){$end=$Tab.Document.LineStart($view.LastLine+1)-1}
     $replacement=[string]::Join([string][char]10,$entries.ToArray())
     Write-InlineBlock $start ($Tab.Slice($start,$end-$start)) $replacement
     $targetLine=[Math]::Clamp($targetLine,0,$entries.Count-1)
@@ -18959,7 +19005,7 @@ function Uses-Spelling([CodepadTab]$Tab){
 function Check-VisibleSpelling {
     if($ui.SpellingUnavailable -or $ui.PinchDistance -gt 0 -or $ui.TouchIntent -eq [CodepadTouchIntent]::Pan -or $null -ne $ui.CoastView -or $ui.Settings -or $ui.Minimized -or $ui.EntranceStatus -eq 'Animating' -or $null -eq $ui.GateLines){return}
     $tab=$model.Active()
-    if(!(Uses-Spelling $tab) -or $ui.LineStartsKey -ne "$($tab.Id)|$($tab.Document.Revision)|$($tab.Document.Length)"){return}
+    if(!(Uses-Spelling $tab) -or $ui.EditorRevisionKey -ne "$($tab.Id)|$($tab.Document.Revision)|$($tab.Document.Length)"){return}
     if(![object]::ReferenceEquals($ui.SpellingGate,$ui.GateLines)){
         $ui.SpellingGate=$ui.GateLines;$ui.SpellingLine=0
     }
@@ -18981,7 +19027,7 @@ function Paint-Editor {
     $tab=$model.Active()
     $bottom=if($settings.showStatusBar){37}else{0}
     $h=[Math]::Max(1,$ui.Height-80-$bottom)
-    Update-LineStarts $tab
+    Update-EditorRevision $tab
     if($null -ne $ui.LineLayoutsUsed){$ui.LineLayoutsUsed.Clear()}
     if($null -eq $tab.OtherView){
         Paint-EditorViewport $tab $tab.View 0 $ui.Width $h $false
@@ -19034,7 +19080,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     if($Viewport.HorizontalLimitKey -cne $horizontalKey){$Viewport.HorizontalLimitKey=$horizontalKey;$Viewport.MaxScrollX=0}
     if($Viewport.Wrap){$Viewport.ScrollX=0}
     $Viewport.HorizontalTrack=$null
-    $starts=$ui.LineStarts;$lineCount=$starts.Length
+    $lineCount=$Tab.Document.LineCount()
     if($Viewport.ZoomAnchorLine -ge 0){
         $zoomLine=[Math]::Min($Viewport.ZoomAnchorLine,$lineCount-1)
         $zoomHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $zoomLine) $formatted $Viewport $Width)).Height
@@ -19050,7 +19096,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $caretLine=Get-LineIndex $Viewport.Focus
     if($active -and $ui.EnsureCaret){
         $caretText=Get-LineText $caretLine
-        $caretPosition=$Viewport.Focus-$starts[$caretLine]
+        $caretPosition=$Viewport.Focus-$Tab.Document.LineStart($caretLine)
         $caretLayout=Get-LineLayout $caretText -Viewport $Viewport -Width $Width
         if($formatted){
             $caretInline=[CodepadInlineLine]::Map($caretText)
@@ -19140,7 +19186,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $gate=[Collections.Generic.List[CodepadGateLine]]::new()
     $tableView=$null
     for($line=$top;$line -lt $lineCount -and $y -lt $paintBottom;$line++){
-        $start=$starts[$line];$end=$tab.Document.IndexedLineEnd($starts,$line)
+        $start=$Tab.Document.LineStart($line);$end=$Tab.Document.LineEnd($line,$lineCount)
         $lineText=$tab.Slice($start,$end-$start)
         $layout=Get-LineLayout $lineText -Viewport $Viewport -Width $Width
         $inline=$null
@@ -19216,7 +19262,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $graphics.Unclip()
     $Viewport.Gate=$gate
     if($showMap){
-        Paint-ViewportMap $Tab $Viewport ($X+$Width-$mapWidth) $H $starts $ansi $Right $provider $lexicalKey $preview
+        Paint-ViewportMap $Tab $Viewport ($X+$Width-$mapWidth) $H $lineCount $ansi $Right $provider $lexicalKey $preview
     }
     if($active){
         $metrics=[CodepadTextMetrics]::new()
@@ -19247,11 +19293,10 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         Node $scrollId ($X+$Width-24) 80 24 $h ([FluentAction]::Scrollbar) $Right 'default'
     }
 }
-function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Height,[int[]]$Starts,[string[]]$Ansi,[bool]$Right,[CodepadLexerProvider]$Provider,[string]$LexicalKey,[bool]$Preview=$false){
+function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Height,[int]$Count,[string[]]$Ansi,[bool]$Right,[CodepadLexerProvider]$Provider,[string]$LexicalKey,[bool]$Preview=$false){
     $top=84.0
     $height=[Math]::Max(1,$Height-8)
     [double]$width=$settings.MinimapWidthInDips()
-    $count=$Starts.Length
     $nodeId=if($Right){'editor-minimap-right'}else{'editor-minimap'}
     $graphics.Fill($X,$top,$width,$height,(Alpha-Color (Color 'bg-window') 0.70),0)
     $graphics.Clip($X,$top,$width,$height)
@@ -19279,8 +19324,8 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
     }else{$map=$null;$Tab.Document.Map=$null}
     for($sample=0;$sample -lt $rows;$sample++){
         $line=[CodepadMinimap]::SampleLine($sample,$count,$rows)
-        $end=$Tab.Document.IndexedLineEnd($Starts,$line)
-        $length=[Math]::Min($width-6,($end-$Starts[$line])*0.6)
+        $end=$Tab.Document.LineEnd($line,$Count)
+        $length=[Math]::Min($width-6,($end-$Tab.Document.LineStart($line))*0.6)
         if($length -le 0){continue}
         $rowY=$top+$line*$pixelsPerLine
         if($soft){$graphics.Fill(($X+2),($rowY-0.6),($length+1),2.2,$haloInk,0.7)}
@@ -19334,26 +19379,29 @@ function Step-DocumentMinimap {
     $doc=$tab.Document
     $map=$doc.Map
     if($null -eq $map -or $map.Revision -ne $doc.Revision -or $null -eq $doc.LexicalCache){return}
-    $starts=$doc.LineStarts()
-    $rows=[Math]::Min($starts.Length,120)
+    $lineCount=$doc.LineCount()
+    $rows=[Math]::Min($lineCount,120)
     if($map.Ready -ge $rows){return}
-    $through=[Math]::Min($starts.Length-1,$doc.LexicalCache.CachedThrough()+96)
+    $through=[Math]::Min($lineCount-1,$doc.LexicalCache.CachedThrough()+96)
     $first=$map.Ready
+    $changed=$false
     $limit=[Math]::Min($rows,$first+6)
     for($sample=$first;$sample -lt $limit;$sample++){
-        $line=[CodepadMinimap]::SampleLine($sample,$starts.Length,$rows)
+        $line=[CodepadMinimap]::SampleLine($sample,$lineCount,$rows)
         if($line -gt $through){
             if($sample -eq $first){$null=$doc.LexicalCache.Entry($doc,$map.Provider,0,$through)}
             break
         }
         $incoming=$doc.LexicalCache.Entry($doc,$map.Provider,0,$line)
-        $start=$starts[$line]
-        $length=$doc.IndexedLineEnd($starts,$line)-$start
+        $start=$doc.LineStart($line)
+        $length=$doc.LineEnd($line,$lineCount)-$start
         $spans=$ui.SyntaxLines.Get($map.Provider,$doc.GetText($start,$length),$incoming,$map.Key)
-        if($sample -lt $map.Samples.Count){$map.Samples[$sample]=$spans}else{$map.Samples.Add($spans)}
+        if($sample -lt $map.Samples.Count){
+            if(![object]::ReferenceEquals($map.Samples[$sample],$spans)){$map.Samples[$sample]=$spans;$changed=$true}
+        }else{$map.Samples.Add($spans);$changed=$true}
         $map.Ready++
     }
-    if($map.Ready -gt $first){Invalidate}
+    if($changed){Invalidate}
 }
 
 function Set-MinimapDrag([double]$Y){
@@ -19745,7 +19793,7 @@ function Paint-Menus {
         $activeTab=$model.Active()
         $table=$null;$caretRow=$null;$caretLine=0
         if($activeTab.View.Formatted){
-            Update-LineStarts $activeTab
+            Update-EditorRevision $activeTab
             $caretLine=$activeTab.Document.LineOf($activeTab.View.Focus)
             $caretRow=[CodepadTableRow]::Parse((Get-LineText $caretLine))
             if($caretRow){$table=Get-TableView $caretLine $caretRow}
@@ -20273,7 +20321,7 @@ function Move-InlineCaret([CodepadTab]$Tab,[bool]$Backward,[bool]$Extend){
 function Get-SelectedDisplayText([CodepadTab]$Tab,[int]$Start,[int]$Length){
     if(!$Tab.View.Formatted){return $Tab.Slice($Start,$Length)}
     $end=$Start+$Length
-    Update-LineStarts $Tab
+    Update-EditorRevision $Tab
     $firstLine=$Tab.Document.LineOf($Start)
     $lastLine=$Tab.Document.LineOf($end)
     $row=[CodepadTableRow]::Parse((Get-LineText $firstLine))
@@ -20281,7 +20329,7 @@ function Get-SelectedDisplayText([CodepadTab]$Tab,[int]$Start,[int]$Length){
         $view=Get-TableView $firstLine $row
         if($view){
             if($firstLine -eq $lastLine -and $firstLine -ne $view.FirstLine+1){
-                $rowStart=$ui.LineStarts[$firstLine]
+                $rowStart=$Tab.Document.LineStart($firstLine)
                 for($column=0;$column+1 -lt $row.Pipes.Length;$column++){
                     $cellStart=$rowStart+$row.Pipes[$column]+1;$cellEnd=$rowStart+$row.Pipes[$column+1]
                     if($Start -ge $cellStart -and $end -le $cellEnd){
@@ -20323,14 +20371,14 @@ function Edit-InlineText([CodepadTab]$Tab,[string]$Replacement,[int]$Direction){
     $to=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
     $firstLine=$Tab.Document.LineOf($from)
     $lastLine=$Tab.Document.LineOf($to)
-    Update-LineStarts $Tab
+    Update-EditorRevision $Tab
     $tableRow=[CodepadTableRow]::Parse((Get-LineText $firstLine))
     if($tableRow){
         $table=Get-TableView $firstLine $tableRow
         if($table){
             if($firstLine -ne $lastLine -or $firstLine -eq $table.FirstLine+1 -or
                 $Replacement.Contains('|') -or $Replacement.Contains([char]10) -or $Replacement.Contains([char]13)){return $true}
-            $startOffset=$from-$ui.LineStarts[$firstLine];$endOffset=$to-$ui.LineStarts[$firstLine]
+            $startOffset=$from-$Tab.Document.LineStart($firstLine);$endOffset=$to-$Tab.Document.LineStart($firstLine)
             $editable=$false
             for($column=0;$column+1 -lt $tableRow.Pipes.Length;$column++){
                 $left=$tableRow.Pipes[$column]+1;$right=$tableRow.Pipes[$column+1]
@@ -20548,18 +20596,18 @@ function Key-Input([CodepadWindowEvent]$Event){
         {$_ -in @(38,40,33,34)}{
             # Up and Down move a wrapped row within the line, then into the neighbouring line; Page Up and Down move
             # the caret and the gate by the gate's height in lines. Each lays out only the lines it touches.
-            $tab=$model.Active();Update-LineStarts $tab;$starts=$ui.LineStarts
+            $tab=$model.Active();$lineCount=$tab.Document.LineCount()
             $line=Get-LineIndex $tab.View.Focus;$layout=Get-LineLayout (Get-LineText $line)
-            $caret=$graphics.Caret($layout,[uint32]($tab.View.Focus-$starts[$line]),$false);$position=$tab.View.Focus
+            $caret=$graphics.Caret($layout,[uint32]($tab.View.Focus-$tab.Document.LineStart($line)),$false);$position=$tab.View.Focus
             if($key -in @(33,34)){
                 $step=[Math]::Max(1,$(if($null -ne $ui.GateLines){$ui.GateLines.Count}else{1})-1);if($key -eq 33){$step=-$step}
-                $target=[Math]::Clamp($line+$step,0,$starts.Length-1);$tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+$step,0,$starts.Length-1)
-                $hit=$graphics.HitText((Get-LineLayout (Get-LineText $target)),$caret.X,1);$position=$starts[$target]+$hit.Position
+                $target=[Math]::Clamp($line+$step,0,$lineCount-1);$tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+$step,0,$lineCount-1)
+                $hit=$graphics.HitText((Get-LineLayout (Get-LineText $target)),$caret.X,1);$position=$tab.Document.LineStart($target)+$hit.Position
             }else{
                 $rowY=$caret.Y+$caret.Height/2+$(if($key -eq 38){-$caret.Height}else{$caret.Height})
-                if($rowY -ge 0 -and $rowY -lt $graphics.Metrics($layout).Height){$hit=$graphics.HitText($layout,$caret.X,$rowY);$position=$starts[$line]+$hit.Position}
-                elseif($key -eq 38 -and $line -gt 0){$above=Get-LineLayout (Get-LineText ($line-1));$hit=$graphics.HitText($above,$caret.X,($graphics.Metrics($above).Height-1));$position=$starts[$line-1]+$hit.Position}
-                elseif($key -eq 40 -and $line+1 -lt $starts.Length){$hit=$graphics.HitText((Get-LineLayout (Get-LineText ($line+1))),$caret.X,1);$position=$starts[$line+1]+$hit.Position}
+                if($rowY -ge 0 -and $rowY -lt $graphics.Metrics($layout).Height){$hit=$graphics.HitText($layout,$caret.X,$rowY);$position=$tab.Document.LineStart($line)+$hit.Position}
+                elseif($key -eq 38 -and $line -gt 0){$above=Get-LineLayout (Get-LineText ($line-1));$hit=$graphics.HitText($above,$caret.X,($graphics.Metrics($above).Height-1));$position=$tab.Document.LineStart($line-1)+$hit.Position}
+                elseif($key -eq 40 -and $line+1 -lt $lineCount){$hit=$graphics.HitText((Get-LineLayout (Get-LineText ($line+1))),$caret.X,1);$position=$tab.Document.LineStart($line+1)+$hit.Position}
             }
             $model.Select($(if($shift){$tab.View.Anchor}else{$position}),$position)
         }
