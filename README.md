@@ -50,6 +50,64 @@ You can also start that executable directly:
 When you customize the icon, Codepad maintains **Codepad (custom icon).lnk** in its per-user data directory.
 The shortcut follows the icon selected in the title bar and can be pinned separately.
 
+## Edit through a PSC projection
+
+`Codepad.ps1` is the canonical source. PSC projects its declarations into disposable
+worktrees under `build/`. Keep each tree tied to the canonical revision from which it
+was created. Review a collated candidate before replacing the canonical file.
+
+Use PowerShell 7.7.0 on .NET 11 and the projection-enabled PSC script from
+`68a3953cf4559702c98d35337e639fce630ff1ef`. The native release build still uses
+`bb28789d2f4ddd6d73bcaeaad59354a597e66c5d` and its matching runtime.
+
+```powershell
+$psc = 'C:/Dev/PSC/PSC.ps1'
+$tree = './build/codepad-edit'
+./tools/Edit-CodepadSource.ps1 Project -ProjectionCompiler $psc -TreeDirectory $tree
+./tools/Edit-CodepadSource.ps1 Status -ProjectionCompiler $psc -TreeDirectory $tree
+./tools/Edit-CodepadSource.ps1 Diff -ProjectionCompiler $psc -TreeDirectory $tree
+./tools/Edit-CodepadSource.ps1 Collate -ProjectionCompiler $psc -TreeDirectory $tree -OutputPath ./build/Codepad.candidate.ps1
+```
+
+PSC puts types such as `CodepadDocument`, `CodepadGraphics`, and
+`CodepadLexerProvider` in `Source/Types`. Named commands and render functions
+are in `Source/Functions`, alongside distinct verification and historical comparison
+units such as `Invoke-Model.Verify.ps1`, `Invoke-Design.ps1`, and
+`Invoke-CodepadComparison.ps1`. `Layout` retains ordered fragments between
+declarations. `PSC.tree` records unit identity, order, and the base digest.
+Keep notes and generated output outside the tree.
+
+For a structural edit, acquire a reference from the projected document itself.
+This example inspects the line lookup function.
+
+```powershell
+$api = & $psc -Mode Api
+$doc = $api.OpenDocument((Join-Path $tree 'Source/Functions/Get-LineIndex.ps1'))
+$hit = $doc.Find('Declaration', 'Get-LineIndex', '', 1)[0]
+$hit.Target.Extent.Text
+# Use $doc.Replace($hit, $replacement) and $doc.Save() to stage an edit.
+```
+
+PSC collation validates declaration boundaries and rejects missing or untracked
+units. The wrapper checks the tree against the current canonical source and
+requires a fresh candidate path. After reviewing and promoting the candidate,
+start a fresh projection for the next revision. PSC currently requires explicit
+canonical edits for adding, deleting, or renaming declarations.
+PSC's revision-bound document API currently parses a unit in isolation. If a
+projected class needs sibling types to parse, edit that projected file directly
+and use PSC's whole-candidate collation checks to validate the edit.
+
+Use PSC's semantic graph against a directory containing a single canonical
+snapshot when investigating dependencies. A projected unit can refer to
+declarations in other units or across layout fragments. The graph's reported
+edges are advisory and the native build and regression gates remain required.
+
+```powershell
+New-Item -ItemType Directory ./build/codepad-graph
+Copy-Item ./Codepad.ps1 ./build/codepad-graph/
+$graph = & $psc -Mode Graph -ProjectPath ./build/codepad-graph
+```
+
 ## Checks
 
 ```powershell
