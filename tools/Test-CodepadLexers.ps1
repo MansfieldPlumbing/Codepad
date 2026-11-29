@@ -148,6 +148,29 @@ $family=@'
         if($spans.Count -ne 2 -or $spans[0].Palette -ne 13 -or $spans[1].Palette -ne 14){
             throw 'TypeScript did not apply its keyword and type table.'
         }
+        [string[]]$extensions=@('.JAVA','.kt','.go','.dart','.hlsli','.frag')
+        [string[]]$names=@('Java','Kotlin','Go','Dart','HLSL','GLSL')
+        [string[]]$keywords=@('class','fun','func','mixin','cbuffer','layout')
+        [string[]]$types=@('int','Int','string','String','float4','vec4')
+        for($i=0;$i -lt $extensions.Length;$i++){
+            $provider=[CodepadLexerProvider]::ForExtension($extensions[$i])
+            if($null -eq $provider -or $provider.DisplayName() -cne $names[$i]){
+                throw ('Extension selected the wrong grammar for '+$extensions[$i])
+            }
+            $spans.Clear()
+            $opening='/* '+$keywords[$i]
+            $state=$provider.Scan($opening,0,$spans)
+            if($state -ne 1 -or $spans.Count -ne 1 -or $spans[0].Palette -ne 8 -or $provider.Scan($opening,0,$null) -ne 1){
+                throw ('Block comment state failed for '+$names[$i])
+            }
+            $spans.Clear()
+            $closing='*/ '+$keywords[$i]+' '+$types[$i]+' "text" 42'
+            $state=$provider.Scan($closing,$state,$spans)
+            if($state -ne 0 -or $spans.Count -ne 5 -or $spans[0].Palette -ne 8 -or $spans[1].Palette -ne 13 -or
+                $spans[2].Palette -ne 14 -or $spans[3].Palette -ne 10 -or $spans[4].Palette -ne 11){
+                throw ('Token classifications failed for '+$names[$i])
+            }
+        }
 '@
 $program = ($declarations.Extent.Text -join [Environment]::NewLine) + [Environment]::NewLine + $runner.Replace('FAMILY_CHECKS',$(if($Baseline){''}else{$family})).Replace('SCAN_BODY',$body).Replace('FIXTURE_FIELDS',$(if($Baseline){''}else{$fields}))
 if ($Emit) {
