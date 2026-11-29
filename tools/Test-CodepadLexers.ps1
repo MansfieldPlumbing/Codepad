@@ -73,6 +73,7 @@ FIXTURE_FIELDS
     }
 
     static [void] Run(){
+        FAMILY_CHECKS
         [CodepadLexerFixture]::Check($false,'/* open',0,1,'0:7:8;')
         [CodepadLexerFixture]::Check($false,'*/ int IF 3',1,0,'0:2:8;3:3:14;10:1:11;')
         [CodepadLexerFixture]::Check($false,' #define X \',0,2,'1:1:9;2:6:9;9:1:9;11:1:9;')
@@ -111,7 +112,44 @@ $fields=@'
     hidden static [CodepadLexerProvider]$CProvider = [CodepadLexerProvider]::ForExtension('.c')
     hidden static [CodepadLexerProvider]$PowerShellProvider = [CodepadLexerProvider]::ForExtension('.ps1')
 '@
-$program = ($declarations.Extent.Text -join [Environment]::NewLine) + [Environment]::NewLine + $runner.Replace('SCAN_BODY',$body).Replace('FIXTURE_FIELDS',$(if($Baseline){''}else{$fields}))
+$family=@'
+        $cpp=[CodepadLexerProvider]::ForExtension('.cpp')
+        $cs=[CodepadLexerProvider]::ForExtension('.cs')
+        $js=[CodepadLexerProvider]::ForExtension('.js')
+        $ts=[CodepadLexerProvider]::ForExtension('.ts')
+        $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+        if($cpp.DisplayName() -ne 'C++' -or $cs.DisplayName() -ne 'C#' -or $js.DisplayName() -ne 'JavaScript' -or $ts.DisplayName() -ne 'TypeScript'){
+            throw 'Extension selects the wrong grammar.'
+        }
+        $state=$cpp.Scan('/* comment',0,$null)
+        $state=$cpp.Scan('*/ constexpr int x = 9;',$state,$spans)
+        if($state -ne 0 -or $spans.Count -ne 4 -or $spans[1].Palette -ne 13 -or $spans[2].Palette -ne 14){
+            throw 'C++ did not resume after its block comment.'
+        }
+        $spans.Clear()
+        $state=$cs.Scan('@"starting',0,$null)
+        if($state -eq 0){throw 'C# lost its verbatim-string state.'}
+        $state=$cs.Scan('literal "" // text"; int',$state,$spans)
+        if($state -ne 0 -or $spans.Count -ne 2 -or $spans[0].Palette -ne 10 -or $spans[1].Palette -ne 14){
+            throw 'C# did not resume after its verbatim string.'
+        }
+        $spans.Clear()
+        $open='const text = '+[char]96+'first'
+        $state=$js.Scan($open,0,$null)
+        if($state -eq 0){throw 'JavaScript lost its template-string state.'}
+        $state=$js.Scan(('second'+[char]96+'; return'),$state,$spans)
+        if($state -ne 0 -or $spans.Count -ne 2 -or $spans[0].Palette -ne 10 -or $spans[1].Palette -ne 13){
+            throw 'JavaScript did not resume after its template string.'
+        }
+        $spans.Clear()
+        $null=$js.Scan('interface number',0,$spans)
+        if($spans.Count -ne 0){throw 'JavaScript colored TypeScript-only words.'}
+        $null=$ts.Scan('interface number',0,$spans)
+        if($spans.Count -ne 2 -or $spans[0].Palette -ne 13 -or $spans[1].Palette -ne 14){
+            throw 'TypeScript did not apply its keyword and type table.'
+        }
+'@
+$program = ($declarations.Extent.Text -join [Environment]::NewLine) + [Environment]::NewLine + $runner.Replace('FAMILY_CHECKS',$(if($Baseline){''}else{$family})).Replace('SCAN_BODY',$body).Replace('FIXTURE_FIELDS',$(if($Baseline){''}else{$fields}))
 if ($Emit) {
     [IO.File]::WriteAllText([IO.Path]::GetFullPath($Emit),$program)
 } else {

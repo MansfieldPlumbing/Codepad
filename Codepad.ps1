@@ -102,6 +102,7 @@ class CodepadViewport {
     [double]$ScrollX
     [double]$ScrollY
     [double]$MaxScrollY
+    [string]$ScrollLimitKey
     [double]$WheelStep = 3.0
     [datetime]$LastEdit = [datetime]::MinValue
     [int]$LastEditEnd = -1
@@ -120,6 +121,12 @@ class CodepadViewport {
     [double[]]$Origin
     [double[]]$ScrollTrack
     [Collections.Generic.List[CodepadGateLine]]$Gate
+
+    [bool] Contains([double]$X,[double]$Y){
+        $bounds=$this.Rect
+        return $null -ne $bounds -and $X -ge $bounds[0] -and $Y -ge $bounds[1] -and
+            $X -lt $bounds[0]+$bounds[2] -and $Y -lt $bounds[1]+$bounds[3]
+    }
 
     [CodepadViewport] Copy(){
         $view=[CodepadViewport]::new()
@@ -165,6 +172,12 @@ class CodepadTab {
         }
         $this.OtherView=$this.View.Copy()
         $this.Document.Views.Add($this.OtherView)
+    }
+
+    [CodepadViewport] ViewportAt([double]$X,[double]$Y){
+        if($this.View.Contains($X,$Y)){return $this.View}
+        if($null -ne $this.OtherView -and $this.OtherView.Contains($X,$Y)){return $this.OtherView}
+        return $null
     }
 
     [double] Divider([double]$Width){
@@ -1338,6 +1351,9 @@ $Native
 
 # Folded from src\Window.Windows.ps1
 class CodepadWindowEvent {
+    [bool]$TouchMouse
+    [long]$InputTick
+    [int]$GestureX
     [int]$GestureY
     [double]$GestureDistance
     [string]$Kind
@@ -1437,6 +1453,10 @@ class CodepadWindow {
     hidden [Threading.ManualResetEventSlim]$exited = [Threading.ManualResetEventSlim]::new($false)
     # The window thread's own buffers: its MSG and the window procedure's scratch, apart from the app thread's.
     hidden [IntPtr]$pumpMessage
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] GetPointerType([uint]$Pointer,[IntPtr]$Type) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [IntPtr] GetMessageExtraInfo() { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('user32.dll')]
     static [int] SetGestureConfig([IntPtr]$Window,[uint]$Reserved,[uint]$Count,[IntPtr]$Config,[uint]$Size) { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('user32.dll')]
@@ -1921,6 +1941,33 @@ class CodepadWindow {
                 [Runtime.InteropServices.Marshal]::WriteInt32($config,20,0)
                 $null=[CodepadWindow]::SetGestureConfig($Handle,0,2,$config,12)
             }
+            if($Message -ge 0x0245 -and $Message -le 0x0247){
+                $pointer=[uint]($WParam.ToInt64() -band 0xffff)
+                $info=$this.procedureScratch
+                if([CodepadWindow]::GetPointerType($pointer,$info) -ne 0 -and [Runtime.InteropServices.Marshal]::ReadInt32($info) -eq 2){
+                    $packed=$LParam.ToInt64()
+                    $sx=[int]($packed -band 0xffff);if($sx -ge 32768){$sx-=65536}
+                    $sy=[int](($packed -shr 16) -band 0xffff);if($sy -ge 32768){$sy-=65536}
+                    [Runtime.InteropServices.Marshal]::WriteInt32($info,0,$sx)
+                    [Runtime.InteropServices.Marshal]::WriteInt32($info,4,$sy)
+                    if([CodepadWindow]::ScreenToClient($Handle,$info) -ne 0){
+                        $touch=[CodepadWindowEvent]::new()
+                        $touch.Kind='touchContact'
+                        $touch.W=$pointer;$touch.Message=$Message
+                        $touch.GestureX=[Runtime.InteropServices.Marshal]::ReadInt32($info)
+                        $touch.GestureY=[Runtime.InteropServices.Marshal]::ReadInt32($info,4)
+                        $touch.InputTick=[Diagnostics.Stopwatch]::GetTimestamp()
+                        $this.events.Enqueue($touch)
+                    }
+                }
+            }
+            if($Message -eq 0x024C){
+                $touch=[CodepadWindowEvent]::new()
+                $touch.Kind='touchContact'
+                $touch.W=$WParam.ToInt64() -band 0xffff
+                $touch.Message=$Message
+                $this.events.Enqueue($touch)
+            }
             if($Message -eq 0x0119){ # WM_GESTURE
                 $info=$this.procedureScratch
                 [Runtime.InteropServices.Marshal]::WriteInt32($info,0,56)
@@ -1936,6 +1983,7 @@ class CodepadWindow {
                                 $event.Kind='gesture'
                                 $event.W=$kind
                                 $event.L=[Runtime.InteropServices.Marshal]::ReadInt32($info,4)
+                                $event.GestureX=[Runtime.InteropServices.Marshal]::ReadInt32($point)
                                 $event.GestureY=[Runtime.InteropServices.Marshal]::ReadInt32($point,4)
                                 $event.GestureDistance=[double]([Runtime.InteropServices.Marshal]::ReadInt64($info,40) -band 0xffffffffL)
                                 $this.events.Enqueue($event)
@@ -1959,6 +2007,10 @@ class CodepadWindow {
             if ($Message -eq 0x0200 -or $Message -eq 0x0201 -or $Message -eq 0x0202 -or $Message -eq 0x0203 -or $Message -eq 0x0204 -or $Message -eq 0x0205 -or $Message -eq 0x0208 -or $Message -eq 0x020A -or $Message -eq 0x0100 -or $Message -eq 0x0102 -or $Message -eq 0x0104) {
                 $event = [CodepadWindowEvent]::new()
                 $event.Kind = 'input'; $event.Message = $Message; $event.W = $WParam.ToInt64(); $event.L = $LParam.ToInt64()
+                if($Message -ge 0x0200){
+                    $extra=[CodepadWindow]::GetMessageExtraInfo().ToInt64()
+                    $event.TouchMouse=($extra -band 0xFFFFFF80L) -eq 0xFF515780L
+                }
                 $event.Ctrl = ([CodepadWindow]::GetKeyState(0x11) -band 0x8000) -ne 0
                 $event.Shift = ([CodepadWindow]::GetKeyState(0x10) -band 0x8000) -ne 0
                 $event.Alt = ([CodepadWindow]::GetKeyState(0x12) -band 0x8000) -ne 0
@@ -13869,6 +13921,11 @@ class CodepadDocument {
     # The position where each line starts, in order; pieces without a line break are skipped whole.
     hidden [int[]]$cachedLineStarts
 
+    [int] IndexedLineEnd([int[]]$Starts,[int]$Line){
+        if($Line+1 -lt $Starts.Length){return $Starts[$Line+1]-1}
+        return $this.Length
+    }
+
     [int[]] LineStarts() {
         if($null -ne $this.cachedLineStarts){return $this.cachedLineStarts}
         [System.Collections.Generic.List[int]] $starts = [System.Collections.Generic.List[int]]::new()
@@ -16738,6 +16795,8 @@ class CodepadDelimitedGrammar {
     [bool]$SingleQuotes = $true
     [bool]$ContinuedLines = $true
     [bool]$SignedNumbers
+    [bool]$TemplateQuotes
+    [bool]$VerbatimQuotes
     [bool]$Comments = $true
     [CodepadLexerWords]$Words
 }
@@ -16753,7 +16812,8 @@ class CodepadDelimitedLexer {
             while($leading -lt $length -and [char]::IsWhiteSpace($Text[$leading])){$leading++}
             $directive=$leading -lt $length -and $Text[$leading] -eq $Grammar.DirectiveMarker -and $Grammar.DirectiveMarker -ne [char]0
         }
-        $quote=$State -shr 2
+        $quote=($State -shr 2) -band 255
+        $verbatim=($State -band 1024) -ne 0
         while($i -lt $length){
             $start=$i
             $c=$Text[$i]
@@ -16767,12 +16827,18 @@ class CodepadDelimitedLexer {
                 $color=8
             }elseif($quote -eq 0 -and $c -eq $Grammar.CommentStart -and $next -eq $Grammar.LineComment -and $Grammar.Comments){
                 $i=$length;$color=8
-            }elseif($quote -ne 0 -or $c -eq '"' -or ($c -eq "'" -and $Grammar.SingleQuotes)){
-                if($quote -eq 0){$quote=[int]$c;$i++}
+            }elseif($quote -ne 0 -or $c -eq '"' -or ($c -eq "'" -and $Grammar.SingleQuotes) -or
+                    ($c -eq [char]96 -and $Grammar.TemplateQuotes) -or ($c -eq '@' -and $next -eq '"' -and $Grammar.VerbatimQuotes)){
+                if($quote -eq 0){
+                    if($c -eq '@'){$quote=34;$verbatim=$true;$i+=2}
+                    else{$quote=[int]$c;$i++}
+                }
                 while($i -lt $length){
                     $ch=$Text[$i];$i++
-                    if($ch -eq '\'){$i=[Math]::Min($length,$i+1);continue}
-                    if([int]$ch -eq $quote){$quote=0;break}
+                    if(!$verbatim -and $ch -eq '\'){$i=[Math]::Min($length,$i+1);continue}
+                    if([int]$ch -ne $quote){continue}
+                    if($verbatim -and $i -lt $length -and $Text[$i] -eq '"'){$i++;continue}
+                    $quote=0;$verbatim=$false;break
                 }
                 $color=10
             }elseif([char]::IsLetter($c) -or $c -eq '_'){
@@ -16801,7 +16867,8 @@ class CodepadDelimitedLexer {
         $exit=0
         if($block){$exit=1}
         if($continued -and $directive){$exit=$exit -bor 2}
-        if($continued){$exit=$exit -bor ($quote -shl 2)}
+        if($continued -or $quote -eq 96 -or $verbatim){$exit=$exit -bor ($quote -shl 2)}
+        if($verbatim){$exit=$exit -bor 1024}
         return $exit
     }
 }
@@ -16920,6 +16987,10 @@ enum CodepadLexerKind {
     C
     PowerShell
     Json
+    Cpp
+    CSharp
+    JavaScript
+    TypeScript
 }
 
 # State belongs to this provider revision. Pass a null buffer to compute only the outgoing state.
@@ -16928,9 +16999,50 @@ class CodepadLexerProvider {
     hidden [CodepadLexerKind]$Kind
     [int]$GrammarRevision
     [long]$ProviderRevision
+    hidden [CodepadDelimitedGrammar]$Grammar
+    hidden [string]$LanguageName
     hidden static [CodepadLexerProvider]$C = [CodepadLexerProvider]::new([CodepadLexerKind]::C,1,1)
     hidden static [CodepadLexerProvider]$PowerShell = [CodepadLexerProvider]::new([CodepadLexerKind]::PowerShell,1,1)
     hidden static [CodepadLexerProvider]$Json = [CodepadLexerProvider]::new([CodepadLexerKind]::Json,1,1)
+
+    hidden static [CodepadLexerProvider]$Cpp = [CodepadLexerProvider]::Braced(
+        [CodepadLexerKind]::Cpp,'C++',[char]35,$true,$false,$false,
+        [string[]]@('alignas','alignof','auto','break','case','catch','class','concept','const','consteval','constexpr','constinit','continue','co_await','co_return','co_yield','default','delete','do','else','enum','explicit','export','extern','for','friend','goto','if','inline','mutable','namespace','new','noexcept','nullptr','operator','private','protected','public','requires','return','sizeof','static','struct','switch','template','this','throw','try','typedef','typename','union','using','virtual','volatile','while'),
+        [string[]]@('bool','char','char8_t','char16_t','char32_t','double','float','int','long','short','signed','unsigned','void','wchar_t'))
+    hidden static [CodepadLexerProvider]$CSharp = [CodepadLexerProvider]::Braced(
+        [CodepadLexerKind]::CSharp,'C#',[char]35,$false,$false,$true,
+        [string[]]@('abstract','as','async','await','base','break','case','catch','checked','class','const','continue','default','delegate','do','else','enum','event','extern','false','finally','fixed','for','foreach','goto','if','in','interface','internal','is','lock','namespace','new','null','operator','out','override','params','private','protected','public','readonly','record','ref','return','sealed','sizeof','stackalloc','static','struct','switch','this','throw','true','try','typeof','unchecked','unsafe','using','virtual','volatile','while','yield'),
+        [string[]]@('bool','byte','char','decimal','double','float','int','long','nint','nuint','object','sbyte','short','string','uint','ulong','ushort','void'))
+    hidden static [CodepadLexerProvider]$JavaScript = [CodepadLexerProvider]::ScriptLanguage([CodepadLexerKind]::JavaScript,'JavaScript')
+    hidden static [CodepadLexerProvider]$TypeScript = [CodepadLexerProvider]::ScriptLanguage([CodepadLexerKind]::TypeScript,'TypeScript')
+
+    hidden static [CodepadLexerProvider] Braced([CodepadLexerKind]$Kind,[string]$Name,[char]$Directive,[bool]$Continue,[bool]$Template,[bool]$Verbatim,[string[]]$Keywords,[string[]]$Types){
+        $provider=[CodepadLexerProvider]::new($Kind,1,1)
+        $provider.LanguageName=$Name
+        $provider.Grammar=[CodepadDelimitedGrammar]@{
+            CommentStart=[char]47
+            LineComment=[char]47
+            BlockComment=[char]42
+            BlockEnd='*/'
+            DirectiveMarker=$Directive
+            ContinuedLines=$Continue
+            TemplateQuotes=$Template
+            VerbatimQuotes=$Verbatim
+            Words=[CodepadLexerWords]::new($Keywords,$Types,$false)
+        }
+        return $provider
+    }
+
+    hidden static [CodepadLexerProvider] ScriptLanguage([CodepadLexerKind]$Kind,[string]$Name){
+        $words=[Collections.Generic.List[string]]::new()
+        $words.AddRange([string[]]@('async','await','break','case','catch','class','const','continue','debugger','default','delete','do','else','export','extends','false','finally','for','function','if','import','in','instanceof','let','new','null','of','return','super','switch','this','throw','true','try','typeof','var','void','while','with','yield'))
+        [string[]]$types=@()
+        if($Kind -eq [CodepadLexerKind]::TypeScript){
+            $words.AddRange([string[]]@('abstract','asserts','declare','enum','implements','infer','interface','keyof','namespace','override','private','protected','public','readonly','satisfies','type'))
+            $types=@('any','bigint','boolean','never','number','object','string','symbol','undefined','unknown')
+        }
+        return [CodepadLexerProvider]::Braced($Kind,$Name,[char]0,$true,$true,$false,$words.ToArray(),$types)
+    }
 
     CodepadLexerProvider([CodepadLexerKind]$Kind,[int]$GrammarRevision,[long]$ProviderRevision){
         $this.Kind=$Kind
@@ -16946,6 +17058,19 @@ class CodepadLexerProvider {
             '.psm1' {return [CodepadLexerProvider]::PowerShell}
             '.psd1' {return [CodepadLexerProvider]::PowerShell}
             '.json' {return [CodepadLexerProvider]::Json}
+            '.cpp' {return [CodepadLexerProvider]::Cpp}
+            '.cc' {return [CodepadLexerProvider]::Cpp}
+            '.cxx' {return [CodepadLexerProvider]::Cpp}
+            '.hpp' {return [CodepadLexerProvider]::Cpp}
+            '.hh' {return [CodepadLexerProvider]::Cpp}
+            '.hxx' {return [CodepadLexerProvider]::Cpp}
+            '.cs' {return [CodepadLexerProvider]::CSharp}
+            '.js' {return [CodepadLexerProvider]::JavaScript}
+            '.mjs' {return [CodepadLexerProvider]::JavaScript}
+            '.cjs' {return [CodepadLexerProvider]::JavaScript}
+            '.ts' {return [CodepadLexerProvider]::TypeScript}
+            '.mts' {return [CodepadLexerProvider]::TypeScript}
+            '.cts' {return [CodepadLexerProvider]::TypeScript}
         }
         return $null
     }
@@ -16955,12 +17080,14 @@ class CodepadLexerProvider {
     [string] DisplayName(){
         if($this.Kind -eq [CodepadLexerKind]::C){return 'C'}
         if($this.Kind -eq [CodepadLexerKind]::Json){return 'JSON'}
+        if(![string]::IsNullOrEmpty($this.LanguageName)){return $this.LanguageName}
         return 'PowerShell'
     }
 
     [int] Scan([string]$Text,[int]$IncomingState,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
         if($this.Kind -eq [CodepadLexerKind]::C){return [CodepadCLexer]::Scan($Text,$IncomingState,$Spans)}
         if($this.Kind -eq [CodepadLexerKind]::Json){return [CodepadJsonLexer]::Scan($Text,$IncomingState,$Spans)}
+        if($null -ne $this.Grammar){return [CodepadDelimitedLexer]::Scan($this.Grammar,$Text,$IncomingState,$Spans)}
         return [CodepadPowerShellLexer]::Scan($Text,$IncomingState,$Spans)
     }
 }
@@ -17335,7 +17462,23 @@ class CodepadGateLine {
 }
 
 # The interface state. A value-type member that starts unset is Nullable: it reads $null until first set.
+enum CodepadTouchIntent { None; Pending; Selected; Menu; Pan; Divider; Cancelled }
+
 class CodepadUi {
+    [int]$TouchId
+    [int]$TouchTabId
+    [CodepadTouchIntent]$TouchIntent
+    [CodepadViewport]$TouchView
+    [double]$TouchX
+    [double]$TouchY
+    [double]$TouchLastY
+    [long]$TouchStart
+    [long]$TouchTick
+    [long]$SuppressPanUntil
+    [double]$TouchVelocity
+    [CodepadViewport]$CoastView
+    [int]$CoastTabId
+    [long]$CoastTick
     [Collections.Generic.Dictionary[int,int]]$InlineTyping=[Collections.Generic.Dictionary[int,int]]::new()
     [bool]$Dirty
     [bool]$Running
@@ -17410,6 +17553,8 @@ class CodepadUi {
     [bool]$ScrollDrag
     [bool]$SplitDrag
     [int]$GestureSurface
+    [int]$GestureTabId
+    [CodepadViewport]$GestureViewport
     [double]$GestureLastY
     [double]$PinchDistance
     [int]$PinchZoom
@@ -17421,6 +17566,7 @@ class CodepadUi {
     # line's layout keyed by its format and text with the keys used this frame, and the lines the last frame drew.
     [string]$LineStartsKey
     [int[]]$LineStarts
+    [Collections.Generic.Dictionary[string,Collections.Generic.List[CodepadSourceSpan]]]$SyntaxLines
     [Collections.Generic.Dictionary[IntPtr,Collections.Generic.List[CodepadSourceSpan]]]$LayoutSpans
     [Collections.Generic.Dictionary[string,IntPtr]]$LineLayouts
     [Collections.Generic.HashSet[string]]$LineLayoutsUsed
@@ -18435,7 +18581,7 @@ function Get-LineIndex([int]$Position){
 # A line of the active text without its line break (Update-LineStarts first).
 function Get-LineText([int]$LineNumber){
     $active=$model.Active();$starts=$ui.LineStarts
-    $end=if($LineNumber+1 -lt $starts.Length){$starts[$LineNumber+1]-1}else{$active.Document.Length}
+    $end=$active.Document.IndexedLineEnd($starts,$LineNumber)
     return $active.Slice($starts[$LineNumber],$end-$starts[$LineNumber])
 }
 
@@ -18455,8 +18601,17 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
         $layout=$graphics.Layout($Text,$settings.fontFamily,$fontSize,$available,[bool]$Viewport.Wrap,$weight,$italic,($fontSize*1.45))
         if($Viewport.RightToLeft){$graphics.ReadRightToLeft($layout)}
         if($SyntaxState -ge 0){
-            $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
-            $null=$Provider.Scan($Text,$SyntaxState,$spans)
+            if($null -eq $ui.SyntaxLines){
+                $ui.SyntaxLines=[Collections.Generic.Dictionary[string,Collections.Generic.List[CodepadSourceSpan]]]::new([StringComparer]::Ordinal)
+            }
+            $syntaxKey="$LexicalKey|$SyntaxState|$Text"
+            if(!$ui.SyntaxLines.ContainsKey($syntaxKey)){
+                if($ui.SyntaxLines.Count -ge 256){$ui.SyntaxLines.Clear()}
+                $newSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+                $null=$Provider.Scan($Text,$SyntaxState,$newSpans)
+                $ui.SyntaxLines[$syntaxKey]=$newSpans
+            }
+            $spans=$ui.SyntaxLines[$syntaxKey]
             foreach($span in $spans){$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$AnsiColors[$span.Palette])}
             if($Viewport.Minimap){
                 if($null -eq $ui.LayoutSpans){$ui.LayoutSpans=[Collections.Generic.Dictionary[IntPtr,Collections.Generic.List[CodepadSourceSpan]]]::new()}
@@ -18653,7 +18808,7 @@ function Paint-Editor {
         Paint-EditorViewport $tab $left 0 ($divider-3) $h $false
         Paint-EditorViewport $tab $right ($divider+3) ($ui.Width-$divider-3) $h $true
         $graphics.Fill(($divider-3),80,6,$h,(Color 'border-control'),0)
-        Node 'editor-divider' ($divider-5) 80 10 $h ([FluentAction]::ResizeSplit)
+        Node 'editor-divider' ($divider-9) 80 18 $h ([FluentAction]::ResizeSplit)
     }
     Set-EditorViewport $tab $tab.RightFocused
     if($null -ne $ui.LineLayouts){
@@ -18722,17 +18877,25 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         }else{$Viewport.ScrollX=0.0}
         $ui.EnsureCaret=$false
     }
-    # Find the earliest starting point that still fills the viewport with the end of the document.
-    $tailLine=$lineCount-1
-    $tailHeight=0.0
-    $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $tailLine) $formatted $Viewport $Width)).Height
-    while($tailLine -gt 0 -and $tailHeight+$lineHeight -lt $view){
-        $tailHeight+=$lineHeight
-        $tailLine--
+    # Reuse the tail measurement while layout inputs are stable. During a pinch the visible
+    # lines are reflowed first; the exact end bound is refreshed when the gesture ends.
+    $limitKey="$($Tab.Document.Revision)|$Width|$H|$showMap|$($Viewport.Zoom)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$formatted|$($settings.fontSize)|$($settings.fontFamily)|$($settings.fontStyle)"
+    $pinching=$ui.PinchDistance -gt 0 -and [object]::ReferenceEquals($ui.GestureViewport,$Viewport)
+    if($Viewport.ScrollLimitKey -cne $limitKey -and (!$pinching -or [string]::IsNullOrEmpty($Viewport.ScrollLimitKey))){
+        # Find the earliest starting point that still fills the viewport with the end of the document.
+        $tailLine=$lineCount-1
+        $tailHeight=0.0
         $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $tailLine) $formatted $Viewport $Width)).Height
+        while($tailLine -gt 0 -and $tailHeight+$lineHeight -lt $view){
+            $tailHeight+=$lineHeight
+            $tailLine--
+            $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $tailLine) $formatted $Viewport $Width)).Height
+        }
+        $maxTop=$tailLine+[Math]::Max(0,($tailHeight+$lineHeight-$view)/[Math]::Max(1,$lineHeight))
+        $Viewport.MaxScrollY=$maxTop
+        $Viewport.ScrollLimitKey=$limitKey
     }
-    $maxTop=$tailLine+[Math]::Max(0,($tailHeight+$lineHeight-$view)/[Math]::Max(1,$lineHeight))
-    $Viewport.MaxScrollY=$maxTop
+    $maxTop=$Viewport.MaxScrollY
     $Viewport.ScrollY=[Math]::Clamp([double]$Viewport.ScrollY,0,$maxTop);$top=[int][Math]::Floor($Viewport.ScrollY)
     $topLayout=Get-EditorGeometryLayout (Get-LineText $top) $formatted $Viewport $Width
     $topHeight=$graphics.Metrics($topLayout).Height
@@ -18763,7 +18926,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $gate=[Collections.Generic.List[CodepadGateLine]]::new()
     $tableView=$null
     for($line=$top;$line -lt $lineCount -and $y -lt 80+$h;$line++){
-        $start=$starts[$line];$end=if($line+1 -lt $lineCount){$starts[$line+1]-1}else{$tab.Document.Length}
+        $start=$starts[$line];$end=$tab.Document.IndexedLineEnd($starts,$line)
         $lineText=$tab.Slice($start,$end-$start)
         $layout=Get-LineLayout $lineText -Viewport $Viewport -Width $Width
         $inline=$null
@@ -18867,7 +19030,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
     $ink=Color 'border-subtle'
     for($i=0;$i -lt $rows;$i++){
         $line=[int][Math]::Floor($i*$count/$rows)
-        $end=if($line+1 -lt $count){$Starts[$line+1]-1}else{$Tab.Document.Length}
+        $end=$Tab.Document.IndexedLineEnd($Starts,$line)
         $length=[Math]::Min($width-4,($end-$Starts[$line])*0.5)
         if($length -gt 0){$graphics.Fill(($X+2),($top+$line*$pixelsPerLine),$length,1,$ink,0)}
     }
@@ -19994,53 +20157,175 @@ function Key-Input([CodepadWindowEvent]$Event){
     # Only a key that edits or moves the caret brings the caret into view; Shift, Ctrl, Alt and the like only repaint.
     Invalidate ($key -in @(8,46,37,39,36,35,38,40,33,34))
 }
-function Handle-TouchGesture([CodepadWindowEvent]$Event){
-    $begin=($Event.L -band 1) -ne 0
-    $ending=($Event.L -band 4) -ne 0
-    $y=$Event.GestureY*96.0/$ui.Dpi
-    if($ui.Modal -or $ui.Menu -or $ui.Dropdown -or $ui.ColorPicker){
-        $ui.GestureSurface=0;$ui.PinchDistance=0
+function Resize-EditorSplit([CodepadTab]$Tab,[double]$X){
+    $width=[Math]::Max(1.0,$ui.Width)
+    $Tab.SplitFraction=[Math]::Clamp($X/$width,0.0,1.0)
+    $Tab.SplitFraction=$Tab.Divider($width)/$width
+    Invalidate
+}
+
+function Step-TouchSelection([long]$Now){
+    if($ui.TouchIntent -ne [CodepadTouchIntent]::Pending -and $ui.TouchIntent -ne [CodepadTouchIntent]::Selected){return}
+    $tab=$model.Active()
+    if($ui.Settings -or $ui.Modal -or $tab.Id -ne $ui.TouchTabId){
+        $ui.TouchIntent=[CodepadTouchIntent]::Cancelled
         return
     }
-    if($Event.W -eq 4){
-        if($begin){
-            $ui.GestureSurface=0
-            if($ui.Settings -and $y -ge 40){$ui.GestureSurface=1}
-            elseif(!$ui.Settings -and $y -ge $ui.EditorRect[1] -and $y -lt $ui.EditorRect[1]+$ui.EditorRect[3]){$ui.GestureSurface=2}
-            $ui.GestureLastY=$y
-            if($ui.Drag){$window.Capture($false);$ui.Drag=$false}
+    $seconds=($Now-$ui.TouchStart)/[double][Diagnostics.Stopwatch]::Frequency
+    if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending -and $seconds -ge 0.5){
+        if([object]::ReferenceEquals($ui.TouchView,$tab.OtherView)){Set-EditorViewport $tab (!$tab.RightFocused)}
+        Editor-Hit $ui.TouchX $ui.TouchY
+        $word=Get-WordRange $tab $tab.View.Focus
+        $model.Select($word[0],$word[1])
+        $ui.TouchIntent=[CodepadTouchIntent]::Selected
+        Invalidate
+    }
+    if($ui.TouchIntent -eq [CodepadTouchIntent]::Selected -and $seconds -ge 1.1){
+        Open-EditorMenu $ui.TouchX $ui.TouchY
+        $ui.TouchIntent=[CodepadTouchIntent]::Menu
+    }
+}
+
+function Step-TouchCoast([long]$Now){
+    $viewport=$ui.CoastView
+    if($null -eq $viewport){return}
+    $tab=$model.Active()
+    if($ui.Settings -or $ui.Modal -or $tab.Id -ne $ui.CoastTabId -or
+       (![object]::ReferenceEquals($viewport,$tab.View) -and ![object]::ReferenceEquals($viewport,$tab.OtherView))){
+        $ui.CoastView=$null;return
+    }
+    $dt=($Now-$ui.CoastTick)/[double][Diagnostics.Stopwatch]::Frequency
+    if($dt -lt 0.012){return}
+    $ui.CoastTick=$Now
+    $dt=[Math]::Min(0.05,$dt)
+    $next=[Math]::Clamp($viewport.ScrollY+$ui.TouchVelocity*$dt,0.0,$viewport.MaxScrollY)
+    if($next -eq $viewport.ScrollY -or [Math]::Abs($ui.TouchVelocity) -lt 0.5){$ui.CoastView=$null;return}
+    $viewport.ScrollY=$next
+    $ui.TouchVelocity*=[Math]::Exp(-5.5*$dt)
+    $ui.EnsureCaret=$false
+    Invalidate
+}
+
+function Handle-TouchContact([CodepadWindowEvent]$Event){
+    $tab=$model.Active()
+    $x=$Event.GestureX*96.0/$ui.Dpi
+    $y=$Event.GestureY*96.0/$ui.Dpi
+    $now=$Event.InputTick
+    if($Event.Message -eq 0x0246){
+        $ui.CoastView=$null
+        if($ui.TouchId -ne 0){
+            if($ui.TouchIntent -ne [CodepadTouchIntent]::Divider){$ui.TouchIntent=[CodepadTouchIntent]::Cancelled}
             return
         }
-        $delta=$ui.GestureLastY-$y
-        $ui.GestureLastY=$y
-        if($ui.GestureSurface -eq 1 -and $ui.Settings -and $ui.ScrollTrack){
-            $ui.SettingsScroll=[Math]::Clamp($ui.SettingsScroll+$delta,0.0,$ui.ScrollTrack[3])
-            Invalidate
-        }elseif($ui.GestureSurface -eq 2 -and !$ui.Settings){
-            $tab=$model.Active()
-            $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*([int]$model.Active().View.Zoom/100.0)*1.45))
-            $tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+$delta/$lineHeight,0.0,$tab.View.MaxScrollY)
+        if($ui.Settings -or $ui.Modal -or $ui.Menu -or $ui.Dropdown){return}
+        $hit=Hit $x $y
+        if(!$hit){return}
+        if($hit.Action -eq [FluentAction]::ResizeSplit){$ui.TouchIntent=[CodepadTouchIntent]::Divider}
+        elseif($hit.Action -eq [FluentAction]::Editor){$ui.TouchIntent=[CodepadTouchIntent]::Pending}
+        else{return}
+        $ui.TouchId=[int]$Event.W;$ui.TouchTabId=$tab.Id
+        $ui.TouchView=$tab.ViewportAt($x,$y)
+        $ui.TouchStart=$now;$ui.TouchTick=$now
+        $ui.TouchX=$x;$ui.TouchY=$y;$ui.TouchLastY=$y
+        $ui.TouchVelocity=0
+        return
+    }
+    if($ui.TouchId -eq 0 -or $Event.W -ne $ui.TouchId){return}
+    if($Event.Message -eq 0x024C -or $ui.TouchTabId -ne $tab.Id){
+        $ui.TouchId=0;$ui.TouchIntent=[CodepadTouchIntent]::None;$ui.TouchView=$null
+        return
+    }
+    $target=$ui.TouchView
+    if($Event.Message -eq 0x0245){
+        if($ui.TouchIntent -eq [CodepadTouchIntent]::Divider){Resize-EditorSplit $tab $x;return}
+        $moved=[Math]::Max([Math]::Abs($x-$ui.TouchX),[Math]::Abs($y-$ui.TouchY)) -gt 8
+        if($moved -and $ui.TouchIntent -eq [CodepadTouchIntent]::Pending){$ui.TouchIntent=[CodepadTouchIntent]::Pan}
+        if($moved -and $ui.TouchIntent -eq [CodepadTouchIntent]::Selected){$ui.TouchIntent=[CodepadTouchIntent]::Cancelled}
+        if($ui.TouchIntent -eq [CodepadTouchIntent]::Pan -and $null -ne $target){
+            $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*($target.Zoom/100.0)*1.45))
+            $delta=($ui.TouchLastY-$y)/$lineHeight
+            $dt=[Math]::Max(0.008,($now-$ui.TouchTick)/[double][Diagnostics.Stopwatch]::Frequency)
+            $ui.TouchVelocity=0.4*$ui.TouchVelocity+0.6*[Math]::Clamp($delta/$dt,-120.0,120.0)
+            $target.ScrollY=[Math]::Clamp($target.ScrollY+$delta,0.0,$target.MaxScrollY)
+            $ui.TouchLastY=$y;$ui.TouchTick=$now
             $ui.EnsureCaret=$false
             Invalidate
         }
-        if($ending){$ui.GestureSurface=0}
         return
     }
-    if($begin){
-        $ui.PinchDistance=0
-        if(!$ui.Settings -and $y -ge $ui.EditorRect[1] -and $y -lt $ui.EditorRect[1]+$ui.EditorRect[3]){
-            $ui.PinchDistance=$Event.GestureDistance
-            $ui.PinchZoom=[int]$model.Active().View.Zoom
+    if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending){
+        Step-TouchSelection $now
+        if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending){
+            if([object]::ReferenceEquals($target,$tab.OtherView)){Set-EditorViewport $tab (!$tab.RightFocused)}
+            Editor-Hit $x $y
         }
-    }elseif($ui.PinchDistance -gt 0 -and $Event.GestureDistance -gt 0 -and !$ui.Settings){
-        $zoom=[int][Math]::Round([Math]::Clamp($ui.PinchZoom*$Event.GestureDistance/$ui.PinchDistance,20.0,500.0))
-        if($zoom -ne $model.Active().View.Zoom){$model.SetZoom($zoom);$ui.EnsureCaret=$false;Invalidate}
-        if($ending){$ui.PinchDistance=0;Persist}
+    }elseif($ui.TouchIntent -eq [CodepadTouchIntent]::Pan -and
+           $now-$ui.TouchTick -lt 0.12*[Diagnostics.Stopwatch]::Frequency){
+        $ui.CoastView=$target;$ui.CoastTick=$now;$ui.CoastTabId=$tab.Id
+    }
+    $ui.SuppressPanUntil=$now+[Diagnostics.Stopwatch]::Frequency
+    $ui.TouchId=0;$ui.TouchIntent=[CodepadTouchIntent]::None;$ui.TouchView=$null
+}
+
+function Handle-TouchGesture([CodepadWindowEvent]$Event){
+    $begin=($Event.L -band 1) -ne 0
+    $ending=($Event.L -band 4) -ne 0
+    if($Event.W -eq 4 -and !$ui.Settings -and ($ui.TouchId -ne 0 -or [Diagnostics.Stopwatch]::GetTimestamp() -lt $ui.SuppressPanUntil)){return}
+    if($Event.W -eq 3 -and $begin){
+        $ui.CoastView=$null
+        if($ui.TouchId -ne 0){$ui.TouchIntent=[CodepadTouchIntent]::Cancelled}
+    }
+    $x=$Event.GestureX*96.0/$ui.Dpi
+    $y=$Event.GestureY*96.0/$ui.Dpi
+    if($ui.Modal -or $ui.Menu -or $ui.Dropdown -or $ui.ColorPicker){
+        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.GestureViewport=$null
+        return
+    }
+    $tab=$model.Active()
+    if($begin){
+        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.GestureViewport=$null
+        $ui.GestureTabId=$tab.Id
+        $ui.GestureLastY=$y
+        if($ui.Settings){
+            if($Event.W -eq 4 -and $y -ge 40){$ui.GestureSurface=1}
+        }else{
+            $target=$tab.ViewportAt($x,$y)
+            if($null -ne $target){
+                $ui.GestureViewport=$target
+                $ui.GestureSurface=2
+                if($Event.W -eq 3){$ui.PinchDistance=$Event.GestureDistance;$ui.PinchZoom=$target.Zoom}
+            }
+        }
+        if($Event.W -eq 4 -and $ui.Drag){$window.Capture($false);$ui.Drag=$false}
+        return
+    }
+    $target=$ui.GestureViewport
+    if($Event.W -eq 4 -and $ui.GestureSurface -eq 1 -and $ui.Settings -and $ui.ScrollTrack){
+        $ui.SettingsScroll=[Math]::Clamp($ui.SettingsScroll+$ui.GestureLastY-$y,0.0,$ui.ScrollTrack[3])
+        Invalidate
+    }elseif(!$ui.Settings -and $ui.GestureTabId -eq $tab.Id -and $null -ne $target -and
+            ([object]::ReferenceEquals($target,$tab.View) -or [object]::ReferenceEquals($target,$tab.OtherView))){
+        if($Event.W -eq 4 -and $ui.GestureSurface -eq 2){
+            $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*($target.Zoom/100.0)*1.45))
+            $target.ScrollY=[Math]::Clamp($target.ScrollY+($ui.GestureLastY-$y)/$lineHeight,0.0,$target.MaxScrollY)
+            $ui.EnsureCaret=$false
+            Invalidate
+        }elseif($Event.W -eq 3 -and $ui.PinchDistance -gt 0 -and $Event.GestureDistance -gt 0){
+            $zoom=[int][Math]::Round([Math]::Clamp($ui.PinchZoom*$Event.GestureDistance/$ui.PinchDistance,20.0,500.0))
+            if($zoom -ne $target.Zoom){$target.Zoom=$zoom;$target.ZoomOverride=$zoom;$ui.EnsureCaret=$false;Invalidate}
+            if($ending){Persist}
+        }
+    }
+    $ui.GestureLastY=$y
+    if($ending){
+        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.GestureViewport=$null
+        Invalidate
     }
 }
 
 function Handle-Event([CodepadWindowEvent]$Event){
     if($Event.Kind -eq 'gesture'){Handle-TouchGesture $Event;return}
+    if($Event.Kind -eq 'touchContact'){Handle-TouchContact $Event;return}
     if($Event.Kind -eq 'captureChanged'){
         if($ui.SplitDrag){$ui.SplitDrag=$false;$ui.Pressed='';Invalidate}
         return
@@ -20111,7 +20396,8 @@ function Handle-Event([CodepadWindowEvent]$Event){
         elseif(-not $ui.Modal){
             $tab=$model.Active()
             $viewport=$tab.View
-            if($null -ne $tab.OtherView -and ($x -ge $tab.Divider($ui.Width)) -ne $tab.RightFocused){$viewport=$tab.OtherView}
+            $underPointer=$tab.ViewportAt($x,$y)
+            if($null -ne $underPointer){$viewport=$underPointer}
             $viewport.ScrollY=[Math]::Max(0,$viewport.ScrollY-$delta/120*$viewport.WheelStep)
             $ui.EnsureCaret=$false
             Invalidate
@@ -20119,6 +20405,8 @@ function Handle-Event([CodepadWindowEvent]$Event){
         $ui.ScrollSequence++;Invalidate;return
     }
     [CodepadHitNode]$hit=Hit $x $y;$id=if($hit){$hit.Id}else{''}
+    if($Event.TouchMouse -and ($ui.TouchId -ne 0 -or ($hit -and
+       ($hit.Action -eq [FluentAction]::Editor -or $hit.Action -eq [FluentAction]::ResizeSplit)))){return}
     if($msg -eq 0x208){
         if($hit -and !$ui.Modal -and !$ui.Settings -and $hit.Action -in @([FluentAction]::SwitchTab,[FluentAction]::CloseSpecific)){
             Command ([FluentAction]::CloseSpecific) $hit.Data
@@ -20158,9 +20446,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if($ui.ColorDrag){Set-ColorPickerPoint $ui.ColorDrag $x $y;return}
         if($ui.SplitDrag){
             $tab=$model.Active()
-            $tab.SplitFraction=[Math]::Clamp($x/[Math]::Max(1.0,$ui.Width),0.0,1.0)
-            $tab.SplitFraction=$tab.Divider($ui.Width)/[Math]::Max(1.0,$ui.Width)
-            Invalidate
+            Resize-EditorSplit $tab $x
             return
         }
         if($ui.ScrollDrag){Set-ScrollFromPoint $y;return}
@@ -20307,6 +20593,8 @@ try{
         Complete-TabTransfer $now
         if($ui.PowerShell.Poll() -and $ui.Modal -and $ui.Modal.PowerShell){Invalidate}
         if($ui.Drag -and $ui.EditorRect){Step-DragScroll $now}
+        if($ui.TouchId -ne 0){Step-TouchSelection ([Diagnostics.Stopwatch]::GetTimestamp())}
+        if($null -ne $ui.CoastView){Step-TouchCoast ([Diagnostics.Stopwatch]::GetTimestamp())}
         if($ui.Hover -in @('btn-copy-document','format-clear','format-table','format-view') -and -not $ui.TooltipShown -and ($now-$ui.HoverSince).TotalMilliseconds -ge 450){$ui.TooltipShown=$true;Invalidate}
         if($ui.EntranceStatus -eq 'Animating'){
           [double]$elapsed=($now-$ui.EntranceStart).TotalMilliseconds;[double]$progress=[Math]::Clamp($elapsed/$ui.Entrance.DurationMs,0.0,1.0)

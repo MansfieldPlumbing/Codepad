@@ -36,3 +36,13 @@ Use **File > Toggle split view** or **Ctrl+\** to open or close two views of the
 Use **File > Toggle minimap** to show the map for the focused viewport when it has enough width. The map samples the document line index and reuses syntax spans from rendered lines. Document edits preserve the lexical prefix before the changed line and rescan the affected suffix on demand. Status labels show the detected grammar when one is available.
 
 The split keeps pointer ownership through a resize and clamps the divider to minimum viewport widths. The clipping and hit-region relationship follows the retained Desktop and Start composition sources and 2.5D input state machine. The divider and focus semantics also draw on [Windows Terminal Pane.cpp](https://github.com/microsoft/terminal/blob/9a8127f201b7ef2c38e32280b9a72bf35db53d00/src/cascadia/TerminalApp/Pane.cpp).
+
+## Grammar families and touch
+
+C++, C#, JavaScript and TypeScript share the delimited scanner. The grammar tables distinguish language keywords and types, C# verbatim strings carry state across lines, and JavaScript and TypeScript template strings carry state across lines. C++ raw strings, JavaScript regular expression literals and lexing inside template interpolation remain open.
+
+The split editor gives touch a pending intent before movement or a hold commits an action. At 500 ms a stationary contact selects a word. At 1.1 seconds it opens the context menu. A pan stays with its originating viewport, and the divider tracks its captured contact. Pwsh at `515a49a` supplied the pending-intent, motion threshold and timed-hold precedent in `scripts/console/Start-Console.ps1`. The packed presenter in `scripts/CellCanvas.ps1` retains stable resources across draws. Codepad applies that principle by retaining scroll-bound measurements and lexical spans across layout changes. QuickPS's Direct2D and window code use a separate runtime interop adapter. PSNES's dirty rectangles depend on knowing the previous presented frame. Kokoroku's retained work concerns audio and execution buffers. Codepad retains its existing Direct2D renderer.
+
+The existing tab transfer serializes the focused viewport and moves that document snapshot between processes. A split-aware transfer will need a versioned workspace payload and a way to retain one document authority across windows. The HWND-to-window callback routing remains the native ownership boundary.
+
+Run `tools/Measure-CodepadNativeLink.ps1` against a qualified executable with its adjacent ILC response file and COFF object. It records the PE sections and the pinned PSC resolver's input roots, archive members, imported symbols, search directories, and default CRT libraries.
