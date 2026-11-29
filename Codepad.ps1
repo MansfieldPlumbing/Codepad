@@ -305,6 +305,7 @@ class CodepadModel {
             $this.modelState.NextId++
             $copy.Document=$source.Document
             $copy.ProfileId=$source.ProfileId
+            $copy.Scheme=$source.Scheme
             $copy.View.Anchor=$source.View.Anchor
             $copy.View.Focus=$source.View.Focus
             $copy.View.ScrollX=$source.View.ScrollX
@@ -1059,6 +1060,11 @@ try{
     $workspace.ApplyProfile($clone.Id,'code-light')
     Assert ($clone.Scheme.Background -ne $origin.Scheme.Background) 'Two tabs did not retain independent color schemes.'
     $workspace.ApplyProfile($clone.Id,'plain-text')
+    $schemeModel=[CodepadModel]::new([CodepadSettings]::new())
+    $styledTab=$schemeModel.NewTab('scheme','text')
+    $schemeModel.ApplyProfile($styledTab.Id,'code-dark')
+    $styledCopy=$schemeModel.DuplicateTab($styledTab.Id)
+    Assert ($styledCopy.ProfileId -eq $styledTab.ProfileId -and $styledCopy.Scheme.Name -eq $styledTab.Scheme.Name) 'Duplicate tab lost its inherited color scheme.'
     $document=[CodepadDocument]::new("/* open`nresume`n*/")
     $cache=[CodepadLexicalCache]::new()
     $c=[CodepadLexerProvider]::ForExtension('.c')
