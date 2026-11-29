@@ -16342,7 +16342,8 @@ class CodepadSettings {
             'spellCheck' { $this.spellCheck = $Value; return }
             'showStatusBar' { $this.showStatusBar = $Value; return }
             'minimapWidth' {
-                if($Value -in 'compact','standard','wide'){$this.minimapWidth = [string]$Value}
+                $choice=[string]$Value
+                if($choice -eq 'compact' -or $choice -eq 'standard' -or $choice -eq 'wide'){$this.minimapWidth=$choice}
                 return
             }
             'minimapSoft' { $this.minimapSoft = $Value; return }
@@ -19100,7 +19101,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
 function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Height,[int[]]$Starts,[string[]]$Ansi,[bool]$Right,[CodepadLexerProvider]$Provider,[string]$LexicalKey){
     $top=84.0
     $height=[Math]::Max(1,$Height-8)
-    $width=Minimap-Width
+    [double]$width=Minimap-Width
     $count=$Starts.Length
     $nodeId=if($Right){'editor-minimap-right'}else{'editor-minimap'}
     $graphics.Fill($X,$top,$width,$height,(Surface-Color 'bg-window'),0)
