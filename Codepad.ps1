@@ -16887,6 +16887,55 @@ class CodepadDelimitedGrammar {
 }
 
 class CodepadDelimitedLexer {
+    # Markup state is carried between lines. Quoted values retain their delimiter as the state.
+    static [int] ScanMarkup([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+        [int]$i=0
+        [int]$length=$Text.Length
+        while($i -lt $length){
+            [int]$start=$i
+            [int]$role=-1
+            [char]$character=$Text[$i]
+            if($State -eq 2 -or ($State -eq 0 -and $character -eq '<' -and $i+4 -le $length -and [string]::CompareOrdinal($Text,$i,'<!--',0,4) -eq 0)){
+                if($State -ne 2){$i+=4;$State=2}
+                [int]$close=$Text.IndexOf('-->',$i,[StringComparison]::Ordinal)
+                if($close -lt 0){$i=$length}else{$i=$close+3;$State=0}
+                $role=8
+            }elseif($State -eq 34 -or $State -eq 39 -or ($State -eq 1 -and ($character -eq [char]34 -or $character -eq [char]39))){
+                if($State -eq 1){$State=[int]$character;$i++}
+                [int]$end=$Text.IndexOf([char]$State,$i)
+                if($end -lt 0){$i=$length}else{$i=$end+1;$State=1}
+                $role=10
+            }elseif($State -eq 0 -and $character -eq '<' -and $i+1 -lt $length){
+                [char]$next=$Text[$i+1]
+                $i++
+                if([char]::IsLetter($next) -or $next -eq '/' -or $next -eq '!' -or $next -eq '?'){
+                    if(![char]::IsLetter($next)){$i++}
+                    while($i -lt $length -and [CodepadDelimitedLexer]::IsMarkupName($Text[$i])){$i++}
+                    $State=1;$role=13
+                }
+            }elseif($State -eq 1 -and $character -eq '>'){
+                $i++;$State=0;$role=13
+            }elseif($State -eq 1 -and [CodepadDelimitedLexer]::IsMarkupName($character)){
+                $i++
+                while($i -lt $length -and [CodepadDelimitedLexer]::IsMarkupName($Text[$i])){$i++}
+                $role=14
+            }elseif($State -eq 0 -and $character -eq '&'){
+                $i++
+                [int]$limit=[Math]::Min($length,$i+32)
+                if($i -lt $limit -and $Text[$i] -eq '#'){$i++}
+                [int]$name=$i
+                while($i -lt $limit -and [char]::IsLetterOrDigit($Text[$i])){$i++}
+                if($i -gt $name -and $i -lt $length -and $Text[$i] -eq ';'){$i++;$role=12}
+            }else{$i++}
+            if($null -ne $Spans -and $role -ge 0){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$role))}
+        }
+        return $State
+    }
+
+    hidden static [bool] IsMarkupName([char]$Character){
+        return [char]::IsLetterOrDigit($Character) -or $Character -eq '-' -or $Character -eq '_' -or $Character -eq ':' -or $Character -eq '.'
+    }
+
     static [int] Scan([CodepadDelimitedGrammar]$Grammar,[string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
         $i=0
         $length=$Text.Length
@@ -17082,6 +17131,9 @@ enum CodepadLexerKind {
     Dart
     Hlsl
     Glsl
+    Html
+    Xml
+    Svg
 }
 
 # State belongs to this provider revision. Pass a null buffer to compute only the outgoing state.
@@ -17093,6 +17145,9 @@ class CodepadLexerProvider {
     hidden [CodepadDelimitedGrammar]$Grammar
     hidden [string]$LanguageName
     hidden static [CodepadLexerProvider]$C = [CodepadLexerProvider]::new([CodepadLexerKind]::C,1,1)
+    hidden static [CodepadLexerProvider]$Html = [CodepadLexerProvider]::new([CodepadLexerKind]::Html,1,1)
+    hidden static [CodepadLexerProvider]$Xml = [CodepadLexerProvider]::new([CodepadLexerKind]::Xml,1,1)
+    hidden static [CodepadLexerProvider]$Svg = [CodepadLexerProvider]::new([CodepadLexerKind]::Svg,1,1)
     hidden static [CodepadLexerProvider]$PowerShell = [CodepadLexerProvider]::new([CodepadLexerKind]::PowerShell,1,1)
     hidden static [CodepadLexerProvider]$Json = [CodepadLexerProvider]::new([CodepadLexerKind]::Json,1,1)
 
@@ -17203,6 +17258,11 @@ class CodepadLexerProvider {
             '.tesc' {return [CodepadLexerProvider]::Glsl}
             '.tese' {return [CodepadLexerProvider]::Glsl}
             '.comp' {return [CodepadLexerProvider]::Glsl}
+            '.html' {return [CodepadLexerProvider]::Html}
+            '.htm' {return [CodepadLexerProvider]::Html}
+            '.xhtml' {return [CodepadLexerProvider]::Html}
+            '.xml' {return [CodepadLexerProvider]::Xml}
+            '.svg' {return [CodepadLexerProvider]::Svg}
         }
         return $null
     }
@@ -17212,6 +17272,9 @@ class CodepadLexerProvider {
     [string] DisplayName(){
         if($this.Kind -eq [CodepadLexerKind]::C){return 'C'}
         if($this.Kind -eq [CodepadLexerKind]::Json){return 'JSON'}
+        if($this.Kind -eq [CodepadLexerKind]::Html){return 'HTML'}
+        if($this.Kind -eq [CodepadLexerKind]::Xml){return 'XML'}
+        if($this.Kind -eq [CodepadLexerKind]::Svg){return 'SVG'}
         if(![string]::IsNullOrEmpty($this.LanguageName)){return $this.LanguageName}
         return 'PowerShell'
     }
@@ -17219,6 +17282,9 @@ class CodepadLexerProvider {
     [int] Scan([string]$Text,[int]$IncomingState,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
         if($this.Kind -eq [CodepadLexerKind]::C){return [CodepadCLexer]::Scan($Text,$IncomingState,$Spans)}
         if($this.Kind -eq [CodepadLexerKind]::Json){return [CodepadJsonLexer]::Scan($Text,$IncomingState,$Spans)}
+        if($this.Kind -eq [CodepadLexerKind]::Html -or $this.Kind -eq [CodepadLexerKind]::Xml -or $this.Kind -eq [CodepadLexerKind]::Svg){
+            return [CodepadDelimitedLexer]::ScanMarkup($Text,$IncomingState,$Spans)
+        }
         if($null -ne $this.Grammar){return [CodepadDelimitedLexer]::Scan($this.Grammar,$Text,$IncomingState,$Spans)}
         return [CodepadPowerShellLexer]::Scan($Text,$IncomingState,$Spans)
     }

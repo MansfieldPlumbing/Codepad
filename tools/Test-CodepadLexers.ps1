@@ -171,6 +171,28 @@ $family=@'
                 throw ('Token classifications failed for '+$names[$i])
             }
         }
+        $html=[CodepadLexerProvider]::ForExtension('.HTM')
+        $xml=[CodepadLexerProvider]::ForExtension('.xml')
+        $svg=[CodepadLexerProvider]::ForExtension('.svg')
+        if($html.DisplayName() -cne 'HTML' -or $xml.DisplayName() -cne 'XML' -or $svg.DisplayName() -cne 'SVG'){
+            throw 'Markup extension selected the wrong language.'
+        }
+        $spans.Clear()
+        $state=$html.Scan('<a href="first',0,$spans)
+        if($state -ne 34 -or $spans.Count -ne 3 -or $spans[0].Palette -ne 13 -or $spans[1].Palette -ne 14 -or $spans[2].Palette -ne 10){
+            throw 'HTML tag, attribute or multiline quoted value classification failed.'
+        }
+        $spans.Clear()
+        $state=$html.Scan('second">&amp;</a>',$state,$spans)
+        if($state -ne 0 -or $spans.Count -ne 5 -or $spans[2].Palette -ne 12){
+            throw 'HTML quote continuation or entity classification failed.'
+        }
+        $state=$xml.Scan('<!-- <ignore>',0,$null)
+        $spans.Clear()
+        if($state -ne 2 -or $xml.Scan(' --> <item/>',$state,$spans) -ne 0 -or
+            $spans.Count -ne 3 -or $spans[0].Palette -ne 8 -or $spans[1].Palette -ne 13){
+            throw 'XML multiline comment continuation failed.'
+        }
 '@
 $program = ($declarations.Extent.Text -join [Environment]::NewLine) + [Environment]::NewLine + $runner.Replace('FAMILY_CHECKS',$(if($Baseline){''}else{$family})).Replace('SCAN_BODY',$body).Replace('FIXTURE_FIELDS',$(if($Baseline){''}else{$fields}))
 if ($Emit) {
