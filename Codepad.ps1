@@ -16737,6 +16737,15 @@ class CodepadMenuRow {
     [string]$Glyph
     [string]$Submenu
     [CodepadMenuRow[]]$Rows
+    static [CodepadMenuRow[]] Workspace([bool]$Wrap,[bool]$Minimap,[bool]$Console,[bool]$Split){
+        [CodepadMenuRow[]]$entries=@(
+            @{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=$Wrap},
+            @{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$Minimap},
+            @{Text='Console';Action=[FluentAction]::OpenPowerShell;Checked=$Console},
+            @{Text='Split view';Action=[FluentAction]::ToggleSplit;Checked=$Split}
+        )
+        return $entries
+    }
     [Nullable[bool]]$Checked
     [bool]$Disabled
     [bool]$Separator
@@ -19378,15 +19387,6 @@ function Editor-DocumentType([CodepadTab]$Tab){
     return 'Plain text'
 }
 
-function Workspace-Rows([CodepadTab]$Tab){
-    return [CodepadMenuRow[]]@(
-        @{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=$Tab.View.Wrap},
-        @{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$Tab.View.Minimap},
-        @{Text='Console';Action=[FluentAction]::OpenPowerShell;Checked=$null -ne $ui.Modal -and $ui.Modal.PowerShell},
-        @{Text='Split view';Action=[FluentAction]::ToggleSplit;Checked=$null -ne $Tab.OtherView}
-    )
-}
-
 function Paint-WorkspaceRibbon([CodepadTab]$Tab,[double]$Left){
     $x=$ui.Width-202
     if($x -lt $Left){
@@ -19396,10 +19396,10 @@ function Paint-WorkspaceRibbon([CodepadTab]$Tab,[double]$Left){
         }
         return
     }
-    $rows=Workspace-Rows $Tab
+    [CodepadMenuRow[]]$rows=[CodepadMenuRow]::Workspace($Tab.View.Wrap,$Tab.View.Minimap,($null -ne $ui.Modal -and $ui.Modal.PowerShell),($null -ne $Tab.OtherView))
     $graphics.Fill(($x-5),49,1,22,(Color 'border-subtle'),0)
     for($i=0;$i -lt $rows.Length;$i++){
-        $row=$rows[$i]
+        [CodepadMenuRow]$row=$rows[$i]
         $id='workspace-'+$i
         $width=if($i -eq 2){45}else{38}
         if($row.Checked){$graphics.Fill($x,42,$width,36,(Alpha-Color (Color 'accent-color') 0.19),4)}
@@ -19779,7 +19779,10 @@ function Paint-Menus {
         return
     }
     [CodepadMenuRow[]]$rows=switch($ui.Menu){
-        'workspace'{Workspace-Rows ($model.Active())}
+        'workspace'{
+            $workspaceTab=$model.Active()
+            [CodepadMenuRow]::Workspace($workspaceTab.View.Wrap,$workspaceTab.View.Minimap,$false,($null -ne $workspaceTab.OtherView))
+        }
         'file'{
             $recentList=[Collections.Generic.List[CodepadMenuRow]]::new()
             if($settings.recentFilesEnabled -and !$NoSession -and [IO.File]::Exists($recentPath)){
@@ -20421,7 +20424,9 @@ function Key-Input([CodepadWindowEvent]$Event){
                 $ui.Focus='workspace-'+(($index+$step)%4);Invalidate;return
             }
             if($key -in @(13,32)){
-                $row=(Workspace-Rows ($model.Active()))[$index]
+                $workspaceTab=$model.Active()
+                [CodepadMenuRow[]]$workspaceRows=[CodepadMenuRow]::Workspace($workspaceTab.View.Wrap,$workspaceTab.View.Minimap,$false,($null -ne $workspaceTab.OtherView))
+                [CodepadMenuRow]$row=$workspaceRows[$index]
                 $ui.Focus='editor-area';Command $row.Action;return
             }
         }
