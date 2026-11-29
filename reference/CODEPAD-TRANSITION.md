@@ -28,3 +28,11 @@ The C and PowerShell scanners use the same typed line contract. The caller suppl
 Code (dark) and Code (light) are tab profiles with named editor schemes. Their data model includes sixteen ANSI colors plus foreground, background, cursor, and selection background, following the pinned [Windows Terminal scheme data model](https://github.com/microsoft/terminal/blob/9a8127f201b7ef2c38e32280b9a72bf35db53d00/src/cascadia/TerminalSettingsModel/ColorScheme.cpp). Scheme interchange and user-defined schemes are later increments.
 
 Run the standalone scanner fixture with `tools/Test-CodepadLexers.ps1`. Its `-Emit` option generates a typed program from the actual scanner declarations for PSC comparison. `-Source` and `-Baseline` select the pre-provider checkpoint for comparison.
+
+## Split view and minimap
+
+Use **File > Toggle split view** or **Ctrl+\** to open or close two views of the current document. Drag the divider to resize the views and use **Ctrl+F6** to move keyboard focus between them. Both views share the document and undo journal. Each has its own caret, selection, zoom, and scroll position. Duplicate Tab copies the split geometry and viewport settings. Session restore opens the last focused view.
+
+Use **File > Toggle minimap** to show the map for the focused viewport when it has enough width. The map samples the document line index and reuses syntax spans from rendered lines. Document edits preserve the lexical prefix before the changed line and rescan the affected suffix on demand. Status labels show the detected grammar when one is available.
+
+The split keeps pointer ownership through a resize and clamps the divider to minimum viewport widths. The clipping and hit-region relationship follows the retained Desktop and Start composition sources and 2.5D input state machine. The divider and focus semantics also draw on [Windows Terminal Pane.cpp](https://github.com/microsoft/terminal/blob/9a8127f201b7ef2c38e32280b9a72bf35db53d00/src/cascadia/TerminalApp/Pane.cpp).
