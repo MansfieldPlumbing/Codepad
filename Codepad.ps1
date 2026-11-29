@@ -2398,7 +2398,7 @@ class CodepadWindow {
     }
     [void] Cursor([string]$Kind) {
         $this.currentCursor = $this.arrow
-        if ($Kind -eq 'text') { $this.currentCursor = $this.ibeam } elseif ($Kind -eq 'pointer') { $this.currentCursor = $this.hand }
+        if ($Kind -eq 'text') { $this.currentCursor = $this.ibeam } elseif ($Kind -eq 'pointer') { $this.currentCursor = $this.hand } elseif ($Kind -eq 'size-we') { $this.currentCursor = [CodepadWindow]::LoadCursorW([IntPtr]::Zero,[IntPtr]32644) }
         $null = [CodepadWindow]::SetCursor($this.currentCursor)
     }
     [void] Caption([FluentWindowDecoration]$Decoration) {
@@ -16012,6 +16012,7 @@ enum FluentAction {
     NewTab
     DuplicateTab
     ToggleSplit
+    ResizeMinimap
     ResizeSplit
     ToggleMinimap
     Minimap
@@ -16297,6 +16298,8 @@ class CodepadSettings {
     [double] MinimapWidthInDips(){
         if($this.minimapWidth -eq 'compact'){return 48.0}
         if($this.minimapWidth -eq 'wide'){return 80.0}
+        [int]$width=0
+        if([int]::TryParse($this.minimapWidth,[ref]$width)){return [double][Math]::Clamp($width,48,144)}
         return 64.0
     }
 
@@ -16349,7 +16352,9 @@ class CodepadSettings {
             'showStatusBar' { $this.showStatusBar = $Value; return }
             'minimapWidth' {
                 $choice=[string]$Value
-                if($choice -eq 'compact' -or $choice -eq 'standard' -or $choice -eq 'wide'){$this.minimapWidth=$choice}
+                if($choice -eq 'compact' -or $choice -eq 'standard' -or $choice -eq 'wide'){$this.minimapWidth=$choice;return}
+                [int]$width=0
+                if([int]::TryParse($choice,[ref]$width)){$this.minimapWidth=[string][Math]::Clamp($width,48,144)}
                 return
             }
             'minimapSoft' { $this.minimapSoft = $Value; return }
@@ -17617,6 +17622,8 @@ class CodepadUi {
     [int]$MapDragTabId
     [double]$MapDragTop
     [double]$MapDragTravel
+    [bool]$MapResize
+    [double]$MapResizeEdge
     [double]$MapDragGrab
     [int]$GestureSurface
     [int]$GestureTabId
@@ -19082,7 +19089,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $graphics.Unclip()
     $Viewport.Gate=$gate
     if($showMap){
-        Paint-ViewportMap $Tab $Viewport ($X+$Width-$mapWidth-17) $H $starts $ansi $Right $provider $lexicalKey
+        Paint-ViewportMap $Tab $Viewport ($X+$Width-$mapWidth) $H $starts $ansi $Right $provider $lexicalKey $preview
     }
     if($active){
         $metrics=[CodepadTextMetrics]::new()
@@ -19092,7 +19099,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     }
     # The scrollbar measures in lines: the thumb's share of the track is the gate's share of the lines.
     $Viewport.ScrollTrack=$null
-    if($maxTop -gt 0){
+    if(!$showMap -and $maxTop -gt 0){
         $track=$h-6;$thumb=[Math]::Max(24,$track*($lineCount-$maxTop)/$lineCount);$ty=81+($track-$thumb)*$Viewport.ScrollY/$maxTop
         $Viewport.ScrollTrack=@(81.0,[double]$track,[double]$thumb,$maxTop)
         $thumbWidth=if($ui.Hover -eq $scrollId -or ($active -and $ui.ScrollDrag)){10}else{6}
@@ -19100,7 +19107,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         Node $scrollId ($X+$Width-24) 80 24 $h ([FluentAction]::Scrollbar) $Right 'default'
     }
 }
-function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Height,[int[]]$Starts,[string[]]$Ansi,[bool]$Right,[CodepadLexerProvider]$Provider,[string]$LexicalKey){
+function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Height,[int[]]$Starts,[string[]]$Ansi,[bool]$Right,[CodepadLexerProvider]$Provider,[string]$LexicalKey,[bool]$Preview=$false){
     $top=84.0
     $height=[Math]::Max(1,$Height-8)
     [double]$width=$settings.MinimapWidthInDips()
@@ -19148,16 +19155,32 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
         }
     }
     $Viewport.MapThumb=$null
-    if($Viewport.Gate.Count -gt 0 -and $Viewport.MaxScrollY -gt 0){
-        $visible=$Viewport.Gate[$Viewport.Gate.Count-1].Line-$Viewport.Gate[0].Line+1
-        $thumbHeight=[Math]::Clamp($visible*$pixelsPerLine,[Math]::Min(12,$height),$height)
-        $thumbY=$top+($height-$thumbHeight)*$Viewport.ScrollY/$Viewport.MaxScrollY
+    if($Viewport.Gate.Count -gt 0){
+        $clipTop=94.0
+        $clipBottom=80.0+$Height
+        if($Preview){
+            $clipTop=$ui.PinchY+($clipTop-$ui.PinchY)/$ui.PinchScale
+            $clipBottom=$ui.PinchY+($clipBottom-$ui.PinchY)/$ui.PinchScale
+        }
+        $first=$Viewport.Gate[0]
+        $last=$first
+        foreach($row in $Viewport.Gate){
+            if($row.Top+$row.Height -le $clipTop){continue}
+            if($first.Top+$first.Height -le $clipTop){$first=$row}
+            if($row.Top -ge $clipBottom){break}
+            $last=$row
+        }
+        $start=$first.Line+[Math]::Clamp(($clipTop-$first.Top)/[Math]::Max(1.0,$first.Height),0.0,1.0)
+        $end=$last.Line+[Math]::Clamp(($clipBottom-$last.Top)/[Math]::Max(1.0,$last.Height),0.0,1.0)
+        $thumbHeight=[Math]::Max(0.0,($end-$start)*$pixelsPerLine)
+        $thumbY=$top+$start*$pixelsPerLine
         $Viewport.MapThumb=@($top,($height-$thumbHeight),$thumbY,$thumbHeight)
         $graphics.Fill($X,$thumbY,$width,$thumbHeight,(Alpha-Color (Color 'accent-color') 0.16),2)
         $graphics.Stroke($X,$thumbY,$width,$thumbHeight,(Color 'accent-color'),2,1)
     }
     $graphics.Unclip()
     Node $nodeId $X $top $width $height ([FluentAction]::Minimap) $Right
+    Node ($nodeId+'-resize') ($X-5) $top 10 $height ([FluentAction]::ResizeMinimap) $Right 'size-we'
 }
 
 function Step-DocumentMinimap {
@@ -19204,12 +19227,13 @@ function Start-MinimapDrag([CodepadTab]$Tab,[CodepadHitNode]$Hit,[double]$Y){
     $view=$Tab.View
     if($null -ne $Tab.OtherView -and ([bool]$Hit.Data) -ne $Tab.RightFocused){$view=$Tab.OtherView}
     $thumb=$view.MapThumb
-    if($null -eq $thumb -or $thumb[1] -le 0){return}
+    if($null -eq $thumb -or $view.MaxScrollY -le 0){return}
     $ui.MapDragView=$view
     $ui.MapDragTabId=$Tab.Id
     $ui.MapDragTop=$thumb[0]
     $ui.MapDragTravel=$thumb[1]
-    $ui.MapDragGrab=if($Y -ge $thumb[2] -and $Y -lt $thumb[2]+$thumb[3]){$Y-$thumb[2]}else{$thumb[3]/2}
+    $extra=[Math]::Max(0.0,(20.0-$thumb[3])/2.0)
+    $ui.MapDragGrab=if($Y -ge $thumb[2]-$extra -and $Y -lt $thumb[2]+$thumb[3]+$extra){$Y-$thumb[0]-$view.ScrollY/$view.MaxScrollY*$thumb[1]}else{$thumb[3]/2}
     Set-MinimapDrag $Y
 }
 
@@ -19727,7 +19751,7 @@ function Paint-Settings {
         @{Title='Spell check';Subtitle='Mark spelling errors in text and Markdown documents';Icon='spellCheck';Key='spellCheck';Toggle=$true}
         @{Title='Formatting';Icon='formatting';Key='formatting';Toggle=$true}
         @{Section='Minimap'}
-        @{Title='Width';Icon='wordWrap';Key='minimapWidth';Select=@(@{Text='Compact';Value='compact'},@{Text='Standard';Value='standard'},@{Text='Wide';Value='wide'});SelectWidth=170}
+        @{Title='Width';Icon='wordWrap';Key='minimapWidth';Select=@(@{Text='Compact';Value='compact'},@{Text='Standard';Value='standard'},@{Text='Wide';Value='wide'},@{Text='Custom width';Value=([string][int]$settings.MinimapWidthInDips())});SelectWidth=170}
         @{Title='Soft text';Subtitle='Soften the projected text marks';Icon='theme';Key='minimapSoft';Toggle=$true}
         @{Section='Opening Codepad'}
         @{Title='Opening files';Subtitle='Choose where your files are opened';Icon='openFiles';Key='openingFiles';Select=@(@{Text='Open in a new tab';Value='newTab'},@{Text='Open in a new window';Value='newWindow'});SelectWidth=184}
@@ -20197,8 +20221,8 @@ function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
 function Key-Input([CodepadWindowEvent]$Event){
     $key=[int]$Event.W;$ctrl=$Event.Ctrl;$shift=$Event.Shift
     if($key -eq 27 -and $ui.TabDragId){$ui.TabDragId=0;$ui.Pressed='';$window.CloseTabPreview();$window.Capture($false);Invalidate;return}
-    if($key -eq 27 -and ($ui.SplitDrag -or $null -ne $ui.MapDragView)){
-        $ui.SplitDrag=$false;$ui.MapDragView=$null;$window.Capture($false);Invalidate;return
+    if($key -eq 27 -and ($ui.SplitDrag -or $ui.MapResize -or $null -ne $ui.MapDragView)){
+        $ui.SplitDrag=$false;$ui.MapResize=$false;$ui.MapDragView=$null;$window.Capture($false);Invalidate;return
     }
     if($ctrl -and !$ui.Modal -and !$ui.Settings){
         if($key -eq 220){Command ([FluentAction]::ToggleSplit);return}
@@ -20555,7 +20579,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
     if($Event.Kind -eq 'gesture'){Handle-TouchGesture $Event;return}
     if($Event.Kind -eq 'touchContact'){Handle-TouchContact $Event;return}
     if($Event.Kind -eq 'captureChanged'){
-        if($ui.SplitDrag -or $null -ne $ui.MapDragView){$ui.SplitDrag=$false;$ui.MapDragView=$null;$ui.Pressed='';Invalidate}
+        if($ui.SplitDrag -or $ui.MapResize -or $null -ne $ui.MapDragView){$ui.SplitDrag=$false;$ui.MapResize=$false;$ui.MapDragView=$null;$ui.Pressed='';Invalidate}
         return
     }
     if($Event.Kind -eq 'dropFiles'){
@@ -20677,6 +20701,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
             Resize-EditorSplit $tab $x
             return
         }
+        if($ui.MapResize){$settings.Set('minimapWidth',[string][int][Math]::Round($ui.MapResizeEdge-$x));Invalidate;return}
         if($null -ne $ui.MapDragView){Set-MinimapDrag $y;return}
         if($ui.ScrollDrag){Set-ScrollFromPoint $y;return}
         if($ui.SliderDrag){Set-SliderFromPoint $x;return}
@@ -20700,6 +20725,12 @@ function Handle-Event([CodepadWindowEvent]$Event){
         }
         if($id -eq 'app-icon'){$ui.IconPressAt=[DateTime]::UtcNow;$window.Capture($true);return}
         if($hit -and $hit.Action -in @([FluentAction]::PickerSpectrum,[FluentAction]::PickerValue)){$ui.ColorDrag=if($hit.Action -eq [FluentAction]::PickerSpectrum){'spectrum'}else{'value'};$window.Capture($true);Set-ColorPickerPoint $ui.ColorDrag $x $y;return}
+        if($hit -and $hit.Action -eq [FluentAction]::ResizeMinimap){
+            $ui.MapResize=$true
+            $ui.MapResizeEdge=$x+$settings.MinimapWidthInDips()
+            $window.Capture($true)
+            return
+        }
         if($hit -and $hit.Action -eq [FluentAction]::Minimap){
             Start-MinimapDrag ($model.Active()) $hit $y
             if($null -ne $ui.MapDragView){$window.Capture($true)}
@@ -20771,8 +20802,9 @@ function Handle-Event([CodepadWindowEvent]$Event){
             Invalidate;return
         }
         if($ui.ColorDrag){Set-ColorPickerPoint $ui.ColorDrag $x $y;$ui.ColorDrag='';$ui.Pressed='';$window.Capture($false);$ui.ClickSequence++;Persist;Invalidate;return}
-        if($ui.SplitDrag -or $null -ne $ui.MapDragView){
-            $ui.SplitDrag=$false;$ui.MapDragView=$null;$ui.Pressed='';$window.Capture($false);Invalidate;return
+        if($ui.MapResize){$ui.MapResize=$false;$ui.Pressed='';$window.Capture($false);Persist;Invalidate;return}
+        if($ui.SplitDrag -or $ui.MapResize -or $null -ne $ui.MapDragView){
+            $ui.SplitDrag=$false;$ui.MapResize=$false;$ui.MapDragView=$null;$ui.Pressed='';$window.Capture($false);Invalidate;return
         }
         if($ui.ScrollDrag){$ui.ScrollDrag=$false;$ui.Pressed='';$window.Capture($false);Invalidate;return}
         if($ui.SliderDrag){Set-SliderFromPoint $x;$ui.SliderDrag=$false;$ui.Pressed='';$window.Capture($false);$ui.ClickSequence++;Persist;Invalidate;return}
