@@ -16294,6 +16294,12 @@ class CodepadSettings {
         return $table
     }
 
+    [double] MinimapWidth(){
+        if($this.minimapWidth -eq 'compact'){return 48.0}
+        if($this.minimapWidth -eq 'wide'){return 80.0}
+        return 64.0
+    }
+
     [string[]] SettingNames() {
         return [string[]]@('theme','fontFamily','fontStyle','fontSize','wordWrap','formatting','openingFiles','startupOption','recentFilesEnabled','spellCheck','showStatusBar','minimapWidth','minimapSoft','zoom','backdrop','cornerStyle','copyAsFile','backgroundOpacity','gradientEnabled','gradientStrength','colors','ansiColors','windowIcon','entranceAnimation')
     }
@@ -18653,15 +18659,11 @@ function Get-LineText([int]$LineNumber){
 
 # The layout of one line in the editor's format, reused while the same text is drawn in the same format. Layouts
 # not used by a frame are released at the end of Paint-Editor.
-function Minimap-Width {
-    switch($settings.minimapWidth){'compact'{return 48.0};'wide'{return 80.0};default{return 64.0}}
-}
-
 function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='',[CodepadLexerProvider]$Provider,[string]$LexicalKey='',[string[]]$AnsiColors,[CodepadViewport]$Viewport,[double]$Width=0){
     if($null -eq $ui.LineLayouts){$ui.LineLayouts=[Collections.Generic.Dictionary[string,IntPtr]]::new();$ui.LineLayoutsUsed=[Collections.Generic.HashSet[string]]::new()}
     if($null -eq $Viewport){$Viewport=$model.Active().View}
     if($Width -le 0){$Width=if($Viewport.Rect){$Viewport.Rect[2]}else{$ui.Width}}
-    if($Viewport.Minimap -and $Width -ge 300){$Width-=(Minimap-Width)+8}
+    if($Viewport.Minimap -and $Width -ge 300){$Width-=$settings.MinimapWidth()+8.0}
     $viewportKey=$Viewport.LayoutId
     $fontSize=[int]$settings.fontSize*96/72*([int]$Viewport.Zoom/100)
     $weight=if($settings.fontStyle.Contains('Bold')){700}else{400};$italic=$settings.fontStyle.Contains('Italic')
@@ -18684,7 +18686,7 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
 function Get-InlineLayout([string]$Source,[CodepadInlineLine]$Inline,[bool]$Table=$false,[CodepadViewport]$Viewport,[double]$Width=0){
     if($null -eq $Viewport){$Viewport=$model.Active().View}
     if($Width -le 0){$Width=if($Viewport.Rect){$Viewport.Rect[2]}else{$ui.Width}}
-    if($Viewport.Minimap -and $Width -ge 300){$Width-=(Minimap-Width)+8}
+    if($Viewport.Minimap -and $Width -ge 300){$Width-=$settings.MinimapWidth()+8.0}
     $viewportKey=$Viewport.LayoutId
     $fontSize=[int]$settings.fontSize*96/72*([int]$Viewport.Zoom/100)
     $available=[Math]::Max(1,$Width-44)
@@ -18900,7 +18902,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     }
     Node $nodeId $X 80 $Width $h ([FluentAction]::Editor) $Right 'text'
     $showMap=$Viewport.Minimap -and $Width -ge 300
-    $mapWidth=if($showMap){(Minimap-Width)+8}else{0}
+    [double]$mapWidth=if($showMap){$settings.MinimapWidth()+8.0}else{0.0}
     $available=[Math]::Max(1,$Width-$mapWidth-32-12);$view=$h-28
     $formatted=$tab.Document.Markdown -and $Viewport.Formatted
     $starts=$ui.LineStarts;$lineCount=$starts.Length
@@ -19101,7 +19103,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
 function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Height,[int[]]$Starts,[string[]]$Ansi,[bool]$Right,[CodepadLexerProvider]$Provider,[string]$LexicalKey){
     $top=84.0
     $height=[Math]::Max(1,$Height-8)
-    [double]$width=Minimap-Width
+    [double]$width=$settings.MinimapWidth()
     $count=$Starts.Length
     $nodeId=if($Right){'editor-minimap-right'}else{'editor-minimap'}
     $graphics.Fill($X,$top,$width,$height,(Surface-Color 'bg-window'),0)
