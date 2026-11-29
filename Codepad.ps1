@@ -17023,6 +17023,12 @@ enum CodepadLexerKind {
     CSharp
     JavaScript
     TypeScript
+    Java
+    Kotlin
+    Go
+    Dart
+    Hlsl
+    Glsl
 }
 
 # State belongs to this provider revision. Pass a null buffer to compute only the outgoing state.
@@ -17047,6 +17053,31 @@ class CodepadLexerProvider {
         [string[]]@('bool','byte','char','decimal','double','float','int','long','nint','nuint','object','sbyte','short','string','uint','ulong','ushort','void'))
     hidden static [CodepadLexerProvider]$JavaScript = [CodepadLexerProvider]::ScriptLanguage([CodepadLexerKind]::JavaScript,'JavaScript')
     hidden static [CodepadLexerProvider]$TypeScript = [CodepadLexerProvider]::ScriptLanguage([CodepadLexerKind]::TypeScript,'TypeScript')
+
+    hidden static [CodepadLexerProvider]$Java = [CodepadLexerProvider]::Braced(
+        [CodepadLexerKind]::Java,'Java',[char]0,$false,$false,$false,
+        [string[]]@('abstract','break','case','catch','class','continue','default','do','else','enum','extends','final','finally','for','if','implements','import','instanceof','interface','native','new','package','permits','private','protected','public','record','return','sealed','static','super','switch','synchronized','this','throw','throws','try','var','volatile','while','yield','true','false','null'),
+        [string[]]@('boolean','byte','char','double','float','int','long','short','void'))
+    hidden static [CodepadLexerProvider]$Kotlin = [CodepadLexerProvider]::Braced(
+        [CodepadLexerKind]::Kotlin,'Kotlin',[char]0,$false,$false,$false,
+        [string[]]@('as','break','class','companion','continue','data','do','else','enum','for','fun','if','import','in','init','interface','is','object','out','override','package','private','protected','public','return','sealed','super','suspend','this','throw','try','typealias','val','var','when','while','true','false','null'),
+        [string[]]@('Any','Boolean','Byte','Char','Double','Float','Int','Long','Nothing','Short','String','Unit'))
+    hidden static [CodepadLexerProvider]$Go = [CodepadLexerProvider]::Braced(
+        [CodepadLexerKind]::Go,'Go',[char]0,$false,$true,$false,
+        [string[]]@('break','case','chan','const','continue','default','defer','else','fallthrough','for','func','go','goto','if','import','interface','map','package','range','return','select','struct','switch','type','var','true','false','iota','nil'),
+        [string[]]@('any','bool','byte','comparable','complex64','complex128','error','float32','float64','int','int8','int16','int32','int64','rune','string','uint','uint8','uint16','uint32','uint64','uintptr'))
+    hidden static [CodepadLexerProvider]$Dart = [CodepadLexerProvider]::Braced(
+        [CodepadLexerKind]::Dart,'Dart',[char]0,$false,$false,$false,
+        [string[]]@('abstract','as','assert','async','await','break','case','catch','class','const','continue','covariant','default','deferred','do','else','enum','export','extends','extension','external','factory','final','finally','for','if','implements','import','in','interface','is','late','library','mixin','new','null','on','operator','part','required','rethrow','return','sealed','show','static','super','switch','sync','this','throw','true','false','try','typedef','var','while','with','yield'),
+        [string[]]@('bool','double','dynamic','int','Never','num','Object','String','void'))
+    hidden static [CodepadLexerProvider]$Hlsl = [CodepadLexerProvider]::Braced(
+        [CodepadLexerKind]::Hlsl,'HLSL',[char]35,$true,$false,$false,
+        [string[]]@('break','case','cbuffer','const','continue','default','discard','do','else','for','groupshared','if','in','inline','inout','namespace','out','precise','register','return','static','struct','switch','typedef','uniform','while','true','false'),
+        [string[]]@('bool','Buffer','double','float','float2','float3','float4','float4x4','half','int','int2','int3','int4','matrix','SamplerState','Texture2D','uint','uint2','uint3','uint4','vector','void'))
+    hidden static [CodepadLexerProvider]$Glsl = [CodepadLexerProvider]::Braced(
+        [CodepadLexerKind]::Glsl,'GLSL',[char]35,$true,$false,$false,
+        [string[]]@('attribute','break','buffer','case','centroid','coherent','const','continue','default','discard','do','else','flat','for','if','in','inout','invariant','layout','noperspective','out','patch','precision','readonly','restrict','return','shared','smooth','struct','switch','uniform','varying','volatile','while','true','false'),
+        [string[]]@('bool','bvec2','bvec3','bvec4','double','float','int','ivec2','ivec3','ivec4','mat2','mat3','mat4','sampler2D','uint','vec2','vec3','vec4','void'))
 
     hidden static [CodepadLexerProvider] Braced([CodepadLexerKind]$Kind,[string]$Name,[char]$Directive,[bool]$Continue,[bool]$Template,[bool]$Verbatim,[string[]]$Keywords,[string[]]$Types){
         $provider=[CodepadLexerProvider]::new($Kind,1,1)
@@ -17103,6 +17134,22 @@ class CodepadLexerProvider {
             '.ts' {return [CodepadLexerProvider]::TypeScript}
             '.mts' {return [CodepadLexerProvider]::TypeScript}
             '.cts' {return [CodepadLexerProvider]::TypeScript}
+            '.java' {return [CodepadLexerProvider]::Java}
+            '.kt' {return [CodepadLexerProvider]::Kotlin}
+            '.kts' {return [CodepadLexerProvider]::Kotlin}
+            '.go' {return [CodepadLexerProvider]::Go}
+            '.dart' {return [CodepadLexerProvider]::Dart}
+            '.hlsl' {return [CodepadLexerProvider]::Hlsl}
+            '.hlsli' {return [CodepadLexerProvider]::Hlsl}
+            '.fx' {return [CodepadLexerProvider]::Hlsl}
+            '.fxh' {return [CodepadLexerProvider]::Hlsl}
+            '.glsl' {return [CodepadLexerProvider]::Glsl}
+            '.vert' {return [CodepadLexerProvider]::Glsl}
+            '.frag' {return [CodepadLexerProvider]::Glsl}
+            '.geom' {return [CodepadLexerProvider]::Glsl}
+            '.tesc' {return [CodepadLexerProvider]::Glsl}
+            '.tese' {return [CodepadLexerProvider]::Glsl}
+            '.comp' {return [CodepadLexerProvider]::Glsl}
         }
         return $null
     }
