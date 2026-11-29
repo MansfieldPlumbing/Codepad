@@ -46,3 +46,7 @@ The split editor gives touch a pending intent before movement or a hold commits 
 The existing tab transfer serializes the focused viewport and moves that document snapshot between processes. A split-aware transfer will need a versioned workspace payload and a way to retain one document authority across windows. The HWND-to-window callback routing remains the native ownership boundary.
 
 Run `tools/Measure-CodepadNativeLink.ps1` against a qualified executable with its adjacent ILC response file and COFF object. It records the PE sections and the pinned PSC resolver's input roots, archive members, imported symbols, search directories, and default CRT libraries.
+
+Pan uses the line height measured by DirectWrite in the painted viewport. Pinch updates scale the existing DirectWrite layouts around the gesture anchor while the contact is active. Release commits the viewport zoom and reflows around the measured anchor. Configured font size and stepped zoom remain separate controls. The anchor behavior draws on the [Chromium compositor pinch implementation](https://chromium.googlesource.com/chromium/src/+/c052ba992cee6d00e84ee00d434453700fe89731/cc/trees/layer_tree_host_impl.cc).
+
+Settings uses the same touch velocity and coast step with pixel offsets. A moving contact cancels the promoted click, while taps on controls and direct scrollbar and slider interaction retain their handling. Touch-generated mouse messages are distinguished using the [Win32 message signature](https://learn.microsoft.com/en-us/windows/win32/tablet/system-events-and-mouse-messages).

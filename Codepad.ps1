@@ -103,6 +103,10 @@ class CodepadViewport {
     [double]$ScrollY
     [double]$MaxScrollY
     [string]$ScrollLimitKey
+    [double]$PaintedLineHeight = 20
+    [int]$ZoomAnchorLine = -1
+    [double]$ZoomAnchorFraction
+    [double]$ZoomAnchorY
     [double]$WheelStep = 3.0
     [datetime]$LastEdit = [datetime]::MinValue
     [int]$LastEditEnd = -1
@@ -3349,6 +3353,11 @@ class CodepadGraphics {
         [CodepadGraphics]::Check([CodepadGraphics]::SetFormatInteger([CodepadGraphics]::Slot($Layout, 6), $Layout, 1))
     }
     [void] ReleaseLayout([IntPtr]$Layout) { if ($this.layouts.Remove($Layout)) { [CodepadGraphics]::ReleaseCom($Layout) } }
+    [void] ScaleAt([single]$Scale,[single]$X,[single]$Y){
+        $this.Floats([single[]]@($Scale,0,0,$Scale,($X*(1-$Scale)),($Y*(1-$Scale))))
+        [CodepadGraphics]::SetTransform([CodepadGraphics]::Slot($this.target,30),$this.target,$this.scratch)
+    }
+
     [void] DrawLayout([IntPtr]$Layout, [single]$X, [single]$Y, [string]$Color) {
         $brush = $this.Brush($Color)
         [CodepadGraphics]::DrawTextLayout([CodepadGraphics]::Slot($this.target, 28), $this.target, [CodepadGraphics]::Point($X, $Y), $Layout, $brush, 4)
@@ -17467,6 +17476,9 @@ enum CodepadTouchIntent { None; Pending; Selected; Menu; Pan; Divider; Cancelled
 class CodepadUi {
     [int]$TouchId
     [int]$TouchTabId
+    [bool]$TouchSettings
+    [bool]$SuppressTouchActivation
+    [bool]$CoastSettings
     [CodepadTouchIntent]$TouchIntent
     [CodepadViewport]$TouchView
     [double]$TouchX
@@ -17558,6 +17570,9 @@ class CodepadUi {
     [double]$GestureLastY
     [double]$PinchDistance
     [int]$PinchZoom
+    [double]$PinchScale = 1
+    [double]$PinchX
+    [double]$PinchY
     [double]$ScrollGrab
     [string]$ClipboardError
     [datetime]$ClipboardErrorUntil
@@ -18773,7 +18788,7 @@ function Uses-Spelling([CodepadTab]$Tab){
 }
 
 function Check-VisibleSpelling {
-    if($ui.SpellingUnavailable -or $ui.Settings -or $ui.Minimized -or $ui.EntranceStatus -eq 'Animating' -or $null -eq $ui.GateLines){return}
+    if($ui.SpellingUnavailable -or $ui.PinchDistance -gt 0 -or $ui.TouchIntent -eq [CodepadTouchIntent]::Pan -or $null -ne $ui.CoastView -or $ui.Settings -or $ui.Minimized -or $ui.EntranceStatus -eq 'Animating' -or $null -eq $ui.GateLines){return}
     $tab=$model.Active()
     if(!(Uses-Spelling $tab) -or $ui.LineStartsKey -ne "$($tab.Id)|$($tab.Document.Revision)|$($tab.Document.Length)"){return}
     if(![object]::ReferenceEquals($ui.SpellingGate,$ui.GateLines)){
@@ -18847,6 +18862,18 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $available=[Math]::Max(1,$Width-$mapWidth-32-12);$view=$h-28
     $formatted=$tab.Document.Markdown -and $Viewport.Formatted
     $starts=$ui.LineStarts;$lineCount=$starts.Length
+    if($Viewport.ZoomAnchorLine -ge 0){
+        $zoomLine=[Math]::Min($Viewport.ZoomAnchorLine,$lineCount-1)
+        $zoomHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $zoomLine) $formatted $Viewport $Width)).Height
+        $offset=$Viewport.ZoomAnchorFraction*$zoomHeight-($Viewport.ZoomAnchorY-94)
+        while($offset -lt 0 -and $zoomLine -gt 0){
+            $zoomLine--
+            $zoomHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $zoomLine) $formatted $Viewport $Width)).Height
+            $offset+=$zoomHeight
+        }
+        $Viewport.ScrollY=$zoomLine+[Math]::Clamp($offset/[Math]::Max(1,$zoomHeight),0.0,0.999)
+        $Viewport.ZoomAnchorLine=-1
+    }
     $caretLine=Get-LineIndex $Viewport.Focus
     if($active -and $ui.EnsureCaret){
         $caretText=Get-LineText $caretLine
@@ -18899,10 +18926,23 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $Viewport.ScrollY=[Math]::Clamp([double]$Viewport.ScrollY,0,$maxTop);$top=[int][Math]::Floor($Viewport.ScrollY)
     $topLayout=Get-EditorGeometryLayout (Get-LineText $top) $formatted $Viewport $Width
     $topHeight=$graphics.Metrics($topLayout).Height
+    $Viewport.PaintedLineHeight=[Math]::Max(1.0,[double]$topHeight)
     $rowHeight=$graphics.Caret($topLayout,0,$false).Height
     $Viewport.WheelStep=[Math]::Min(3,3*$rowHeight/[Math]::Max(1,$topHeight))
     $ox=$X+16-$Viewport.ScrollX;$y=94.0-($Viewport.ScrollY-$top)*$topHeight;$Viewport.Origin=@($ox,$y)
     $graphics.Clip($X,94,($Width-$mapWidth-12),[Math]::Max(1,$h-14))
+    $paintBottom=80+$h
+    $preview=$pinching -and $ui.PinchScale -ne 1
+    if($preview){
+        $graphics.ScaleAt([single]$ui.PinchScale,[single]$ui.PinchX,[single]$ui.PinchY)
+        $paintBottom=[Math]::Max($paintBottom,$ui.PinchY+($paintBottom-$ui.PinchY)/$ui.PinchScale)
+        $paintTop=$ui.PinchY+(94-$ui.PinchY)/$ui.PinchScale
+        while($y -gt $paintTop -and $top -gt 0){
+            $top--
+            $above=Get-EditorGeometryLayout (Get-LineText $top) $formatted $Viewport $Width
+            $y-=$graphics.Metrics($above).Height
+        }
+    }
     $selStart=[Math]::Min($Viewport.Anchor,$Viewport.Focus);$selEnd=[Math]::Max($Viewport.Anchor,$Viewport.Focus)
     $foreground=Role-Color 'foreground';$selectionBack=Role-Color 'selectionBackground';$selectionFore=Color 'selection-text'
     $cursorColor=Role-Color 'cursor'
@@ -18925,7 +18965,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $spell=Uses-Spelling $tab
     $gate=[Collections.Generic.List[CodepadGateLine]]::new()
     $tableView=$null
-    for($line=$top;$line -lt $lineCount -and $y -lt 80+$h;$line++){
+    for($line=$top;$line -lt $lineCount -and $y -lt $paintBottom;$line++){
         $start=$starts[$line];$end=$tab.Document.IndexedLineEnd($starts,$line)
         $lineText=$tab.Slice($start,$end-$start)
         $layout=Get-LineLayout $lineText -Viewport $Viewport -Width $Width
@@ -18996,6 +19036,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         }
         $y+=$gateLine.Height
     }
+    if($preview){$graphics.ScaleAt(1,0,0)}
     $graphics.Unclip()
     $Viewport.Gate=$gate
     if($showMap){
@@ -20165,6 +20206,7 @@ function Resize-EditorSplit([CodepadTab]$Tab,[double]$X){
 }
 
 function Step-TouchSelection([long]$Now){
+    if($ui.TouchSettings){return}
     if($ui.TouchIntent -ne [CodepadTouchIntent]::Pending -and $ui.TouchIntent -ne [CodepadTouchIntent]::Selected){return}
     $tab=$model.Active()
     if($ui.Settings -or $ui.Modal -or $tab.Id -ne $ui.TouchTabId){
@@ -20188,21 +20230,32 @@ function Step-TouchSelection([long]$Now){
 
 function Step-TouchCoast([long]$Now){
     $viewport=$ui.CoastView
-    if($null -eq $viewport){return}
+    if($null -eq $viewport -and !$ui.CoastSettings){return}
     $tab=$model.Active()
-    if($ui.Settings -or $ui.Modal -or $tab.Id -ne $ui.CoastTabId -or
-       (![object]::ReferenceEquals($viewport,$tab.View) -and ![object]::ReferenceEquals($viewport,$tab.OtherView))){
-        $ui.CoastView=$null;return
+    if($ui.Modal -or $ui.Settings -ne $ui.CoastSettings -or (!$ui.CoastSettings -and
+       ($tab.Id -ne $ui.CoastTabId -or (![object]::ReferenceEquals($viewport,$tab.View) -and ![object]::ReferenceEquals($viewport,$tab.OtherView))))){
+        $ui.CoastView=$null;$ui.CoastSettings=$false;return
     }
     $dt=($Now-$ui.CoastTick)/[double][Diagnostics.Stopwatch]::Frequency
     if($dt -lt 0.012){return}
     $ui.CoastTick=$Now
     $dt=[Math]::Min(0.05,$dt)
-    $next=[Math]::Clamp($viewport.ScrollY+$ui.TouchVelocity*$dt,0.0,$viewport.MaxScrollY)
-    if($next -eq $viewport.ScrollY -or [Math]::Abs($ui.TouchVelocity) -lt 0.5){$ui.CoastView=$null;return}
-    $viewport.ScrollY=$next
+    $current=0.0
+    $limit=0.0
+    if($ui.CoastSettings){
+        $current=$ui.SettingsScroll
+        $limit=[Math]::Max(0.0,$ui.SettingsExtent-$ui.Height+40)
+    }else{
+        $current=$viewport.ScrollY
+        $limit=$viewport.MaxScrollY
+    }
+    $next=[Math]::Clamp($current+$ui.TouchVelocity*$dt,0.0,$limit)
+    if($next -eq $current -or [Math]::Abs($ui.TouchVelocity) -lt 0.5){
+        $ui.CoastView=$null;$ui.CoastSettings=$false;return
+    }
+    if($ui.CoastSettings){$ui.SettingsScroll=$next}
+    else{$viewport.ScrollY=$next;$ui.EnsureCaret=$false}
     $ui.TouchVelocity*=[Math]::Exp(-5.5*$dt)
-    $ui.EnsureCaret=$false
     Invalidate
 }
 
@@ -20212,19 +20265,24 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
     $y=$Event.GestureY*96.0/$ui.Dpi
     $now=$Event.InputTick
     if($Event.Message -eq 0x0246){
-        $ui.CoastView=$null
+        $ui.CoastView=$null;$ui.CoastSettings=$false
         if($ui.TouchId -ne 0){
             if($ui.TouchIntent -ne [CodepadTouchIntent]::Divider){$ui.TouchIntent=[CodepadTouchIntent]::Cancelled}
             return
         }
-        if($ui.Settings -or $ui.Modal -or $ui.Menu -or $ui.Dropdown){return}
-        $hit=Hit $x $y
-        if(!$hit){return}
-        if($hit.Action -eq [FluentAction]::ResizeSplit){$ui.TouchIntent=[CodepadTouchIntent]::Divider}
-        elseif($hit.Action -eq [FluentAction]::Editor){$ui.TouchIntent=[CodepadTouchIntent]::Pending}
+        $ui.SuppressTouchActivation=$false
+        $ui.TouchSettings=$false
+        if($ui.Modal -or $ui.Menu -or $ui.Dropdown -or $ui.ColorPicker){return}
+        [CodepadHitNode]$hit=Hit $x $y
+        if($ui.Settings){
+            if($y -lt 40 -or ($hit -and ($hit.Action -eq [FluentAction]::OpacitySlider -or $hit.Action -eq [FluentAction]::Scrollbar))){return}
+            $ui.TouchSettings=$true
+            $ui.TouchIntent=[CodepadTouchIntent]::Pending
+        }elseif($hit -and $hit.Action -eq [FluentAction]::ResizeSplit){$ui.TouchIntent=[CodepadTouchIntent]::Divider}
+        elseif($hit -and $hit.Action -eq [FluentAction]::Editor){$ui.TouchIntent=[CodepadTouchIntent]::Pending}
         else{return}
         $ui.TouchId=[int]$Event.W;$ui.TouchTabId=$tab.Id
-        $ui.TouchView=$tab.ViewportAt($x,$y)
+        if($ui.TouchSettings){$ui.TouchView=$null}else{$ui.TouchView=$tab.ViewportAt($x,$y)}
         $ui.TouchStart=$now;$ui.TouchTick=$now
         $ui.TouchX=$x;$ui.TouchY=$y;$ui.TouchLastY=$y
         $ui.TouchVelocity=0
@@ -20239,29 +20297,38 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
     if($Event.Message -eq 0x0245){
         if($ui.TouchIntent -eq [CodepadTouchIntent]::Divider){Resize-EditorSplit $tab $x;return}
         $moved=[Math]::Max([Math]::Abs($x-$ui.TouchX),[Math]::Abs($y-$ui.TouchY)) -gt 8
-        if($moved -and $ui.TouchIntent -eq [CodepadTouchIntent]::Pending){$ui.TouchIntent=[CodepadTouchIntent]::Pan}
+        if($moved -and $ui.TouchIntent -eq [CodepadTouchIntent]::Pending){
+            $ui.TouchIntent=[CodepadTouchIntent]::Pan
+            if($ui.TouchSettings){$ui.SuppressTouchActivation=$true;$ui.Pressed=''}
+        }
         if($moved -and $ui.TouchIntent -eq [CodepadTouchIntent]::Selected){$ui.TouchIntent=[CodepadTouchIntent]::Cancelled}
-        if($ui.TouchIntent -eq [CodepadTouchIntent]::Pan -and $null -ne $target){
-            $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*($target.Zoom/100.0)*1.45))
-            $delta=($ui.TouchLastY-$y)/$lineHeight
+        if($ui.TouchIntent -eq [CodepadTouchIntent]::Pan){
+            $delta=$ui.TouchLastY-$y
+            $speedLimit=120.0
+            if($ui.TouchSettings){
+                $speedLimit=1800.0
+                $ui.SettingsScroll=[Math]::Clamp($ui.SettingsScroll+$delta,0.0,[Math]::Max(0.0,$ui.SettingsExtent-$ui.Height+40))
+            }elseif($null -ne $target){
+                $delta/=$target.PaintedLineHeight
+                $target.ScrollY=[Math]::Clamp($target.ScrollY+$delta,0.0,$target.MaxScrollY)
+                $ui.EnsureCaret=$false
+            }
             $dt=[Math]::Max(0.008,($now-$ui.TouchTick)/[double][Diagnostics.Stopwatch]::Frequency)
-            $ui.TouchVelocity=0.4*$ui.TouchVelocity+0.6*[Math]::Clamp($delta/$dt,-120.0,120.0)
-            $target.ScrollY=[Math]::Clamp($target.ScrollY+$delta,0.0,$target.MaxScrollY)
+            $ui.TouchVelocity=0.4*$ui.TouchVelocity+0.6*[Math]::Clamp($delta/$dt,-$speedLimit,$speedLimit)
             $ui.TouchLastY=$y;$ui.TouchTick=$now
-            $ui.EnsureCaret=$false
             Invalidate
         }
         return
     }
-    if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending){
+    if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending -and !$ui.TouchSettings){
         Step-TouchSelection $now
-        if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending){
+        if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending -and !$ui.TouchSettings){
             if([object]::ReferenceEquals($target,$tab.OtherView)){Set-EditorViewport $tab (!$tab.RightFocused)}
             Editor-Hit $x $y
         }
     }elseif($ui.TouchIntent -eq [CodepadTouchIntent]::Pan -and
            $now-$ui.TouchTick -lt 0.12*[Diagnostics.Stopwatch]::Frequency){
-        $ui.CoastView=$target;$ui.CoastTick=$now;$ui.CoastTabId=$tab.Id
+        $ui.CoastView=$target;$ui.CoastSettings=$ui.TouchSettings;$ui.CoastTick=$now;$ui.CoastTabId=$tab.Id
     }
     $ui.SuppressPanUntil=$now+[Diagnostics.Stopwatch]::Frequency
     $ui.TouchId=0;$ui.TouchIntent=[CodepadTouchIntent]::None;$ui.TouchView=$null
@@ -20270,7 +20337,7 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
 function Handle-TouchGesture([CodepadWindowEvent]$Event){
     $begin=($Event.L -band 1) -ne 0
     $ending=($Event.L -band 4) -ne 0
-    if($Event.W -eq 4 -and !$ui.Settings -and ($ui.TouchId -ne 0 -or [Diagnostics.Stopwatch]::GetTimestamp() -lt $ui.SuppressPanUntil)){return}
+    if($Event.W -eq 4 -and ($ui.TouchId -ne 0 -or [Diagnostics.Stopwatch]::GetTimestamp() -lt $ui.SuppressPanUntil)){return}
     if($Event.W -eq 3 -and $begin){
         $ui.CoastView=$null
         if($ui.TouchId -ne 0){$ui.TouchIntent=[CodepadTouchIntent]::Cancelled}
@@ -20278,12 +20345,13 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
     $x=$Event.GestureX*96.0/$ui.Dpi
     $y=$Event.GestureY*96.0/$ui.Dpi
     if($ui.Modal -or $ui.Menu -or $ui.Dropdown -or $ui.ColorPicker){
-        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.GestureViewport=$null
+        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.PinchScale=1;$ui.GestureViewport=$null
+        Invalidate
         return
     }
     $tab=$model.Active()
     if($begin){
-        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.GestureViewport=$null
+        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.PinchScale=1;$ui.GestureViewport=$null
         $ui.GestureTabId=$tab.Id
         $ui.GestureLastY=$y
         if($ui.Settings){
@@ -20293,7 +20361,10 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
             if($null -ne $target){
                 $ui.GestureViewport=$target
                 $ui.GestureSurface=2
-                if($Event.W -eq 3){$ui.PinchDistance=$Event.GestureDistance;$ui.PinchZoom=$target.Zoom}
+                if($Event.W -eq 3){
+                    $ui.PinchDistance=$Event.GestureDistance;$ui.PinchZoom=$target.Zoom
+                    $ui.PinchScale=1;$ui.PinchX=$x;$ui.PinchY=$y
+                }
             }
         }
         if($Event.W -eq 4 -and $ui.Drag){$window.Capture($false);$ui.Drag=$false}
@@ -20306,19 +20377,39 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
     }elseif(!$ui.Settings -and $ui.GestureTabId -eq $tab.Id -and $null -ne $target -and
             ([object]::ReferenceEquals($target,$tab.View) -or [object]::ReferenceEquals($target,$tab.OtherView))){
         if($Event.W -eq 4 -and $ui.GestureSurface -eq 2){
-            $lineHeight=[Math]::Max(1.0,([int]$settings.fontSize*96.0/72*($target.Zoom/100.0)*1.45))
+            $lineHeight=$target.PaintedLineHeight
             $target.ScrollY=[Math]::Clamp($target.ScrollY+($ui.GestureLastY-$y)/$lineHeight,0.0,$target.MaxScrollY)
             $ui.EnsureCaret=$false
             Invalidate
-        }elseif($Event.W -eq 3 -and $ui.PinchDistance -gt 0 -and $Event.GestureDistance -gt 0){
-            $zoom=[int][Math]::Round([Math]::Clamp($ui.PinchZoom*$Event.GestureDistance/$ui.PinchDistance,20.0,500.0))
-            if($zoom -ne $target.Zoom){$target.Zoom=$zoom;$target.ZoomOverride=$zoom;$ui.EnsureCaret=$false;Invalidate}
-            if($ending){Persist}
+        }elseif($Event.W -eq 3 -and $ui.PinchDistance -gt 0){
+            if($Event.GestureDistance -gt 0){
+                $ui.PinchScale=[Math]::Clamp($Event.GestureDistance/$ui.PinchDistance,20.0/$ui.PinchZoom,500.0/$ui.PinchZoom)
+                $ui.EnsureCaret=$false
+                Invalidate
+            }
+            if($ending){
+                $zoom=[int][Math]::Round($ui.PinchZoom*$ui.PinchScale)
+                if($zoom -ne $target.Zoom){
+                    foreach($line in $target.Gate){
+                        if($ui.PinchY -lt $line.Top -or $ui.PinchY -ge $line.Top+$line.Height){continue}
+                        $target.ZoomAnchorLine=$line.Line
+                        $target.ZoomAnchorFraction=($ui.PinchY-$line.Top)/[Math]::Max(1,$line.Height)
+                        $target.ZoomAnchorY=$ui.PinchY
+                        break
+                    }
+                    if(!$target.Wrap){
+                        $fromTextLeft=$ui.PinchX-$target.Rect[0]-16
+                        $target.ScrollX=[Math]::Max(0,($target.ScrollX+$fromTextLeft)*$ui.PinchScale-$fromTextLeft)
+                    }
+                    $target.Zoom=$zoom;$target.ZoomOverride=$zoom
+                }
+                Persist
+            }
         }
     }
     $ui.GestureLastY=$y
     if($ending){
-        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.GestureViewport=$null
+        $ui.GestureSurface=0;$ui.PinchDistance=0;$ui.PinchScale=1;$ui.GestureViewport=$null
         Invalidate
     }
 }
@@ -20405,7 +20496,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         $ui.ScrollSequence++;Invalidate;return
     }
     [CodepadHitNode]$hit=Hit $x $y;$id=if($hit){$hit.Id}else{''}
-    if($Event.TouchMouse -and ($ui.TouchId -ne 0 -or ($hit -and
+    if($Event.TouchMouse -and ($ui.SuppressTouchActivation -or ($ui.TouchId -ne 0 -and !$ui.TouchSettings) -or ($hit -and
        ($hit.Action -eq [FluentAction]::Editor -or $hit.Action -eq [FluentAction]::ResizeSplit)))){return}
     if($msg -eq 0x208){
         if($hit -and !$ui.Modal -and !$ui.Settings -and $hit.Action -in @([FluentAction]::SwitchTab,[FluentAction]::CloseSpecific)){
@@ -20594,7 +20685,7 @@ try{
         if($ui.PowerShell.Poll() -and $ui.Modal -and $ui.Modal.PowerShell){Invalidate}
         if($ui.Drag -and $ui.EditorRect){Step-DragScroll $now}
         if($ui.TouchId -ne 0){Step-TouchSelection ([Diagnostics.Stopwatch]::GetTimestamp())}
-        if($null -ne $ui.CoastView){Step-TouchCoast ([Diagnostics.Stopwatch]::GetTimestamp())}
+        if($null -ne $ui.CoastView -or $ui.CoastSettings){Step-TouchCoast ([Diagnostics.Stopwatch]::GetTimestamp())}
         if($ui.Hover -in @('btn-copy-document','format-clear','format-table','format-view') -and -not $ui.TooltipShown -and ($now-$ui.HoverSince).TotalMilliseconds -ge 450){$ui.TooltipShown=$true;Invalidate}
         if($ui.EntranceStatus -eq 'Animating'){
           [double]$elapsed=($now-$ui.EntranceStart).TotalMilliseconds;[double]$progress=[Math]::Clamp($elapsed/$ui.Entrance.DurationMs,0.0,1.0)
@@ -20610,7 +20701,7 @@ try{
         if($ui.Dirty -and -not $ui.Minimized -and $ui.Width -gt 0 -and $ui.Height -gt 0 -and $ui.EntranceStatus -ne 'Animating'){Paint}
         if($ui.ClipboardError -and $now -ge $ui.ClipboardErrorUntil){$ui.ClipboardError='';Invalidate}
         Check-VisibleSpelling
-        if(($now-$ui.LastSession).TotalSeconds -ge 2){Persist;$ui.LastSession=$now}
+        if(($now-$ui.LastSession).TotalSeconds -ge 2 -and $ui.TouchId -eq 0 -and $ui.PinchDistance -le 0){Persist;$ui.LastSession=$now}
         if($RunSeconds -gt 0 -and ($now-$start).TotalSeconds -ge $RunSeconds){$ui.Running=$false}
         [Threading.Thread]::Sleep(8)
     }
