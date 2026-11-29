@@ -19407,7 +19407,12 @@ function Paint-WorkspaceRibbon([CodepadTab]$Tab,[double]$Left){
         $ink=Color 'text-primary'
         if($ui.Focus -eq $id){$graphics.Stroke($x,42,$width,36,(Color 'accent-color'),4,1)}
         if($i -eq 0){Icon 'wordWrap' ($x+11) 52 16 $ink}
-        elseif($i -eq 2){Label 'Console' ($x+2) 52 43 $ink 12}
+        elseif($i -eq 2){
+            $left=$x+13
+            $graphics.Stroke($left,53,18,14,$ink,2,1)
+            Icon 'chevronRight' ($left+2) 56 8 $ink
+            $graphics.Fill(($left+10),62,5,1,$ink,0)
+        }
         else{
             $left=$x+10
             $graphics.Stroke($left,53,18,14,$ink,2,1)
