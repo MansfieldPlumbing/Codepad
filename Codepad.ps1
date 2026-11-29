@@ -19273,7 +19273,7 @@ function Paint-Chrome {
         Node $id $x 5.2 $tw 34 ([FluentAction]::SwitchTab) $document.Id
         $graphics.Clip(($x+12),8,($tw-62),28);Label $document.Caption() ($x+12) 14 ($tw-62) (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'})) 12;$graphics.Unclip()
         $cx=$x+$tw-28
-        if($document.Document.Dirty){$graphics.Fill(($x+12),34,16,2,(Color 'accent-color'),1)}
+        if($document.Document.Dirty){$graphics.Fill(($cx-9),19.2,6,6,(Color 'accent-color'),3)}
         Node ($id+'-close') $cx 12.2 20 20 ([FluentAction]::CloseSpecific) $document.Id
         if($ui.Hover -eq $id+'-close'){$graphics.Fill($cx,12.2,20,20,(Color 'bg-control-hover'),4)}
         Icon 'close' ($cx+4) 16 12 (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'}))
