@@ -100,6 +100,9 @@ class CodepadViewport {
     [int]$Anchor
     [int]$Focus
     [double]$ScrollX
+    [double]$MaxScrollX
+    [string]$HorizontalLimitKey
+    [double[]]$HorizontalTrack
     [double]$ScrollY
     [double]$MaxScrollY
     [string]$ScrollLimitKey
@@ -1152,6 +1155,12 @@ try{
     Assert ($cache.Entry($document,$grammar,0,0) -eq 0) 'A different initial state reused a stale cache entry.'
     $document.Replace(0,2,'//')
     Assert ($cache.Entry($document,$grammar,0,2) -eq 0 -and $document.Revision -ne $revision) 'A content edit did not invalidate downstream lexical state.'
+    $converging=[CodepadDocument]::new("top`nplain`nsuffix`nlast")
+    $converging.LexicalCache=[CodepadLexicalCache]::new()
+    $null=$converging.LexicalCache.Entry($converging,$c,0,3)
+    $converging.Replace(4,1,'P')
+    $null=$converging.LexicalCache.Entry($converging,$c,0,3)
+    Assert ($converging.LexicalCache.CachedThrough() -eq 3 -and $null -eq $converging.LexicalCache.Suffix) 'Lexical suffix failed to converge after a local edit.'
     $splitModel=[CodepadModel]::new([CodepadSettings]::new())
     $split=$splitModel.NewTab('split','abcdef')
     $split.ToggleSplit()
@@ -13826,6 +13835,12 @@ class CodepadDocument {
     # Replaces removeLength characters at position with the given pieces; returns the pieces removed.
     [CodepadPiece[]] ReplacePieces([int] $position, [int] $removeLength, [CodepadPiece[]] $insert) {
         if ($position -lt 0 -or $removeLength -lt 0 -or $position + $removeLength -gt $this.Length) { throw [System.ArgumentOutOfRangeException]::new('position') }
+        [int]$lexStart=0
+        [int]$oldSuffix=0
+        if($null -ne $this.LexicalCache){
+            $lexStart=$this.LineOf($position)
+            $oldSuffix=$this.LineOf($position+$removeLength)+1
+        }
         [int] $first = $this.SplitAt($position)
         [int] $last = $this.SplitAt($position + $removeLength)
         [CodepadPiece[]] $removed = $this.Pieces.GetRange($first, $last - $first).ToArray()
@@ -13836,7 +13851,11 @@ class CodepadDocument {
         $this.Length = $this.Length - $removeLength + $insertedLength
         $this.Revision = $this.Revision + 1
         $this.cachedLineStarts=$null
-        if($null -ne $this.LexicalCache){$this.LexicalCache.ContentChanged($this.Revision,$this.LineOf($position))}
+        if($null -ne $this.LexicalCache){
+            $newSuffix=$this.LineOf($position+$insertedLength)+1
+            $this.LexicalCache.ContentChanged($this.Revision,$lexStart,$oldSuffix,$newSuffix)
+            if($null -ne $this.Map){$this.Map.RefreshFrom($lexStart,$this.LineCount(),$this.Revision)}
+        }
         foreach($view in $this.Views){
             $view.Anchor=[CodepadDocument]::TransformPosition($view.Anchor,$position,$removeLength,$insertedLength)
             $view.Focus=[CodepadDocument]::TransformPosition($view.Focus,$position,$removeLength,$insertedLength)
@@ -15099,7 +15118,7 @@ if ($VerifyNativeFeatures) {
         $matched=$duplicate.Session.Tabs.Count -eq $beforeDuplicate.Session.Tabs.Count+1 -and $duplicate.Session.Tabs[0].Text -cne $originalTab.Text -and $duplicate.Session.Tabs[0].Text -ceq $duplicate.Session.Tabs[1].Text -and $duplicate.Session.Tabs[0].Id -ne $duplicate.Session.Tabs[1].Id
         $replayChecks.Add([pscustomobject]@{Property='Duplicate background tab shares edits';Expected='Adjacent, distinct tab sharing the original text';Observed=$duplicate.Session.Tabs.Count;Verdict=if($matched){'TRUE'}else{'FALSE'}})
         Click-Replay 'menu-btn-view'
-        $splitItem=(Read-Replay).Nodes | Where-Object Action -eq ([int][FluentAction]::ToggleSplit)
+        $splitItem=(Read-Replay).Nodes | Where-Object {$_.Id -like 'flyout-view-*' -and $_.Action -eq ([int][FluentAction]::ToggleSplit)}
         Click-Replay $splitItem.Id
         $splitBefore=Read-Replay
         $leftPane=$splitBefore.Nodes | Where-Object Id -eq 'editor-area'
@@ -15137,7 +15156,7 @@ if ($VerifyNativeFeatures) {
         $routed=$typed.FocusedViewport -eq 'right' -and $typed.ViewportFocus -ne $typed.OtherViewportFocus -and $typed.Session.Tabs[0].Text -ceq $typed.Session.Tabs[1].Text -and $typed.Session.Tabs[1].Text -cne $typedBefore.Session.Tabs[1].Text
         $replayChecks.Add([pscustomobject]@{Property='Right viewport receives text with a shared document and independent caret';Expected=$true;Observed=$routed;Verdict=if($routed){'TRUE'}else{'FALSE'}})
         Click-Replay 'menu-btn-view'
-        $mapItem=(Read-Replay).Nodes | Where-Object Action -eq ([int][FluentAction]::ToggleMinimap)
+        $mapItem=(Read-Replay).Nodes | Where-Object {$_.Id -like 'flyout-view-*' -and $_.Action -eq ([int][FluentAction]::ToggleMinimap)}
         Click-Replay $mapItem.Id
         $map=@((Read-Replay).Nodes | Where-Object Id -eq 'editor-minimap-right').Count -eq 1
         $replayChecks.Add([pscustomobject]@{Property='Minimap projects the focused viewport';Expected=$true;Observed=$map;Verdict=if($map){'TRUE'}else{'FALSE'}})
@@ -16012,6 +16031,7 @@ enum FluentAction {
     NewTab
     DuplicateTab
     ToggleSplit
+    ScrollbarHorizontal
     ResizeMinimap
     ResizeSplit
     ToggleMinimap
@@ -17194,8 +17214,18 @@ class CodepadMinimap {
     [string]$Key
     [CodepadLexerProvider]$Provider
     [int]$Revision
+    [int]$LineCount
+    [int]$Ready
     [Collections.Generic.List[Collections.Generic.List[CodepadSourceSpan]]]$Samples =
         [Collections.Generic.List[Collections.Generic.List[CodepadSourceSpan]]]::new()
+
+    [void] RefreshFrom([int]$Line,[int]$Count,[int]$Revision){
+        if($this.LineCount -ne $Count){$this.Samples.Clear();$this.Ready=0}
+        $this.LineCount=$Count
+        $this.Revision=$Revision
+        $rows=[Math]::Min($Count,120)
+        while($this.Ready -gt 0 -and [CodepadMinimap]::SampleLine($this.Ready-1,$Count,$rows) -ge $Line){$this.Ready--}
+    }
 
     static [int] SampleLine([int]$Sample,[int]$LineCount,[int]$Rows){
         return [int][Math]::Floor([double]$Sample*$LineCount/$Rows)
@@ -17210,10 +17240,18 @@ class CodepadLexicalCache {
     hidden [int]$InitialState
     hidden [Collections.Generic.List[int]]$Entries = [Collections.Generic.List[int]]::new()
 
+    hidden [Collections.Generic.List[int]]$Suffix
+    hidden [int]$SuffixStart
+
     [int] CachedThrough(){return $this.Entries.Count-1}
 
-    [void] ContentChanged([int]$Revision,[int]$Line){
+    [void] ContentChanged([int]$Revision,[int]$Line,[int]$OldSuffix,[int]$NewSuffix){
+        $this.Suffix=$null
         if($this.DocumentRevision -ne $Revision-1){$this.Entries.Clear()}
+        if($this.Entries.Count -gt $OldSuffix){
+            $this.Suffix=$this.Entries.GetRange($OldSuffix,$this.Entries.Count-$OldSuffix)
+            $this.SuffixStart=$NewSuffix
+        }
         $this.DocumentRevision=$Revision
         $firstInvalid=$Line+1
         if($this.Entries.Count -gt $firstInvalid){
@@ -17226,6 +17264,7 @@ class CodepadLexicalCache {
            $this.Kind -ne $Provider.Identity() -or $this.GrammarRevision -ne $Provider.GrammarRevision -or
            $this.ProviderRevision -ne $Provider.ProviderRevision -or $this.InitialState -ne $InitialState){
             $this.Entries.Clear()
+            $this.Suffix=$null
             $this.DocumentRevision=$Document.Revision
             $this.Kind=$Provider.Identity()
             $this.GrammarRevision=$Provider.GrammarRevision
@@ -17236,6 +17275,16 @@ class CodepadLexicalCache {
         if($this.Entries.Count -le $Line){
             $starts=$Document.LineStarts()
             while($this.Entries.Count -le $Line){
+                if($null -ne $this.Suffix){
+                    $offset=$this.Entries.Count-1-$this.SuffixStart
+                    if($offset -ge $this.Suffix.Count){$this.Suffix=$null}
+                    elseif($offset -ge 0 -and $this.Entries[$this.Entries.Count-1] -eq $this.Suffix[$offset]){
+                        $this.Suffix.RemoveRange(0,$offset+1)
+                        $this.Entries.AddRange($this.Suffix)
+                        $this.Suffix=$null
+                        if($this.Entries.Count -gt $Line){break}
+                    }
+                }
                 $previous=$this.Entries.Count-1
                 $text=$Document.GetText($starts[$previous],$starts[$previous+1]-$starts[$previous]-1)
                 $this.Entries.Add($Provider.Scan($text,$this.Entries[$previous],$null))
@@ -17664,6 +17713,9 @@ class CodepadUi {
     # The editor scrollbar while it is dragged: the pointer's offset into the thumb, and the track as last painted
     # (top, length, thumb length, largest scroll offset), empty when there is no scrollbar.
     [bool]$ScrollDrag
+    [CodepadViewport]$HorizontalDragView
+    [double]$HorizontalDragGrab
+    [double]$TouchLastX
     [bool]$SplitDrag
     [CodepadViewport]$MapDragView
     [int]$MapDragTabId
@@ -17957,6 +18009,16 @@ function Get-BackgroundAlpha {
     $level=[Math]::Clamp([double]$settings.backgroundOpacity/100.0,0.0,1.0)
     return $level*$level
 }
+function Set-HorizontalScrollFromPoint([double]$X){
+    $view=$ui.HorizontalDragView
+    if($null -eq $view -or $null -eq $view.HorizontalTrack){return}
+    $track=$view.HorizontalTrack
+    $fraction=[Math]::Clamp(($X-$track[0]-$ui.HorizontalDragGrab)/[Math]::Max(1.0,$track[1]-$track[2]),0.0,1.0)
+    $view.ScrollX=$fraction*$view.MaxScrollX
+    $ui.EnsureCaret=$false
+    Invalidate
+}
+
 function Set-ScrollFromPoint([double]$Y){
     if(-not $ui.ScrollTrack){return}
     $scrollTrack=$ui.ScrollTrack;$tab=$model.Active()
@@ -18959,6 +19021,10 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     [double]$mapWidth=if($showMap){$settings.MinimapWidthInDips()+8.0}else{0.0}
     $available=[Math]::Max(1,$Width-$mapWidth-32-12);$view=$h-28
     $formatted=$tab.Document.Markdown -and $Viewport.Formatted
+    $horizontalKey="$($Tab.Document.Revision)|$available|$($Viewport.Zoom)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$formatted|$($settings.fontSize)|$($settings.fontFamily)|$($settings.fontStyle)"
+    if($Viewport.HorizontalLimitKey -cne $horizontalKey){$Viewport.HorizontalLimitKey=$horizontalKey;$Viewport.MaxScrollX=0}
+    if($Viewport.Wrap){$Viewport.ScrollX=0}
+    $Viewport.HorizontalTrack=$null
     $starts=$ui.LineStarts;$lineCount=$starts.Length
     if($Viewport.ZoomAnchorLine -ge 0){
         $zoomLine=[Math]::Min($Viewport.ZoomAnchorLine,$lineCount-1)
@@ -19028,8 +19094,9 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $rowHeight=$graphics.Caret($topLayout,0,$false).Height
     $Viewport.WheelStep=[Math]::Min(3,3*$rowHeight/[Math]::Max(1,$topHeight))
     $ox=$X+16-$Viewport.ScrollX;$y=94.0-($Viewport.ScrollY-$top)*$topHeight;$Viewport.Origin=@($ox,$y)
-    $graphics.Clip($X,94,($Width-$mapWidth-12),[Math]::Max(1,$h-14))
     $paintBottom=80+$h
+    if(!$Viewport.Wrap){$paintBottom-=14}
+    $graphics.Clip($X,94,($Width-$(if($showMap){0}else{12})),[Math]::Max(1,$paintBottom-94))
     $preview=$pinching -and $ui.PinchScale -ne 1
     if($preview){
         $graphics.ScaleAt([single]$ui.PinchScale,[single]$ui.PinchX,[single]$ui.PinchY)
@@ -19058,7 +19125,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     if($provider -and !$formatted){
         if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[CodepadLexicalCache]::new()}
         $syntaxPalette=[string]::Join('|',$ansi)
-        $lexicalKey="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)|$($tab.Document.Revision)"
+        $lexicalKey="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
     }
     $spell=Uses-Spelling $tab
     $gate=[Collections.Generic.List[CodepadGateLine]]::new()
@@ -19080,6 +19147,10 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
             $layout=Get-InlineLayout $lineText $inline $renderTable -Viewport $Viewport -Width $Width
         }
         $gateLine=[CodepadGateLine]::new();$gateLine.Line=$line;$gateLine.Start=$start;$gateLine.Length=$end-$start;$gateLine.Top=$y;$gateLine.Height=$graphics.Metrics($layout).Height;$gateLine.Layout=$layout
+        if(!$Viewport.Wrap){
+            $textWidth=$graphics.Metrics($layout).TrailingWidth
+            $Viewport.MaxScrollX=[Math]::Max($Viewport.MaxScrollX,$textWidth-$available+2)
+        }
         $gateLine.Inline=$inline
         $gateLine.TableRow=$tableRow;$gateLine.TableDivider=$divider
         $gate.Add($gateLine)
@@ -19144,6 +19215,19 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         $metrics.Height=[single]($y-94)
         $ui.EditorMetrics=$metrics
     }
+    if(!$Viewport.Wrap -and !$preview){
+        $clampedX=[Math]::Min($Viewport.ScrollX,$Viewport.MaxScrollX)
+        if($clampedX -ne $Viewport.ScrollX){$Viewport.ScrollX=$clampedX;Invalidate}
+        if($Viewport.MaxScrollX -gt 0){
+            $trackX=$X+16
+            $trackWidth=$available
+            $thumb=[Math]::Min($trackWidth,[Math]::Max(24.0,$trackWidth*$available/($available+$Viewport.MaxScrollX)))
+            $thumbX=$trackX+($trackWidth-$thumb)*$Viewport.ScrollX/$Viewport.MaxScrollX
+            $Viewport.HorizontalTrack=@($trackX,$trackWidth,$thumb,$thumbX)
+            $graphics.Fill($thumbX,($paintBottom+4),$thumb,6,(Color 'text-secondary'),3)
+            Node ($scrollId+'-horizontal') $trackX $paintBottom $trackWidth 14 ([FluentAction]::ScrollbarHorizontal) $Right 'default'
+        }
+    }
     # The scrollbar measures in lines: the thumb's share of the track is the gate's share of the lines.
     $Viewport.ScrollTrack=$null
     if(!$showMap -and $maxTop -gt 0){
@@ -19160,7 +19244,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
     [double]$width=$settings.MinimapWidthInDips()
     $count=$Starts.Length
     $nodeId=if($Right){'editor-minimap-right'}else{'editor-minimap'}
-    $graphics.Fill($X,$top,$width,$height,(Surface-Color 'bg-window'),0)
+    $graphics.Fill($X,$top,$width,$height,(Alpha-Color (Color 'bg-window') 0.70),0)
     $graphics.Clip($X,$top,$width,$height)
     $rows=[Math]::Min($count,120)
     $pixelsPerLine=$height/$count
@@ -19180,6 +19264,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
             $map.Key=$LexicalKey
             $map.Provider=$Provider
             $map.Revision=$Tab.Document.Revision
+            $map.LineCount=$count
             $Tab.Document.Map=$map
         }
     }else{$map=$null;$Tab.Document.Map=$null}
@@ -19205,6 +19290,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
     if($Viewport.Gate.Count -gt 0){
         $clipTop=94.0
         $clipBottom=80.0+$Height
+        if(!$Viewport.Wrap){$clipBottom-=14}
         if($Preview){
             $clipTop=$ui.PinchY+($clipTop-$ui.PinchY)/$ui.PinchScale
             $clipBottom=$ui.PinchY+($clipBottom-$ui.PinchY)/$ui.PinchScale
@@ -19241,9 +19327,9 @@ function Step-DocumentMinimap {
     if($null -eq $map -or $map.Revision -ne $doc.Revision -or $null -eq $doc.LexicalCache){return}
     $starts=$doc.LineStarts()
     $rows=[Math]::Min($starts.Length,120)
-    if($map.Samples.Count -ge $rows){return}
+    if($map.Ready -ge $rows){return}
     $through=[Math]::Min($starts.Length-1,$doc.LexicalCache.CachedThrough()+96)
-    $first=$map.Samples.Count
+    $first=$map.Ready
     $limit=[Math]::Min($rows,$first+6)
     for($sample=$first;$sample -lt $limit;$sample++){
         $line=[CodepadMinimap]::SampleLine($sample,$starts.Length,$rows)
@@ -19255,9 +19341,10 @@ function Step-DocumentMinimap {
         $start=$starts[$line]
         $length=$doc.IndexedLineEnd($starts,$line)-$start
         $spans=$ui.SyntaxLines.Get($map.Provider,$doc.GetText($start,$length),$incoming,$map.Key)
-        $map.Samples.Add($spans)
+        if($sample -lt $map.Samples.Count){$map.Samples[$sample]=$spans}else{$map.Samples.Add($spans)}
+        $map.Ready++
     }
-    if($map.Samples.Count -gt $first){Invalidate}
+    if($map.Ready -gt $first){Invalidate}
 }
 
 function Set-MinimapDrag([double]$Y){
@@ -19289,6 +19376,50 @@ function Editor-DocumentType([CodepadTab]$Tab){
     $provider=[CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($Tab.Document.Path))
     if($null -ne $provider){return $provider.DisplayName()}
     return 'Plain text'
+}
+
+function Workspace-Rows([CodepadTab]$Tab){
+    return [CodepadMenuRow[]]@(
+        @{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=$Tab.View.Wrap},
+        @{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$Tab.View.Minimap},
+        @{Text='Console';Action=[FluentAction]::OpenPowerShell;Checked=$null -ne $ui.Modal -and $ui.Modal.PowerShell},
+        @{Text='Split view';Action=[FluentAction]::ToggleSplit;Checked=$null -ne $Tab.OtherView}
+    )
+}
+
+function Paint-WorkspaceRibbon([CodepadTab]$Tab,[double]$Left){
+    $x=$ui.Width-202
+    if($x -lt $Left){
+        if($ui.Width-80 -ge $Left){
+            Button 'workspace-more' ($ui.Width-80) 42 38 36 ([FluentAction]::ToggleMenu) '' 'chevronDown' 'workspace'
+            if($ui.Focus.StartsWith('workspace-')){$graphics.Stroke(($ui.Width-80),42,38,36,(Color 'accent-color'),4,1)}
+        }
+        return
+    }
+    $rows=Workspace-Rows $Tab
+    $graphics.Fill(($x-5),49,1,22,(Color 'border-subtle'),0)
+    for($i=0;$i -lt $rows.Length;$i++){
+        $row=$rows[$i]
+        $id='workspace-'+$i
+        $width=if($i -eq 2){45}else{38}
+        if($row.Checked){$graphics.Fill($x,42,$width,36,(Alpha-Color (Color 'accent-color') 0.19),4)}
+        Button $id $x 42 $width 36 $row.Action
+        $ink=Color 'text-primary'
+        if($ui.Focus -eq $id){$graphics.Stroke($x,42,$width,36,(Color 'accent-color'),4,1)}
+        if($i -eq 0){Icon 'wordWrap' ($x+11) 52 16 $ink}
+        elseif($i -eq 2){Label 'Console' ($x+2) 52 43 $ink 12}
+        else{
+            $left=$x+10
+            $graphics.Stroke($left,53,18,14,$ink,2,1)
+            if($i -eq 1){
+                $graphics.Fill(($left+11),54,1,12,$ink,0)
+                $graphics.Fill(($left+3),57,6,1,$ink,0)
+                $graphics.Fill(($left+3),61,5,1,$ink,0)
+                $graphics.Fill(($left+13),57,3,5,$ink,0)
+            }else{$graphics.Fill(($left+8.5),54,1,12,$ink,0)}
+        }
+        $x+=$width
+    }
 }
 
 function Paint-Chrome {
@@ -19405,6 +19536,7 @@ function Paint-Chrome {
     $copyX=if($settings.formatting){($w-386)/2+350}else{($w-32)/2}
     Button 'btn-copy-document' $copyX 45 32 30 ([FluentAction]::CopyDocument)
     Label ([string][char]0xE8C8) ($copyX+8) 52 20 (Color 'text-primary') 16 'Segoe Fluent Icons'
+    Paint-WorkspaceRibbon $tab ([Math]::Max($mx,($copyX+38)))
     Button 'btn-settings-toggle' ($w-40) 43 32 32 ([FluentAction]::OpenSettings) '' 'gear'
     if($settings.showStatusBar){
         $y=$ui.Height-37;if(-not $settings.gradientEnabled){$graphics.Fill(0,$y,$w,37,(Surface-Color 'bg-statusbar'),0)}
@@ -19460,6 +19592,7 @@ function Paint-MenuRows([CodepadMenuRow[]]$Rows,[double]$X,[double]$Y,[double]$W
         $id=$Prefix+'-'+$rowIndex;$rowIndex++
         if(-not $row.Disabled){Node $id ($X+4) $ry ($W-8) $RowHeight $row.Action $row.Data}
         $focused=$ui.Hover -eq $id
+        if($Prefix -eq 'flyout-workspace' -and $ui.Focus.StartsWith('workspace-')){$focused=$ui.Focus -eq ('workspace-'+($rowIndex-1))}
         if($Prefix.StartsWith('flyout-context') -and $ui.ContextSelection){$focused=$ui.ContextSelection -eq $id}
         if($focused -and -not $row.Disabled){$graphics.Fill(($X+4),$ry,($W-8),$RowHeight,(Menu-SelectionColor),4)}
         $tx=$X+14
@@ -19646,6 +19779,7 @@ function Paint-Menus {
         return
     }
     [CodepadMenuRow[]]$rows=switch($ui.Menu){
+        'workspace'{Workspace-Rows ($model.Active())}
         'file'{
             $recentList=[Collections.Generic.List[CodepadMenuRow]]::new()
             if($settings.recentFilesEnabled -and !$NoSession -and [IO.File]::Exists($recentPath)){
@@ -19995,6 +20129,11 @@ function Paint-CanvasColorPicker {
 function Paint-Tooltip {
     if(-not $ui.TooltipShown -or $ui.Settings -or $ui.Modal){return}
     $text=switch($ui.Hover){
+        'workspace-0'{'Word wrap'}
+        'workspace-1'{'Minimap'}
+        'workspace-2'{'Console'}
+        'workspace-3'{'Split view'}
+        'workspace-more'{'Workspace controls'}
         'format-clear'{'Clear formatting'}
         'format-table'{'Insert table'}
         'format-view'{if($model.Active().View.Formatted){'Show Markdown source'}else{'Show formatted text'}}
@@ -20267,7 +20406,28 @@ function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
 }
 function Key-Input([CodepadWindowEvent]$Event){
     $key=[int]$Event.W;$ctrl=$Event.Ctrl;$shift=$Event.Shift
+    if(!$ctrl -and !$ui.Settings -and !$ui.Modal){
+        if($key -eq 117){
+            if($ui.Focus.StartsWith('workspace-')){$ui.Focus='editor-area';$ui.Menu=''}
+            elseif($ui.Nodes.ContainsKey('workspace-0')){$ui.Focus='workspace-0';$ui.Menu=''}
+            elseif($ui.Nodes.ContainsKey('workspace-more')){$ui.Focus='workspace-0';$ui.Menu='workspace'}
+            Invalidate;return
+        }
+        if($ui.Focus.StartsWith('workspace-')){
+            $index=[int]$ui.Focus.Substring(10)
+            if($key -eq 27){$ui.Focus='editor-area';$ui.Menu='';Invalidate;return}
+            if($key -in @(9,37,38,39,40)){
+                $step=if($shift -or $key -in @(37,38)){3}else{1}
+                $ui.Focus='workspace-'+(($index+$step)%4);Invalidate;return
+            }
+            if($key -in @(13,32)){
+                $row=(Workspace-Rows ($model.Active()))[$index]
+                $ui.Focus='editor-area';Command $row.Action;return
+            }
+        }
+    }
     if($key -eq 27 -and $ui.TabDragId){$ui.TabDragId=0;$ui.Pressed='';$window.CloseTabPreview();$window.Capture($false);Invalidate;return}
+    if($key -eq 27 -and $null -ne $ui.HorizontalDragView){$ui.HorizontalDragView=$null;$window.Capture($false);Invalidate;return}
     if($key -eq 27 -and ($ui.SplitDrag -or $ui.MapResize -or $null -ne $ui.MapDragView)){
         $ui.SplitDrag=$false;$ui.MapResize=$false;$ui.MapDragView=$null;$window.Capture($false);Invalidate;return
     }
@@ -20490,7 +20650,7 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
         $ui.TouchId=[int]$Event.W;$ui.TouchTabId=$tab.Id
         if($ui.TouchSettings){$ui.TouchView=$null}else{$ui.TouchView=$tab.ViewportAt($x,$y)}
         $ui.TouchStart=$now;$ui.TouchTick=$now
-        $ui.TouchX=$x;$ui.TouchY=$y;$ui.TouchLastY=$y
+        $ui.TouchX=$x;$ui.TouchY=$y;$ui.TouchLastY=$y;$ui.TouchLastX=$x
         $ui.TouchVelocity=0
         return
     }
@@ -20516,13 +20676,14 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
                 $speedLimit=1800.0
                 $ui.SettingsScroll=[Math]::Clamp($ui.SettingsScroll+$delta,0.0,[Math]::Max(0.0,$ui.SettingsExtent-$ui.Height+40))
             }elseif($null -ne $target){
+                if(!$target.Wrap){$target.ScrollX=[Math]::Clamp($target.ScrollX+$ui.TouchLastX-$x,0.0,$target.MaxScrollX)}
                 $delta/=$target.PaintedLineHeight
                 $target.ScrollY=[Math]::Clamp($target.ScrollY+$delta,0.0,$target.MaxScrollY)
                 $ui.EnsureCaret=$false
             }
             $dt=[Math]::Max(0.008,($now-$ui.TouchTick)/[double][Diagnostics.Stopwatch]::Frequency)
             $ui.TouchVelocity=0.4*$ui.TouchVelocity+0.6*[Math]::Clamp($delta/$dt,-$speedLimit,$speedLimit)
-            $ui.TouchLastY=$y;$ui.TouchTick=$now
+            $ui.TouchLastY=$y;$ui.TouchLastX=$x;$ui.TouchTick=$now
             Invalidate
         }
         return
@@ -20626,6 +20787,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
     if($Event.Kind -eq 'gesture'){Handle-TouchGesture $Event;return}
     if($Event.Kind -eq 'touchContact'){Handle-TouchContact $Event;return}
     if($Event.Kind -eq 'captureChanged'){
+        if($null -ne $ui.HorizontalDragView){$ui.HorizontalDragView=$null;$ui.Pressed='';Invalidate}
         if($ui.SplitDrag -or $ui.MapResize -or $null -ne $ui.MapDragView){$ui.SplitDrag=$false;$ui.MapResize=$false;$ui.MapDragView=$null;$ui.Pressed='';Invalidate}
         return
     }
@@ -20750,6 +20912,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         }
         if($ui.MapResize){$settings.Set('minimapWidth',[string][int][Math]::Round($ui.MapResizeEdge-$x));Invalidate;return}
         if($null -ne $ui.MapDragView){Set-MinimapDrag $y;return}
+        if($null -ne $ui.HorizontalDragView){Set-HorizontalScrollFromPoint $x;return}
         if($ui.ScrollDrag){Set-ScrollFromPoint $y;return}
         if($ui.SliderDrag){Set-SliderFromPoint $x;return}
         if($ui.Hover -ne $id){$ui.Hover=$id;$ui.HoverSince=[DateTime]::UtcNow;$ui.TooltipShown=$false;Invalidate
@@ -20786,6 +20949,18 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if($hit -and $hit.Action -eq [FluentAction]::ResizeSplit){
             $ui.SplitDrag=$true
             $window.Capture($true)
+            return
+        }
+        if($hit -and $hit.Action -eq [FluentAction]::ScrollbarHorizontal){
+            $tab=$model.Active()
+            $view=$tab.View
+            if($null -ne $tab.OtherView -and ([bool]$hit.Data) -ne $tab.RightFocused){$view=$tab.OtherView}
+            $track=$view.HorizontalTrack
+            if($null -ne $track){
+                $ui.HorizontalDragView=$view
+                $ui.HorizontalDragGrab=if($x -ge $track[3] -and $x -lt $track[3]+$track[2]){$x-$track[3]}else{$track[2]/2}
+                $window.Capture($true);Set-HorizontalScrollFromPoint $x
+            }
             return
         }
         if($hit -and $hit.Action -eq [FluentAction]::Scrollbar){
@@ -20853,6 +21028,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if($ui.SplitDrag -or $ui.MapResize -or $null -ne $ui.MapDragView){
             $ui.SplitDrag=$false;$ui.MapResize=$false;$ui.MapDragView=$null;$ui.Pressed='';$window.Capture($false);Invalidate;return
         }
+        if($null -ne $ui.HorizontalDragView){$ui.HorizontalDragView=$null;$ui.Pressed='';$window.Capture($false);Invalidate;return}
         if($ui.ScrollDrag){$ui.ScrollDrag=$false;$ui.Pressed='';$window.Capture($false);Invalidate;return}
         if($ui.SliderDrag){Set-SliderFromPoint $x;$ui.SliderDrag=$false;$ui.Pressed='';$window.Capture($false);$ui.ClickSequence++;Persist;Invalidate;return}
         if($ui.Drag){$ui.Drag=$false;$window.Capture($false)}
@@ -20901,7 +21077,7 @@ try{
         if($ui.Drag -and $ui.EditorRect){Step-DragScroll $now}
         if($ui.TouchId -ne 0){Step-TouchSelection ([Diagnostics.Stopwatch]::GetTimestamp())}
         if($null -ne $ui.CoastView -or $ui.CoastSettings){Step-TouchCoast ([Diagnostics.Stopwatch]::GetTimestamp())}
-        if($ui.Hover -in @('btn-copy-document','format-clear','format-table','format-view') -and -not $ui.TooltipShown -and ($now-$ui.HoverSince).TotalMilliseconds -ge 450){$ui.TooltipShown=$true;Invalidate}
+        if(($ui.Hover.StartsWith('workspace-') -or $ui.Hover -in @('btn-copy-document','format-clear','format-table','format-view')) -and -not $ui.TooltipShown -and ($now-$ui.HoverSince).TotalMilliseconds -ge 450){$ui.TooltipShown=$true;Invalidate}
         if($ui.EntranceStatus -eq 'Animating'){
           [double]$elapsed=($now-$ui.EntranceStart).TotalMilliseconds;[double]$progress=[Math]::Clamp($elapsed/$ui.Entrance.DurationMs,0.0,1.0)
             $eased=if($progress -ge 1){1.0}else{Entrance-Easing $progress}
