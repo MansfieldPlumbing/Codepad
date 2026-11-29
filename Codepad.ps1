@@ -17120,26 +17120,69 @@ function Get-NotebookInk([string]$Color) {
     if(299*$red+587*$green+114*$blue -ge 150000){return '#000000'}
     return '#FFFFFF'
 }
+# The notebook artwork uses the same 64-unit coordinates as the reference SVG.
+function Test-NotebookStroke([double]$X,[double]$Y,[double]$X1,[double]$Y1,[double]$X2,[double]$Y2) {
+    $dx=$X2-$X1
+    $dy=$Y2-$Y1
+    $t=[Math]::Clamp((($X-$X1)*$dx+($Y-$Y1)*$dy)/($dx*$dx+$dy*$dy),0.0,1.0)
+    $offsetX=$X-$X1-$t*$dx
+    $offsetY=$Y-$Y1-$t*$dy
+    return ($offsetX*$offsetX+$offsetY*$offsetY -le 1.5625)
+}
 function Write-ColorIcon([string]$Path,[string]$Color) {
-    $pixels=[byte[]]::new(32*32*4)
     $ink=Get-NotebookInk $Color
+    $spine='#0068B3'
+    if($Color -ne [CodepadIdentity]::DefaultIconColor()){
+        $spine=$ink
+        if($Color -eq '#000000'){$spine='#393939'}
+        elseif($Color -eq '#FFFFFF'){$spine='#B8B8B8'}
+    }
+    [string[]]$colors=@($Color,$spine,'#9CA3AF',$ink)
+    $channels=[int[]]::new(12)
+    for($i=0;$i -lt $colors.Length;$i++){
+        for($channel=0;$channel -lt 3;$channel++){
+            $channels[$i*3+$channel]=[Convert]::ToInt32($colors[$i].Substring(5-2*$channel,2),16)
+        }
+    }
+    $pixels=[byte[]]::new(32*32*4)
     for($y=0;$y -lt 32;$y++){
         for($x=0;$x -lt 32;$x++){
-            $pixel=''
-            if($x -ge 4 -and $x -lt 28 -and $y -ge 4 -and $y -lt 30){$pixel=$Color}
-            if($y -ge 11 -and $y -le 23){
-                $bend=[Math]::Abs($y-17)
-                $left=7+[int][Math]::Floor($bend/2.0)
-                $right=23-[int][Math]::Floor($bend/2.0)
-                $slash=19-[int][Math]::Floor(($y-11)/3.0)
-                if(($x -ge $left -and $x -le $left+1) -or ($x -ge $right -and $x -le $right+1) -or ($x -ge $slash-1 -and $x -le $slash)){$pixel=$ink}
-            }
-            if(!$pixel){continue}
             $offset=($y*32+$x)*4
-            $pixels[$offset]=[Convert]::ToByte($pixel.Substring(5,2),16)
-            $pixels[$offset+1]=[Convert]::ToByte($pixel.Substring(3,2),16)
-            $pixels[$offset+2]=[Convert]::ToByte($pixel.Substring(1,2),16)
-            $pixels[$offset+3]=255
+            $blue=0; $green=0; $red=0; $covered=0
+            for($sy=0;$sy -lt 2;$sy++){
+                $py=2*$y+$sy+0.5
+                for($sx=0;$sx -lt 2;$sx++){
+                    $px=2*$x+$sx+0.5
+                    $layer=-1
+                    $dx=$px-[Math]::Clamp($px,20.0,49.0)
+                    $dy=$py-[Math]::Clamp($py,12.0,52.0)
+                    if($dx*$dx+$dy*$dy -le 49){$layer=0}
+                    if($px -ge 19 -and $px -lt 21 -and $py -ge 7 -and $py -lt 57){$layer=1}
+                    $bindingY=($py-14)%12
+                    if($px -ge 7 -and $px -lt 19 -and $py -ge 14 -and $py -lt 54 -and $bindingY -lt 4){
+                        $dx=$px-[Math]::Clamp($px,9.0,17.0)
+                        $dy=$bindingY-2
+                        if($dx*$dx+$dy*$dy -le 4){$layer=2}
+                    }
+                    if($px -ge 23 -and $px -lt 51 -and $py -ge 19 -and $py -lt 45){
+                        if((Test-NotebookStroke $px $py 31 24 25 32) -or
+                           (Test-NotebookStroke $px $py 25 32 31 40) -or
+                           (Test-NotebookStroke $px $py 43 24 49 32) -or
+                           (Test-NotebookStroke $px $py 49 32 43 40) -or
+                           (Test-NotebookStroke $px $py 40 21 34 43)){$layer=3}
+                    }
+                    if($layer -lt 0){continue}
+                    $blue+=$channels[$layer*3]
+                    $green+=$channels[$layer*3+1]
+                    $red+=$channels[$layer*3+2]
+                    $covered++
+                }
+            }
+            if($covered -eq 0){continue}
+            $pixels[$offset]=[byte]($blue/$covered)
+            $pixels[$offset+1]=[byte]($green/$covered)
+            $pixels[$offset+2]=[byte]($red/$covered)
+            $pixels[$offset+3]=[byte](255*$covered/4)
         }
     }
     [CodepadGraphics]::WriteIcon($Path,32,32,$pixels)
@@ -17171,7 +17214,7 @@ function Apply-WindowIcon([bool]$UpdateShortcut=$false) {
     if($isPalette){
         $index=0
         if($match.Success){$index=[Math]::Clamp([int]$match.Groups[1].Value,0,$ui.IconColors.Length-1)}
-        $iconPath=[IO.Path]::Join($iconDirectory,('notebook-'+$ui.IconColors[$index].Substring(1)+'.ico'))
+        $iconPath=[IO.Path]::Join($iconDirectory,('notebook-v2-'+$ui.IconColors[$index].Substring(1)+'.ico'))
         try{
             $null=[IO.Directory]::CreateDirectory($iconDirectory)
             if(![IO.File]::Exists($iconPath)){Write-ColorIcon $iconPath $ui.IconColors[$index]}
