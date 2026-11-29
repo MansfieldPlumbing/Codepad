@@ -71,6 +71,20 @@ class CodepadIdentity {
 
 # Folded from src\Model.ps1
 # The editor model. A document's text, selection and history; the find state; the open documents.
+class CodepadProfile {
+    [string]$Id
+    [string]$Name
+    [Nullable[int]]$Zoom
+    [Nullable[bool]]$Wrap
+
+    CodepadProfile([string]$Id,[string]$Name,[Nullable[int]]$Zoom,[Nullable[bool]]$Wrap) {
+        $this.Id=$Id
+        $this.Name=$Name
+        $this.Zoom=$Zoom
+        $this.Wrap=$Wrap
+    }
+}
+
 class CodepadViewport {
     [int]$Anchor
     [int]$Focus
@@ -79,6 +93,8 @@ class CodepadViewport {
     [datetime]$LastEdit = [datetime]::MinValue
     [int]$LastEditEnd = -1
     [int]$Zoom = 100
+    [Nullable[int]]$ZoomOverride
+    [Nullable[bool]]$WrapOverride
     [bool]$Wrap = $true
     [bool]$Formatted
     [bool]$RightToLeft
@@ -156,6 +172,56 @@ class CodepadSaved {
 }
 
 class CodepadModel {
+    hidden static [CodepadProfile[]]$Profiles=@(
+        [CodepadProfile]::new('plain-text','Plain text',$null,$null),
+        [CodepadProfile]::new('writing','Writing',110,$true)
+    )
+
+    static [CodepadProfile[]] BuiltinProfiles() { return [CodepadModel]::Profiles }
+
+    [void] ApplyProfile([int]$Id,[string]$ProfileId) {
+        $tab=$this.Tab($Id)
+        if($null -ne $tab){$this.ResolveProfile($tab,$ProfileId)}
+    }
+
+    hidden [void] ResolveProfile([CodepadTab]$Tab,[string]$ProfileId) {
+        $profile=[CodepadModel]::Profiles[0]
+        foreach($candidate in [CodepadModel]::Profiles){
+            if($candidate.Id -ceq $ProfileId){$profile=$candidate;break}
+        }
+        $Tab.ProfileId=$profile.Id
+        $zoom=100
+        $wrap=$true
+        if($null -ne $this.modelState.Settings){
+            $zoom=$this.modelState.Settings.zoom
+            $wrap=$this.modelState.Settings.wordWrap
+        }
+        if($null -ne $profile.Zoom){$zoom=[int]$profile.Zoom}
+        if($null -ne $profile.Wrap){$wrap=[bool]$profile.Wrap}
+        if($null -ne $Tab.View.ZoomOverride){$zoom=[int]$Tab.View.ZoomOverride}
+        if($null -ne $Tab.View.WrapOverride){$wrap=[bool]$Tab.View.WrapOverride}
+        $Tab.View.Zoom=$zoom
+        $Tab.View.Wrap=$wrap
+    }
+
+    [void] SetZoom([int]$Value) {
+        $tab=$this.Active()
+        $tab.View.ZoomOverride=[Math]::Clamp($Value,20,500)
+        $this.ResolveProfile($tab,$tab.ProfileId)
+    }
+
+    [void] ResetZoom() {
+        $tab=$this.Active()
+        $tab.View.ZoomOverride=$null
+        $this.ResolveProfile($tab,$tab.ProfileId)
+    }
+
+    [void] ToggleWrap() {
+        $tab=$this.Active()
+        $tab.View.WrapOverride=!$tab.View.Wrap
+        $this.ResolveProfile($tab,$tab.ProfileId)
+    }
+
     hidden [CodepadModelState]$modelState
 
     CodepadModel([CodepadSettings]$Settings) { $this.modelState = [CodepadModelState]::new(); $this.modelState.Settings = $Settings }
@@ -180,10 +246,7 @@ class CodepadModel {
         $this.modelState.NextId = $this.modelState.NextId + 1
         $tab.Document = [CodepadDocument]::new($Text.Replace("`r`n", "`n").Replace("`r", "`n"))
         $tab.Document.Views.Add($tab.View)
-        if($null -ne $this.modelState.Settings){
-            $tab.View.Zoom = $this.modelState.Settings.zoom
-            $tab.View.Wrap = $this.modelState.Settings.wordWrap
-        }
+        $this.ResolveProfile($tab,$tab.ProfileId)
         $tab.Document.Title = $Title
         $tab.Document.Path = $Path
         $tab.Document.Markdown = $Markdown
@@ -217,6 +280,8 @@ class CodepadModel {
             $copy.View.ScrollY=$source.View.ScrollY
             $copy.View.Zoom=$source.View.Zoom
             $copy.View.Wrap=$source.View.Wrap
+            $copy.View.ZoomOverride=$source.View.ZoomOverride
+            $copy.View.WrapOverride=$source.View.WrapOverride
             $copy.View.Formatted=$source.View.Formatted
             $copy.View.RightToLeft=$source.View.RightToLeft
             $copy.View.ShowControls=$source.View.ShowControls
@@ -635,7 +700,7 @@ class CodepadModel {
     # written as BinaryWriter writes strings (UTF-8, length first); a string that may be $null is preceded by whether
     # it is present. Without tabs, only the header is written.
     [void] WriteSession([IO.BinaryWriter]$Writer, [bool]$WithTabs) {
-        $Writer.Write([int]2)
+        $Writer.Write([int]3)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($this.modelState.ActiveId)
         if(!$WithTabs){$Writer.Write([int]0);return}
@@ -658,7 +723,7 @@ class CodepadModel {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw 'The tab is no longer open.' }
         if($tab.Document.Views.Count -ne 1){throw 'The document has another open view.'}
-        $Writer.Write([int]2)
+        $Writer.Write([int]3)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($Id)
         $Writer.Write([int]1)
@@ -676,6 +741,10 @@ class CodepadModel {
         $Writer.Write($Tab.View.RightToLeft)
         $Writer.Write($Tab.View.ShowControls)
         $Writer.Write($Tab.ProfileId)
+        $Writer.Write($null -ne $Tab.View.ZoomOverride)
+        if($null -ne $Tab.View.ZoomOverride){$Writer.Write([int]$Tab.View.ZoomOverride)}
+        $Writer.Write($null -ne $Tab.View.WrapOverride)
+        if($null -ne $Tab.View.WrapOverride){$Writer.Write([bool]$Tab.View.WrapOverride)}
     }
 
     hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[CodepadTab]$Tab) {
@@ -721,7 +790,7 @@ class CodepadModel {
 
     hidden [void] DecodeSession([IO.BinaryReader]$Reader) {
         $version=$Reader.ReadInt32()
-        if($version -ne 1 -and $version -ne 2){throw 'Invalid session document'}
+        if($version -lt 1 -or $version -gt 3){throw 'Invalid session document'}
         $nextId=$Reader.ReadInt32()
         $activeId=$Reader.ReadInt32()
         $count=$Reader.ReadInt32()
@@ -733,7 +802,7 @@ class CodepadModel {
             $id=$Reader.ReadInt32()
             if($id -le 0 -or $tabs.ContainsKey($id)){throw 'Invalid session tab identity'}
             $owner=0
-            if($version -eq 2){$owner=$Reader.ReadInt32()}
+            if($version -ge 2){$owner=$Reader.ReadInt32()}
             [CodepadTab]$tab=$null
             if($owner -eq 0){
                 $title=[CodepadModel]::ReadText($Reader)
@@ -764,13 +833,21 @@ class CodepadModel {
             $tab.View.Focus=[Math]::Clamp($Reader.ReadInt32(),0,$tab.Document.Length)
             $tab.View.ScrollX=$Reader.ReadDouble()
             $tab.View.ScrollY=$Reader.ReadDouble()
-            if($version -eq 2){
+            if($version -ge 2){
                 $tab.View.Zoom=[Math]::Clamp($Reader.ReadInt32(),20,500)
                 $tab.View.Wrap=$Reader.ReadBoolean()
                 $tab.View.Formatted=$Reader.ReadBoolean()
                 $tab.View.RightToLeft=$Reader.ReadBoolean()
                 $tab.View.ShowControls=$Reader.ReadBoolean()
-                $tab.ProfileId=$Reader.ReadString()
+                $profileId=$Reader.ReadString()
+                if($version -eq 2){
+                    $tab.View.ZoomOverride=$tab.View.Zoom
+                    $tab.View.WrapOverride=$tab.View.Wrap
+                }else{
+                    if($Reader.ReadBoolean()){$tab.View.ZoomOverride=[Math]::Clamp($Reader.ReadInt32(),20,500)}
+                    if($Reader.ReadBoolean()){$tab.View.WrapOverride=$Reader.ReadBoolean()}
+                }
+                $this.ResolveProfile($tab,$profileId)
             }
         }
         $this.modelState.NextId=[Math]::Max($nextId,$highest+1)
@@ -919,8 +996,8 @@ try{
     $origin=$workspace.NewTab('Shared','abcdef')
     $workspace.Select(4,6)
     $origin.View.ScrollY=4
-    $origin.View.Zoom=170
-    $origin.View.Wrap=$false
+    $workspace.SetZoom(170)
+    $workspace.ToggleWrap()
     $origin.View.Formatted=$true
     $origin.View.Find.Query='abc'
     $clone=$workspace.DuplicateTab($origin.Id)
@@ -928,7 +1005,7 @@ try{
     $lineIndex=$origin.Document.LineStarts()
     Assert ([object]::ReferenceEquals($lineIndex,$clone.Document.LineStarts())) 'Shared views rebuilt one revision of the line index.'
     Assert ($clone.View.Zoom -eq 170 -and !$clone.View.Wrap -and $clone.View.Formatted -and $clone.View.ScrollY -eq 4) 'Duplicate did not inherit viewport preferences.'
-    $clone.View.Zoom=110;$clone.View.Wrap=$true;$clone.View.Formatted=$false;$clone.View.ScrollY=1;$clone.View.Find.Query='xyz'
+    $workspace.SetZoom(110);$workspace.ToggleWrap();$clone.View.Formatted=$false;$clone.View.ScrollY=1;$clone.View.Find.Query='xyz'
     Assert ($origin.View.Zoom -eq 170 -and !$origin.View.Wrap -and $origin.View.Formatted -and $origin.View.ScrollY -eq 4 -and $origin.View.Find.Query -ceq 'abc') 'Duplicate preferences leaked across views.'
     $workspace.Select(0,2);$workspace.Insert('XYZ')
     Assert (![object]::ReferenceEquals($lineIndex,$clone.Document.LineStarts())) 'Revision did not invalidate the shared line index.'
@@ -946,6 +1023,10 @@ try{
     $a=$reopened.State().Tabs[0];$b=$reopened.State().Tabs[1]
     Assert ([object]::ReferenceEquals($a.Document,$b.Document) -and $a.View.Zoom -eq 170 -and $b.View.Zoom -eq 110 -and $b.Content() -ceq 'XYZcdef') 'Session reopened shared views as independent writers.'
     $writer.Dispose()
+    $workspace.ApplyProfile($origin.Id,'writing')
+    Assert ($origin.ProfileId -eq 'writing' -and $origin.View.Zoom -eq 170 -and !$origin.View.Wrap -and $clone.ProfileId -eq 'plain-text') 'Profile discarded an explicit override or leaked into a sibling tab.'
+    $workspace.SwitchTab($origin.Id);$workspace.ResetZoom()
+    Assert ($origin.View.Zoom -eq 110 -and $origin.Content() -ceq 'XYZcdef') 'Reset did not inherit profile zoom without changing the document.'
     $workspace.CloseTab($origin.Id)
     Assert ($workspace.IsLastView($clone.Id) -and $clone.Content() -ceq 'XYZcdef' -and $clone.Document.Dirty) 'Closing one view lost the dirty document.'
     $workspace.Undo()
@@ -15641,6 +15722,7 @@ enum FluentAction {
     None
     NewTab
     DuplicateTab
+    ApplyProfile
     NewMarkdownTab
     NewActivity
     OpenPowerShell
@@ -17429,6 +17511,7 @@ function Request-Close([int]$TabId=0){
 function Command([FluentAction]$Action,[object]$Data=$null){
     $tab=$model.Active()
     switch($Action){
+        ([FluentAction]::ApplyProfile){$model.ApplyProfile($ui.ContextTabId,[string]$Data)}
         ([FluentAction]::DuplicateTab){$id=$tab.Id;if($Data){$id=[int]$Data};$null=$model.DuplicateTab($id);$ui.Focus='editor-area'}
         ([FluentAction]::NewTab){$null=$model.NewTab();$ui.Focus='editor-area'}
         ([FluentAction]::NewMarkdownTab){$null=$model.NewTab('Untitled.md',"# Markdown Document`n`nWrite here...",$null,$true);$ui.Focus='editor-area'}
@@ -17538,11 +17621,11 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::DoReplaceAll){$model.Replace($true)}
         ([FluentAction]::GoTo){$s=$model.Status();Open-Modal 'Go to line' 'Line number:' @(@{Text='Go to';Action=[FluentAction]::GotoConfirm;Primary=$true},@{Text='Cancel';Action=[FluentAction]::Dismiss}) $true ([string]$s.Line)}
         ([FluentAction]::GotoConfirm){$line=0;if([int]::TryParse([string]$Data,[ref]$line) -and $line -gt 0){$pos=$tab.Document.LineStart([Math]::Min($line-1,$tab.Document.LineCount()-1));$model.Select($pos,$pos)};$ui.Focus='editor-area'}
-        ([FluentAction]::ZoomIn){$model.Active().View.Zoom=[Math]::Min(500,[int]$model.Active().View.Zoom+10)}
-        ([FluentAction]::ZoomOut){$model.Active().View.Zoom=[Math]::Max(20,[int]$model.Active().View.Zoom-10)}
-        ([FluentAction]::ZoomReset){$model.Active().View.Zoom=100}
+        ([FluentAction]::ZoomIn){$model.SetZoom($tab.View.Zoom+10)}
+        ([FluentAction]::ZoomOut){$model.SetZoom($tab.View.Zoom-10)}
+        ([FluentAction]::ZoomReset){$model.ResetZoom()}
         ([FluentAction]::ToggleStatusBar){$settings.showStatusBar=-not $settings.showStatusBar}
-        ([FluentAction]::ToggleWordWrap){$model.Active().View.Wrap=-not $model.Active().View.Wrap}
+        ([FluentAction]::ToggleWordWrap){$model.ToggleWrap()}
         ([FluentAction]::LineEnding){$tab.Document.LineEnding=if($tab.Document.LineEnding -eq 'Unix (LF)'){'Windows (CRLF)'}else{'Unix (LF)'};$tab.Document.RefreshModified()}
         ([FluentAction]::OpenSettings){$ui.Settings=$true;$ui.Menu='';$ui.Focus='settings'}
         ([FluentAction]::OpenFontSettings){$ui.Settings=$true;$null=$ui.Expanded.Add('card-font-setting');$ui.SettingsScroll=0;$ui.Focus='settings'}
@@ -18537,8 +18620,15 @@ function Paint-Menus {
     if(!$ui.Menu){return}
     if($ui.Menu -eq 'context'){Paint-EditorMenu;return}
     if($ui.Menu -eq 'tab'){
+        $profileRows=[Collections.Generic.List[CodepadMenuRow]]::new()
+        $selectedProfile=''
+        foreach($workspace in $state.Tabs){if($workspace.Id -eq $ui.ContextTabId){$selectedProfile=$workspace.ProfileId;break}}
+        foreach($profile in [CodepadModel]::BuiltinProfiles()){
+            $profileRows.Add([CodepadMenuRow]@{Text=$profile.Name;Checked=$profile.Id -ceq $selectedProfile;Action=[FluentAction]::ApplyProfile;Data=$profile.Id})
+        }
         [CodepadMenuRow[]]$tabRows=@(
             @{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab;Data=$ui.ContextTabId},
+            @{Text='Profile';Action=[FluentAction]::Submenu;Data='tab-profile';Submenu='tab-profile';Rows=$profileRows.ToArray()},
             @{Text='Close tab';Action=[FluentAction]::CloseSpecific;Data=$ui.ContextTabId}
         )
         $tabX=[Math]::Clamp($ui.ContextX,4.0,[Math]::Max(4.0,$ui.Width-184))
@@ -19374,7 +19464,7 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
         }
     }elseif($ui.PinchDistance -gt 0 -and $Event.GestureDistance -gt 0 -and !$ui.Settings){
         $zoom=[int][Math]::Round([Math]::Clamp($ui.PinchZoom*$Event.GestureDistance/$ui.PinchDistance,20.0,500.0))
-        if($zoom -ne $model.Active().View.Zoom){$model.Active().View.Zoom=$zoom;$ui.EnsureCaret=$false;Invalidate}
+        if($zoom -ne $model.Active().View.Zoom){$model.SetZoom($zoom);$ui.EnsureCaret=$false;Invalidate}
         if($ending){$ui.PinchDistance=0;Persist}
     }
 }
