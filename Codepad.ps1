@@ -20797,17 +20797,21 @@ function Paint {
         Label $ui.ClipboardError 25 ($messageY+7) 262 (Color 'text-primary') 12
     }
     if($ui.CopyNoticeUntil -ne [DateTime]::MinValue){
-        $replyWidth=[Math]::Min(284.0,$ui.Width-32.0)
-        $replyX=($ui.Width-$replyWidth)/2
-        $replyY=($ui.Height-48)/2
-        $replyAccent=$settings.colors['chrome']
-        if(!$replyAccent){$replyAccent=Color 'accent-color'}
-        $graphics.Fill(($replyX-3),($replyY+3),($replyWidth+6),50,'rgba(0,0,0,0.25)',10)
-        $graphics.Fill($replyX,$replyY,$replyWidth,48,(Color 'bg-flyout'),9)
-        $graphics.Fill($replyX,$replyY,$replyWidth,48,(Alpha-Color $replyAccent 0.25),9)
-        $graphics.Stroke($replyX,$replyY,$replyWidth,48,$replyAccent,9,2)
-        Icon 'check' ($replyX+16) ($replyY+16) 16 $replyAccent
-        Label 'Document copied to clipboard' ($replyX+42) ($replyY+14) ($replyWidth-52) (Color 'text-primary') 14 'Segoe UI' 600
+        $replyWidth=[Math]::Min([Math]::Max(284.0,284.0*$ui.TextScale),$ui.Width-32.0)
+        $replyLayout=$graphics.Layout('Document copied to clipboard','Segoe UI',(14*$ui.TextScale),($replyWidth-24),$true,600,$false,0)
+        try{
+            $replyMetrics=$graphics.Metrics($replyLayout)
+            $replyHeight=[Math]::Max(48.0,$replyMetrics.Height+24.0)
+            $replyX=($ui.Width-$replyWidth)/2
+            $replyY=[Math]::Max(80.0,$ui.Height-64.0-$replyHeight)
+            $replyAccent=$settings.colors['chrome']
+            if(!$replyAccent){$replyAccent=Color 'accent-color'}
+            $graphics.Fill(($replyX-3),($replyY+3),($replyWidth+6),($replyHeight+2),'rgba(0,0,0,0.25)',10)
+            $graphics.Fill($replyX,$replyY,$replyWidth,$replyHeight,(Color 'bg-flyout'),9)
+            $graphics.Fill($replyX,$replyY,$replyWidth,$replyHeight,(Alpha-Color $replyAccent 0.25),9)
+            $graphics.Stroke($replyX,$replyY,$replyWidth,$replyHeight,$replyAccent,9,2)
+            $graphics.DrawLayout($replyLayout,($replyX+($replyWidth-$replyMetrics.Width)/2),($replyY+($replyHeight-$replyMetrics.Height)/2),(Color 'text-primary'))
+        }finally{$graphics.ReleaseLayout($replyLayout)}
     }
     $graphics.End()
     if($graphics.TargetLost){Recover-RenderTarget;return}
