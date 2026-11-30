@@ -79,6 +79,49 @@ class CodepadColorScheme {
     [string]$CursorColor
     [string]$SelectionBackground
     [string[]]$Ansi
+    # Windows Terminal defaults, retained in ANSI index order. See reference/CODEPAD-APPEARANCE.md.
+    hidden static [string[]]$TerminalDefaults=@(
+        'Dimidium|#BAB7B6|#141414|#37E57B|#8DB8E5|#000000|#CF494C|#60B442|#DB9C11|#0575D8|#AF5ED2|#1DB6BB|#BAB7B6|#817E7E|#FF643B|#37E57B|#FCCD1A|#688DFD|#ED6FE9|#32E0FB|#DEE3E4'
+        'Ottosson|#bebebe|#000000|#ffffff|#92a4fd|#000000|#be2c21|#3fae3a|#be9a4a|#204dbe|#bb54be|#00a7b2|#bebebe|#808080|#ff3e30|#58ea51|#ffc944|#2f6aff|#fc74ff|#00e1f0|#ffffff'
+        'Campbell|#CCCCCC|#0C0C0C|#FFFFFF|#FFFFFF|#0C0C0C|#C50F1F|#13A10E|#C19C00|#0037DA|#881798|#3A96DD|#CCCCCC|#767676|#E74856|#16C60C|#F9F1A5|#3B78FF|#B4009E|#61D6D6|#F2F2F2'
+        'Campbell Powershell|#CCCCCC|#012456|#FFFFFF|#FFFFFF|#0C0C0C|#C50F1F|#13A10E|#C19C00|#0037DA|#881798|#3A96DD|#CCCCCC|#767676|#E74856|#16C60C|#F9F1A5|#3B78FF|#B4009E|#61D6D6|#F2F2F2'
+        'Vintage|#C0C0C0|#000000|#FFFFFF|#FFFFFF|#000000|#800000|#008000|#808000|#000080|#800080|#008080|#C0C0C0|#808080|#FF0000|#00FF00|#FFFF00|#0000FF|#FF00FF|#00FFFF|#FFFFFF'
+        'One Half Dark|#DCDFE4|#282C34|#FFFFFF|#FFFFFF|#282C34|#E06C75|#98C379|#E5C07B|#61AFEF|#C678DD|#56B6C2|#DCDFE4|#5A6374|#E06C75|#98C379|#E5C07B|#61AFEF|#C678DD|#56B6C2|#DCDFE4'
+        'One Half Light|#383A42|#FAFAFA|#4F525D|#383A42|#383A42|#E45649|#50A14F|#C18301|#0184BC|#A626A4|#0997B3|#FAFAFA|#4F525D|#DF6C75|#98C379|#E4C07A|#61AFEF|#C577DD|#56B5C1|#FFFFFF'
+        'Solarized Dark|#839496|#002B36|#FFFFFF|#FFFFFF|#002B36|#DC322F|#859900|#B58900|#268BD2|#D33682|#2AA198|#EEE8D5|#073642|#CB4B16|#586E75|#657B83|#839496|#6C71C4|#93A1A1|#FDF6E3'
+        'Solarized Light|#657B83|#FDF6E3|#002B36|#2C4D57|#002B36|#DC322F|#859900|#B58900|#268BD2|#D33682|#2AA198|#EEE8D5|#073642|#CB4B16|#586E75|#657B83|#839496|#6C71C4|#93A1A1|#FDF6E3'
+        'Tango Dark|#D3D7CF|#000000|#FFFFFF|#FFFFFF|#000000|#CC0000|#4E9A06|#C4A000|#3465A4|#75507B|#06989A|#D3D7CF|#555753|#EF2929|#8AE234|#FCE94F|#729FCF|#AD7FA8|#34E2E2|#EEEEEC'
+        'Tango Light|#555753|#FFFFFF|#000000|#141414|#000000|#CC0000|#4E9A06|#C4A000|#3465A4|#75507B|#06989A|#D3D7CF|#555753|#EF2929|#8AE234|#FCE94F|#729FCF|#AD7FA8|#34E2E2|#EEEEEC'
+        'Dark+|#cccccc|#1e1e1e|#808080|#ffffff|#000000|#cd3131|#0dbc79|#e5e510|#2472c8|#bc3fbc|#11a8cd|#e5e5e5|#666666|#f14c4c|#23d18b|#f5f543|#3b8eea|#d670d6|#29b8db|#e5e5e5'
+        'VSCode Dark Modern|#CCCCCC|#1F1F1F|#FFFFFF|#264F78|#000000|#CD3131|#0DBC79|#E5E510|#2472C8|#BC3FBC|#11A8CD|#E5E5E5|#666666|#F14C4C|#23D18B|#F5F543|#3B8EEA|#D670D6|#29B8DB|#E5E5E5'
+        'VSCode Light Modern|#3B3B3B|#FFFFFF|#000000|#ADD6FF|#000000|#CD3131|#00BC00|#949800|#0451A5|#BC05BC|#0598BC|#555555|#666666|#CD3131|#14CE14|#B5BA00|#0451A5|#BC05BC|#0598BC|#A5A5A5'
+        'CGA|#AAAAAA|#000000|#00AA00|#FFFFFF|#000000|#AA0000|#00AA00|#AA5500|#0000AA|#AA00AA|#00AAAA|#AAAAAA|#555555|#FF5555|#55FF55|#FFFF55|#5555FF|#FF55FF|#55FFFF|#FFFFFF'
+        'IBM 5153|#AAAAAA|#000000|#00AA00|#FFFFFF|#000000|#AA0000|#00AA00|#C47E00|#0000AA|#AA00AA|#00AAAA|#AAAAAA|#555555|#FF5555|#55FF55|#FFFF55|#5555FF|#FF55FF|#55FFFF|#FFFFFF'
+    )
+
+    static [CodepadOption[]] TerminalOptions(){
+        $choices=[Collections.Generic.List[CodepadOption]]::new()
+        foreach($preset in [CodepadColorScheme]::TerminalDefaults){
+            $presetName=$preset.Substring(0,$preset.IndexOf('|'))
+            $choices.Add([CodepadOption]@{Text=$presetName;Value=$presetName})
+        }
+        $choices.Add([CodepadOption]@{Text='Custom ANSI colors';Value='custom'})
+        return $choices.ToArray()
+    }
+
+    static [CodepadColorScheme] ResolveTerminal([string]$RequestedName,[string[]]$Custom){
+        if($RequestedName -eq 'custom'){
+            return [CodepadColorScheme]@{Name='Custom ANSI colors';Foreground='#CCCCCC';Background='#0C0C0C';CursorColor='#FFFFFF';SelectionBackground='#FFFFFF';Ansi=([string[]]$Custom.Clone())}
+        }
+        [string]$row=[CodepadColorScheme]::TerminalDefaults[2]
+        foreach($preset in [CodepadColorScheme]::TerminalDefaults){
+            if($preset.StartsWith($RequestedName+'|',[StringComparison]::OrdinalIgnoreCase)){$row=$preset;break}
+        }
+        $values=$row.Split([char]'|')
+        $indexedColors=[string[]]::new(16)
+        [Array]::Copy($values,5,$indexedColors,0,16)
+        return [CodepadColorScheme]@{Name=$values[0];Foreground=$values[1];Background=$values[2];CursorColor=$values[3];SelectionBackground=$values[4];Ansi=$indexedColors}
+    }
 }
 
 class CodepadProfile {
@@ -15333,7 +15376,7 @@ if ($VerifyNativeFeatures) {
         $swatches=@($grid.Nodes | Where-Object {$_.Id -match '^(palette-[0-9]+|color-(foreground|tabs|cursor|selectionBackground|topLeft|topRight|bottomLeft|bottomRight|chrome))$'})
         $scale=$grid.Dpi/96.0
         $sizes=@($swatches | ForEach-Object {"$([Math]::Round($_.Rect[2]*$scale))x$([Math]::Round($_.Rect[3]*$scale))"} | Sort-Object -Unique)
-        $replayChecks.Add([pscustomobject]@{Property='Color swatches share physical dimensions';Expected='25 equally sized squares';Observed="$($swatches.Count) swatches, $($sizes -join ', ')";Verdict=if($swatches.Count -eq 25 -and $sizes.Count -eq 1){'TRUE'}else{'FALSE'}})
+        $replayChecks.Add([pscustomobject]@{Property='Color swatches share physical dimensions';Expected='9 equally sized surface swatches';Observed="$($swatches.Count) swatches, $($sizes -join ', ')";Verdict=if($swatches.Count -eq 9 -and $sizes.Count -eq 1){'TRUE'}else{'FALSE'}})
         Choose-ReplayColor 'topLeft' '#1C1B22';Choose-ReplayColor 'topRight' '#3A294D';Choose-ReplayColor 'bottomLeft' '#283647';Choose-ReplayColor 'bottomRight' '#402039'
         Click-Replay 'setting-background-opacity' '' 1.0
         $null=$send.DynamicInvoke([object[]]@($replayHandle,[uint32]0x100,[IntPtr]35,[IntPtr]::Zero))
@@ -16651,6 +16694,10 @@ class CodepadSettings {
     [int]$gradientStrength
     [Collections.Generic.Dictionary[string,string]]$colors
     [string[]]$ansiColors
+    [string]$terminalScheme = 'Campbell'
+    [string]$syntaxTheme = 'automatic'
+    [string]$syntaxCustom
+    [string]$syntaxPreview = '.c'
     [string]$windowIcon
     [string]$entranceAnimation
 
@@ -16670,7 +16717,7 @@ class CodepadSettings {
     }
 
     [string[]] SettingNames() {
-        return [string[]]@('theme','fontFamily','fontStyle','fontSize','wordWrap','formatting','openingFiles','startupOption','recentFilesEnabled','spellCheck','showStatusBar','minimapWidth','minimapSoft','livePinchReflow','zoom','backdrop','cornerStyle','copyAsFile','backgroundOpacity','gradientEnabled','gradientStrength','colors','ansiColors','windowIcon','entranceAnimation')
+        return [string[]]@('theme','fontFamily','fontStyle','fontSize','wordWrap','formatting','openingFiles','startupOption','recentFilesEnabled','spellCheck','showStatusBar','minimapWidth','minimapSoft','livePinchReflow','zoom','backdrop','cornerStyle','copyAsFile','backgroundOpacity','gradientEnabled','gradientStrength','colors','ansiColors','terminalScheme','syntaxTheme','syntaxCustom','syntaxPreview','windowIcon','entranceAnimation')
     }
 
     [object] Get([string]$Name) {
@@ -16697,6 +16744,10 @@ class CodepadSettings {
             'gradientEnabled' { return $this.gradientEnabled }
             'gradientStrength' { return $this.gradientStrength }
             'colors' { return $this.colors }
+            'terminalScheme' { return $this.terminalScheme }
+            'syntaxTheme' { return $this.syntaxTheme }
+            'syntaxPreview' { return $this.syntaxPreview }
+            'syntaxCustom' { return $this.syntaxCustom }
             'ansiColors' { return $this.ansiColors }
             'windowIcon' { return $this.windowIcon }
             'entranceAnimation' { return $this.entranceAnimation }
@@ -16734,11 +16785,38 @@ class CodepadSettings {
             'gradientEnabled' { $this.gradientEnabled = $Value; return }
             'gradientStrength' { $this.gradientStrength = $Value; return }
             'colors' { $this.colors = [CodepadSettings]::ColorTable($Value); return }
+            'terminalScheme' { $this.terminalScheme = [string]$Value; return }
+            'syntaxTheme' { $this.syntaxTheme = [string]$Value; return }
+            'syntaxPreview' { if([string]$Value -in '.c','.ps1','.html'){$this.syntaxPreview=[string]$Value}; return }
+            'syntaxCustom' {
+                if([string]::IsNullOrEmpty([string]$Value) -or [Text.RegularExpressions.Regex]::IsMatch([string]$Value,'^#[0-9a-fA-F]{6}(\|#[0-9a-fA-F]{6}){6}$')){$this.syntaxCustom=[string]$Value}
+                return
+            }
             'ansiColors' { $this.ansiColors = $Value; return }
             'windowIcon' { $this.windowIcon = $Value; return }
             'entranceAnimation' { $this.entranceAnimation = $Value; return }
         }
         throw [ArgumentException]::new("No setting is named '$Name'.")
+    }
+
+    # Slots 8–14 are lexical classifications shared by the editor and minimap.
+    [string[]] ResolveSyntax([bool]$Light,[CodepadColorScheme]$LegacyProfile){
+        $palette=[string[]]::new(16)
+        [string]$packed=switch($this.syntaxTheme){
+            'codepad-dark' {'#9DA8BA|#FF8994|#A5DB9F|#F0CE8B|#9DBBFF|#D5A8F0|#98DEE7'}
+            'codepad-light' {'#626B79|#B42943|#28652A|#745208|#2959A5|#803277|#246970'}
+            'vs-dark' {'#6A9955|#569CD6|#CE9178|#B5CEA8|#9CDCFE|#C586C0|#4EC9B0'}
+            'vs-light' {'#008000|#0000FF|#A31515|#098658|#001080|#AF00DB|#267F99'}
+            'custom' {$this.syntaxCustom}
+            default {''}
+        }
+        if(!$packed){
+            if($null -ne $LegacyProfile){return [string[]]$LegacyProfile.Ansi.Clone()}
+            if($Light){$packed='#626B79|#B42943|#28652A|#745208|#2959A5|#803277|#246970'}
+            else{$packed='#9DA8BA|#FF8994|#A5DB9F|#F0CE8B|#9DBBFF|#D5A8F0|#98DEE7'}
+        }
+        [Array]::Copy($packed.Split([char]'|'),0,$palette,8,7)
+        return $palette
     }
 
     # An independent copy: the colour table and the ANSI colours are copied, not shared.
@@ -16773,7 +16851,7 @@ class CodepadSettings {
         foreach ($name in $this.SettingNames()) {
             if ($name -in 'colors', 'ansiColors') { continue }
             $value = [CodepadSettings]::IniText($this.Get($name))
-            $prefix = if ([string]::Equals($value, [CodepadSettings]::IniText($Defaults.Get($name)), [StringComparison]::Ordinal)) { ';' } else { '' }
+            $prefix = if ($name -notin 'syntaxTheme','terminalScheme' -and [string]::Equals($value, [CodepadSettings]::IniText($Defaults.Get($name)), [StringComparison]::Ordinal)) { ';' } else { '' }
             $Writer.WriteLine($prefix + $name + '=' + $value)
         }
         $Writer.WriteLine()
@@ -16802,6 +16880,9 @@ class CodepadSettings {
     # key this build does not know is skipped. A value is read as its setting's type ([bool]::Parse, an invariant
     # integer, text as it is), and one that does not read as that type throws.
     [void] ReadIni([IO.TextReader]$Reader) {
+        $legacyAnsi=$false
+        $hasSyntaxSelection=$false
+        $hasTerminalSelection=$false
         $section = ''
         $culture = [Globalization.CultureInfo]::InvariantCulture
         for ($line = $Reader.ReadLine(); $null -ne $line; $line = $Reader.ReadLine()) {
@@ -16825,14 +16906,21 @@ class CodepadSettings {
             if ($section -eq 'AnsiColors') {
                 $index=0
                 if(![int]::TryParse($key,[Globalization.NumberStyles]::None,$culture,[ref]$index)){continue}
-                if ($index -lt $this.ansiColors.Length -and [Text.RegularExpressions.Regex]::IsMatch($value,'^#[0-9a-fA-F]{6}$')) { $this.ansiColors[$index] = $value }
+                if ($index -lt $this.ansiColors.Length -and [Text.RegularExpressions.Regex]::IsMatch($value,'^#[0-9a-fA-F]{6}$')) { $this.ansiColors[$index] = $value; $legacyAnsi=$true }
                 continue
             }
             if (($section -ne 'Codepad' -and $section -ne 'Notepad') -or $key -notin $this.SettingNames() -or $key -in 'colors', 'ansiColors') { continue }
+            if($key -eq 'syntaxTheme'){$hasSyntaxSelection=$true}
+            if($key -eq 'terminalScheme'){$hasTerminalSelection=$true}
             $current = $this.Get($key)
             if ($current -is [bool]) { $this.Set($key, [bool]::Parse($value)) }
             elseif ($current -is [int]) { $this.Set($key, [int]::Parse($value, [Globalization.NumberStyles]::AllowLeadingSign, $culture)) }
             else { $this.Set($key, $value) }
+        }
+        if($legacyAnsi -and !$hasTerminalSelection){$this.terminalScheme='custom'}
+        if($legacyAnsi -and !$hasSyntaxSelection){
+            $this.syntaxCustom=[string]::Join('|',$this.ansiColors,8,7)
+            $this.syntaxTheme='custom'
         }
     }
 }
@@ -18143,6 +18231,7 @@ class CodepadUi {
     [bool]$Settings
     [Collections.Generic.HashSet[string]]$Expanded
     [double]$SettingsScroll
+    [string]$SettingsDomain
     [CodepadModal]$Modal
     [CodepadDropdown]$Dropdown
     [bool]$Drag
@@ -18832,7 +18921,12 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::Copy){$start=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$length=[Math]::Abs($tab.View.Focus-$tab.View.Anchor);if($length){$null=Copy-ClipboardText (Get-SelectedDisplayText $tab $start $length)}}
         ([FluentAction]::CopyDocument){try{if($settings.copyAsFile){[Win32Clipboard]::WriteFile($window.Handle(),$tab.Content(),$tab.Document.Title)}else{[Win32Clipboard]::WriteText($window.Handle(),$tab.Content())};$ui.CopyNoticeUntil=[DateTime]::UtcNow.AddMilliseconds(1700)}catch{Open-Modal 'Copy document' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
         ([FluentAction]::EditColor){Open-CanvasColorPicker $Data -1}
-        ([FluentAction]::EditAnsi){Open-CanvasColorPicker '' ([int]$Data)}
+        ([FluentAction]::EditAnsi){
+            $entry=[string]$Data
+            if($entry.StartsWith('syntax-')){Open-CanvasColorPicker 'syntax' ([int]$entry.Substring(7))}
+            elseif($entry -eq 'terminal-copy'){$settings.ansiColors=[CodepadColorScheme]::ResolveTerminal($settings.terminalScheme,$settings.ansiColors).Ansi;$settings.terminalScheme='custom'}
+            else{Open-CanvasColorPicker '' ([int]$Data)}
+        }
         ([FluentAction]::CycleIcon){Step-WindowIcon 1}
         ([FluentAction]::ResetIcon){$settings.windowIcon='default';Apply-WindowIcon $true}
         ([FluentAction]::ResetColors){$settings.colors=[CodepadSettings]::ColorTable($defaultSettings.colors);$settings.gradientEnabled=$false}
@@ -18891,10 +18985,22 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::ToggleStatusBar){$settings.showStatusBar=-not $settings.showStatusBar}
         ([FluentAction]::ToggleWordWrap){$model.ToggleWrap()}
         ([FluentAction]::LineEnding){$tab.Document.LineEnding=if($tab.Document.LineEnding -eq 'Unix (LF)'){'Windows (CRLF)'}else{'Unix (LF)'};$tab.Document.RefreshModified()}
-        ([FluentAction]::OpenSettings){$ui.Settings=$true;$ui.Menu='';$ui.Focus='settings'}
-        ([FluentAction]::OpenFontSettings){$ui.Settings=$true;$null=$ui.Expanded.Add('card-font-setting');$ui.SettingsScroll=0;$ui.Focus='settings'}
-        ([FluentAction]::Back){$ui.Settings=$false;$ui.Dropdown=$null;$ui.Focus='editor-area'}
-        ([FluentAction]::Accordion){if(-not $ui.Expanded.Remove([string]$Data)){$null=$ui.Expanded.Add([string]$Data)}}
+        ([FluentAction]::OpenSettings){$ui.Settings=$true;$ui.SettingsDomain='';$ui.Menu='';$ui.Focus='settings'}
+        ([FluentAction]::OpenFontSettings){$ui.Settings=$true;$ui.SettingsDomain='';$null=$ui.Expanded.Add('card-font-setting');$ui.SettingsScroll=0;$ui.Focus='settings'}
+        ([FluentAction]::Back){
+            if($ui.SettingsDomain){$ui.SettingsDomain='';$ui.SettingsScroll=0}
+            else{$ui.Settings=$false;$ui.Focus='editor-area'}
+            $ui.Dropdown=$null
+        }
+        ([FluentAction]::Accordion){
+            $group=[string]$Data
+            if($group.StartsWith('domain-')){
+                $section=$group.Substring(7)
+                $ui.SettingsDomain=if($section -eq 'appearance'){''}else{$section}
+                $ui.SettingsScroll=0
+                $ui.Dropdown=$null
+            }elseif(!$ui.Expanded.Remove($group)){$null=$ui.Expanded.Add($group)}
+        }
         ([FluentAction]::ToggleSetting){$settings.Set($Data,(-not $settings.Get($Data)))}
         ([FluentAction]::Startup){$settings.startupOption=$Data}
         ([FluentAction]::SettingSelect){$ui.Dropdown=[CodepadDropdown]@{Key=$Data.Key;Options=$Data.Options;Rect=$Data.Rect;Id=$Data.Id}}
@@ -18982,13 +19088,18 @@ function Sync-ColorPickerInputs {
 }
 function Commit-ColorPicker {
     $p=$ui.ColorPicker;if(-not $p){return}
-    if($p.Ansi -ge 0){$settings.ansiColors[$p.Ansi]=$p.Hex}
+    if($p.Role -eq 'syntax'){
+        $palette=$settings.ResolveSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)
+        $palette[$p.Ansi]=$p.Hex
+        $settings.syntaxCustom=[string]::Join('|',$palette,8,7)
+        $settings.syntaxTheme='custom'
+    }elseif($p.Ansi -ge 0){$settings.ansiColors[$p.Ansi]=$p.Hex;$settings.terminalScheme='custom'}
     else{$settings.colors[$p.Role]=$p.Hex;if($p.Role -in @('topLeft','topRight','bottomLeft','bottomRight')){$settings.gradientEnabled=$true}}
     $p.Invalid='';Sync-ColorPickerInputs;Invalidate
 }
 function Open-CanvasColorPicker([string]$Role,[int]$Ansi=-1){
     $anchor=if($ui.Nodes.ContainsKey($ui.Pressed)){$ui.Nodes[$ui.Pressed].Rect}else{@(($ui.Width-60),80,32,32)}
-    $hex=if($Ansi -ge 0){$settings.ansiColors[$Ansi]}else{Role-Color $Role}
+    $hex=if($Role -eq 'syntax'){$settings.ResolveSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)[$Ansi]}elseif($Ansi -ge 0){$settings.ansiColors[$Ansi]}else{Role-Color $Role}
     $ui.ColorPicker=[CodepadColorPicker]@{Role=$Role;Ansi=$Ansi;H=0.0;S=0.0;V=1.0;Hex=$hex;R=0;G=0;B=0;Mode='RGB';Inputs=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase);Anchor=$anchor;Scroll=0.0;Invalid='';OpenedUtc=[DateTime]::UtcNow}
     $ui.Focus='color-picker';$ui.Dropdown=$null;Set-ColorPickerHex $hex;Sync-ColorPickerInputs;Invalidate
 }
@@ -19619,19 +19730,20 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $selStart=[Math]::Min($Viewport.Anchor,$Viewport.Focus);$selEnd=[Math]::Max($Viewport.Anchor,$Viewport.Focus)
     $foreground=Role-Color 'foreground';$selectionBack=Role-Color 'selectionBackground';$selectionFore=Color 'selection-text'
     $cursorColor=Role-Color 'cursor'
-    $ansi=$settings.ansiColors
+    $ansi=$null
     if($null -ne $scheme){
         $foreground=$scheme.Foreground
         $cursorColor=$scheme.CursorColor
         $selectionBack=$scheme.SelectionBackground
         $selectionFore=$scheme.Foreground
-        $ansi=$scheme.Ansi
+
     }
     $provider=[CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($tab.Document.Path))
     $syntaxPalette=''
     $lexicalKey=''
     if($provider -and !$formatted){
         if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[CodepadLexicalCache]::new()}
+        $ansi=$settings.ResolveSyntax(($ui.Theme -eq 'light'),$scheme)
         $syntaxPalette=[string]::Join('|',$ansi)
         $lexicalKey="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
     }
@@ -19780,7 +19892,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
     [string[]]$haloAnsi=[string[]]::new(16)
     if($soft){
         $haloInk=Alpha-Color $ink 0.14
-        for($i=0;$i -lt $Ansi.Length;$i++){$haloAnsi[$i]=Alpha-Color $Ansi[$i] 0.23}
+        for($i=8;$i -le 14 -and $i -lt $Ansi.Length;$i++){$haloAnsi[$i]=Alpha-Color $Ansi[$i] 0.23}
         $ink=Alpha-Color $ink 0.38
     }
     [CodepadMinimap]$map=$Tab.Document.Map
@@ -19959,8 +20071,8 @@ function Paint-WorkspaceRibbon([CodepadTab]$Tab,[double]$Left){
 
 function Paint-Chrome {
     $w=$ui.Width;$tab=$model.Active()
-    $titleColor=Color 'bg-titlebar'
-    $ribbonColor=Color 'bg-menubar'
+    $titleColor=Color 'bg-window'
+    $ribbonColor=Color 'bg-editor'
     $customChrome=$settings.colors['chrome']
     $opaqueChrome=!$ui.BackdropActive -or $settings.backgroundOpacity -eq 100
     if($customChrome){$titleColor=$customChrome;$ribbonColor=$customChrome}
@@ -20413,23 +20525,75 @@ function Paint-ColorSwatch([string]$Id,[double]$X,[double]$Y,[string]$Fill,[Flue
     $graphics.Fill($left,$top,$size,$size,$Fill,4)
     $graphics.Stroke(($left+$border/2),($top+$border/2),($size-$border),($size-$border),(Color 'border-control'),4,$border)
 }
-function Paint-ColorControls([double]$X,[double]$Y,[double]$W){
-    [string[]]$names=@('Black','Red','Green','Yellow','Blue','Purple','Cyan','White')
+function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='appearance'){
+    if($Domain -eq 'terminal'){
+        $schemePreview=[CodepadColorScheme]::ResolveTerminal($settings.terminalScheme,$settings.ansiColors)
+        Select-Control 'setting-terminalScheme' 'terminalScheme' ([CodepadColorScheme]::TerminalOptions()) ($X+24) $Y ($W-48)
+        if($settings.terminalScheme -ne 'custom'){
+            Button 'terminal-copy-palette' ($X+24) ($Y+184) 151 32 ([FluentAction]::EditAnsi) 'Copy ANSI to custom' '' 'terminal-copy' $false $true
+        }
+        $previewTop=$Y+48
+        $graphics.Fill(($X+24),$previewTop,($W-48),124,$schemePreview.Background,6)
+        Label 'Terminal text' ($X+38) ($previewTop+10) ($W-76) $schemePreview.Foreground 14 'Consolas'
+        $graphics.Fill(($X+163),($previewTop+11),3,16,$schemePreview.CursorColor,0)
+        $graphics.Fill(($X+179),($previewTop+9),86,22,$schemePreview.SelectionBackground,2)
+        Label 'Selection' ($X+184) ($previewTop+11) 79 $schemePreview.Background 13 'Consolas'
+        $chip=[Math]::Min(35.0,($W-76)/8)
+        for($i=0;$i -lt 16;$i++){
+            $cx=$X+38+($i%8)*$chip
+            $cy=$previewTop+39+([Math]::Floor($i/8))*36
+            if($settings.terminalScheme -eq 'custom'){
+                Paint-ColorSwatch ('palette-'+$i) $cx $cy $schemePreview.Ansi[$i] ([FluentAction]::EditAnsi) $i
+            }else{
+                $graphics.Fill($cx,($cy+4),($chip-4),23,$schemePreview.Ansi[$i],3)
+            }
+        }
+        return
+    }
+
+    if($Domain -eq 'syntax'){
+        [CodepadOption[]]$themes=@(
+            @{Text='Automatic (profile or appearance)';Value='automatic'},@{Text='Codepad Default Dark';Value='codepad-dark'},
+            @{Text='Codepad Default Light';Value='codepad-light'},@{Text='Visual Studio Dark+ colors';Value='vs-dark'},
+            @{Text='Visual Studio Light+ colors';Value='vs-light'},@{Text='Custom';Value='custom'}
+        )
+        $themeWidth=($W-58)*0.66
+        Select-Control 'setting-syntaxTheme' 'syntaxTheme' $themes ($X+24) $Y $themeWidth
+        [CodepadOption[]]$samples=@(@{Text='C';Value='.c'},@{Text='PowerShell';Value='.ps1'},@{Text='HTML';Value='.html'})
+        Select-Control 'setting-syntaxPreview' 'syntaxPreview' $samples ($X+34+$themeWidth) $Y ($W-58-$themeWidth)
+        $activePalette=$settings.ResolveSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)
+        $sample=switch($settings.syntaxPreview){
+            '.ps1' {'if ($count -gt 42) { "Ready" }'}
+            '.html' {'<input value="42" /> <!-- Note -->'}
+            default {'int count = 42; /* Comment */'}
+        }
+        $sampleProvider=[CodepadLexerProvider]::ForExtension($settings.syntaxPreview)
+        $sampleSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+        $null=$sampleProvider.Scan($sample,0,$sampleSpans)
+        $sampleLayout=$graphics.Layout($sample,'Consolas',16,($W-76),$true,400,$false,0)
+        try{
+            foreach($sampleSpan in $sampleSpans){$graphics.SetLayoutColor($sampleLayout,[uint]$sampleSpan.Start,[uint]$sampleSpan.Length,$activePalette[$sampleSpan.Palette])}
+            $graphics.Fill(($X+24),($Y+47),($W-48),47,(Color 'bg-editor'),5)
+            $graphics.DrawLayout($sampleLayout,($X+38),($Y+60),(Role-Color 'foreground'))
+        }finally{$graphics.ReleaseLayout($sampleLayout)}
+        [string[]]$classes=@('Comments','Directives','Strings','Numbers','Variables and entities','Keywords and tags','Types and attributes')
+        for($i=0;$i -lt $classes.Length;$i++){
+            $rowY=$Y+104+$i*38
+            Label $classes[$i] ($X+24) ($rowY+8) ($W-100) (Color 'text-primary') 14
+            Paint-ColorSwatch ('syntax-slot-'+$i) ($X+$W-56) $rowY $activePalette[8+$i] ([FluentAction]::EditAnsi) ('syntax-'+($i+8))
+        }
+        return
+    }
+
     [string[][]]$roles=@(@('foreground','Foreground'),@('tabs','Tabs'),@('cursor','Cursor color'),@('selectionBackground','Selection background'),@('topLeft','Top left'),@('topRight','Top right'),@('bottomLeft','Bottom left'),@('bottomRight','Bottom right'),@('chrome','Title bar and toolbar'))
     for($i=0;$i -lt $roles.Length;$i++){
         $rowY=$Y+$i*40
-        if($i -lt $names.Length){
-            Label $names[$i] ($X+24) ($rowY+8) 72 (Color 'text-primary') 14
-            foreach($bright in [int[]]@(0,1)){
-                $index=$i+8*$bright
-                Paint-ColorSwatch ('palette-'+$index) ($X+112+42*$bright) $rowY $settings.ansiColors[$index] ([FluentAction]::EditAnsi) $index
-            }
-        }
-        Label $roles[$i][1] ($X+$W/2) ($rowY+8) ($W/2-66) (Color 'text-primary') 14
+        Label $roles[$i][1] ($X+24) ($rowY+8) ($W-100) (Color 'text-primary') 14
         Paint-ColorSwatch ('color-'+$roles[$i][0]) ($X+$W-56) $rowY (Role-Color $roles[$i][0]) ([FluentAction]::EditColor) $roles[$i][0]
     }
     Button 'reset-colors' ($X+24) ($Y+370) 130 32 ([FluentAction]::ResetColors) 'Reset colors' '' $null $false $true
 }
+
 function Paint-Settings {
     if(-not $ui.Settings){return}
     $w=$ui.Width;$h=$ui.Height;if(-not $settings.gradientEnabled){$graphics.Fill(0,0,$w,$h,(Surface-Color 'bg-window'),0)};Node 'settings-view' 0 0 $w $h ([FluentAction]::None) $null 'default'
@@ -20448,6 +20612,23 @@ function Paint-Settings {
     $graphics.Clip(0,40,($w-12),($h-40));$ui.HitClip=@(0,40,($w-12),($h-40))
     Label 'Settings' $left $y $col (Color 'text-primary') 28 'Segoe UI' 600
     $y+=91
+    $domainWidth=($col-12)/3
+    [string[][]]$domains=@(@('appearance','Appearance'),@('syntax','Syntax highlighting'),@('terminal','Terminal color schemes'))
+    for($domainIndex=0;$domainIndex -lt $domains.Length;$domainIndex++){
+        $domainId=$domains[$domainIndex][0]
+        $domainX=$left+$domainIndex*($domainWidth+6)
+        Button ('settings-domain-'+$domainId) $domainX $y $domainWidth 34 ([FluentAction]::Accordion) $domains[$domainIndex][1] '' ('domain-'+$domainId) $false $true
+        if($ui.SettingsDomain -eq $domainId -or (!$ui.SettingsDomain -and $domainIndex -eq 0)){
+            $graphics.Fill(($domainX+10),($y+31),($domainWidth-20),2,(Color 'accent-color'),1)
+        }
+    }
+    $y+=52
+    if($ui.SettingsDomain){
+        $panelHeight=if($ui.SettingsDomain -eq 'syntax'){421.0}else{239.0}
+        $graphics.Fill($left,$y,$col,$panelHeight,(Surface-Color 'bg-control'),7)
+        Paint-ColorControls $left ($y+18) $col $ui.SettingsDomain
+        $y+=$panelHeight
+    }else{
     Label 'Appearance' $left $y $col (Color 'text-primary') 14 'Segoe UI' 600;$y+=24
     [CodepadSettingCard[]]$cards=@(
         @{Title='App theme';Subtitle='Select which app theme to display';Icon='theme';Key='theme';Select=@(@{Text='Dark';Value='dark'},@{Text='Light';Value='light'},@{Text='Use system setting';Value='system'});SelectWidth=170}
@@ -20457,7 +20638,7 @@ function Paint-Settings {
         @{Title='Background opacity';Subtitle='Lower it to reveal the backdrop. Use Clear for an unblurred view.';Icon='theme';Key='backgroundOpacity';Slider=$true}
         @{Title='Four-corner gradient';Subtitle='Blend the four corner colors across the background';Icon='theme';Key='gradientEnabled';Toggle=$true}
         @{Title='Gradient strength';Subtitle='How strongly the four corner colors show, on any backdrop';Icon='theme';Key='gradientStrength';Slider=$true}
-        @{Title='Colors';Icon='theme';Accordion='card-colors-setting'}
+        @{Title='Surface colors';Icon='theme';Accordion='card-colors-setting'}
         @{Title='Corners';Subtitle='Choose curved or straight window and control corners';Icon='tabsApp';Key='cornerStyle';Select=@(@{Text='Curved';Value='curved'},@{Text='Straight';Value='straight'});SelectWidth=170}
         @{Title='Window icon';Subtitle='Click the top-left icon to cycle system icons';Icon='app';Button=[FluentAction]::ResetIcon;ButtonText='Reset icon'}
         @{Section='Copy'}
@@ -20557,6 +20738,7 @@ function Paint-Settings {
     $y+=39
     Button 'about-help' $left $y 136 34 ([FluentAction]::Link) 'Get help' '' 'https://github.com/MansfieldPlumbing/Codepad/issues' $false $true
     $y+=50
+    }
     if($ui.AppearanceError){Label $ui.AppearanceError $left $y $col '#e57a88' 12;$y+=40}
     if($ui.PersistError){Label $ui.PersistError $left $y $col '#e57a88' 12;$y+=40}
     $ui.SettingsExtent=$y+60+$ui.SettingsScroll-40
@@ -20572,11 +20754,17 @@ function Paint-Settings {
 }
 function Paint-Dropdown {
     if(-not $ui.Dropdown){return}
-    $drop=$ui.Dropdown;$r=$drop.Rect;$height=$drop.Options.Count*28+8;$y=$r[1]+$r[3]+2
+    $drop=$ui.Dropdown;$r=$drop.Rect;$twoColumns=$drop.Key -eq 'terminalScheme' -and $r[2] -ge 320;$rowCount=if($twoColumns){[int][Math]::Ceiling($drop.Options.Count/2.0)}else{$drop.Options.Count};$height=$rowCount*28+8;$y=$r[1]+$r[3]+2
     if($y+$height -gt $ui.Height-8){$y=[Math]::Max(42,$r[1]-$height-2)}
     [string]$current=if($drop.Key -eq 'pickerMode'){$ui.ColorPicker.Mode}else{$settings.Get($drop.Key)}
     $rows=[Collections.Generic.List[CodepadMenuRow]]::new()
     foreach($option in $drop.Options){$rows.Add([CodepadMenuRow]@{Text=$option.Text;Action=[FluentAction]::ChooseSetting;Data=[CodepadSettingChoice]@{Key=$drop.Key;Value=$option.Value};Checked=($current -eq $option.Value)})}
+    if($twoColumns){
+        $half=$r[2]/2
+        Paint-MenuRows ($rows.GetRange(0,$rowCount).ToArray()) $r[0] $y $half ('dropdown-'+$drop.Key)
+        Paint-MenuRows ($rows.GetRange($rowCount,$rows.Count-$rowCount).ToArray()) ($r[0]+$half) $y $half ('dropdown-'+$drop.Key+'-second')
+        return
+    }
     Paint-MenuRows $rows.ToArray() $r[0] $y ([Math]::Max(160,$r[2])) ('dropdown-'+$drop.Key)
 }
 function Paint-Modal {
