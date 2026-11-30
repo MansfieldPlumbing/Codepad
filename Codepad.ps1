@@ -16640,6 +16640,7 @@ class CodepadSettings {
     [bool]$showStatusBar
     [string]$minimapWidth = 'standard'
     [bool]$minimapSoft = $true
+    [bool]$livePinchReflow
     [int]$zoom
     [string]$backdrop
     [string]$cornerStyle
@@ -16669,7 +16670,7 @@ class CodepadSettings {
     }
 
     [string[]] SettingNames() {
-        return [string[]]@('theme','fontFamily','fontStyle','fontSize','wordWrap','formatting','openingFiles','startupOption','recentFilesEnabled','spellCheck','showStatusBar','minimapWidth','minimapSoft','zoom','backdrop','cornerStyle','copyAsFile','backgroundOpacity','gradientEnabled','gradientStrength','colors','ansiColors','windowIcon','entranceAnimation')
+        return [string[]]@('theme','fontFamily','fontStyle','fontSize','wordWrap','formatting','openingFiles','startupOption','recentFilesEnabled','spellCheck','showStatusBar','minimapWidth','minimapSoft','livePinchReflow','zoom','backdrop','cornerStyle','copyAsFile','backgroundOpacity','gradientEnabled','gradientStrength','colors','ansiColors','windowIcon','entranceAnimation')
     }
 
     [object] Get([string]$Name) {
@@ -16687,6 +16688,7 @@ class CodepadSettings {
             'showStatusBar' { return $this.showStatusBar }
             'minimapWidth' { return $this.minimapWidth }
             'minimapSoft' { return $this.minimapSoft }
+            'livePinchReflow' { return $this.livePinchReflow }
             'zoom' { return $this.zoom }
             'backdrop' { return $this.backdrop }
             'cornerStyle' { return $this.cornerStyle }
@@ -16723,6 +16725,7 @@ class CodepadSettings {
                 return
             }
             'minimapSoft' { $this.minimapSoft = $Value; return }
+            'livePinchReflow' { $this.livePinchReflow = $Value; return }
             'zoom' { $this.zoom = $Value; return }
             'backdrop' { $this.backdrop = $Value; return }
             'cornerStyle' { $this.cornerStyle = $Value; return }
@@ -18145,6 +18148,7 @@ class CodepadUi {
     [bool]$Drag
     [bool]$Blink
     [datetime]$LastBlink
+    [datetime]$CopyNoticeUntil
     [datetime]$LastSession
     [double]$Width
     [double]$Height
@@ -18574,7 +18578,7 @@ function Label([string]$Text,[double]$X,[double]$Y,[double]$W,[string]$Color,[do
     $graphics.DrawLayout($ui.TextCache[$key],[single]$X,[single]$Y,$Color)
 }
 function Icon([string]$Name,[double]$X,[double]$Y,[double]$Size,[string]$Fill='',[double]$Rotation=0){if(-not $Fill){$Fill=Color 'text-primary'};$graphics.Icon($icons[$Name],[single]$X,[single]$Y,[single]$Size,$Fill,$Rotation)}
-function Button([string]$Id,[double]$X,[double]$Y,[double]$W,[double]$H,[FluentAction]$Action,[string]$Text='',[string]$Icon='',[object]$Data=$null,[bool]$Primary=$false,[bool]$Border=$false,[double]$IconSize=16){
+function Button([string]$Id,[double]$X,[double]$Y,[double]$W,[double]$H,[FluentAction]$Action,[string]$Text='',[string]$Icon='',[object]$Data=$null,[bool]$Primary=$false,[bool]$Border=$false,[double]$IconSize=16,[double]$TextSize=13){
     Node $Id $X $Y $W $H $Action $Data
     $hover=$ui.Hover -eq $Id;$pressed=$ui.Pressed -eq $Id
     $bg=if($Primary){Color $(if($hover){'accent-hover'}else{'accent-color'})}elseif($pressed){Color 'bg-control-active'}elseif($hover){Color 'bg-control-hover'}elseif($Border){Surface-Color 'bg-control' 0.18}else{'transparent'}
@@ -18584,7 +18588,7 @@ function Button([string]$Id,[double]$X,[double]$Y,[double]$W,[double]$H,[FluentA
     if($bg -ne 'transparent'){$graphics.Fill($X,$Y,$W,$H,$bg,4)}
     if($Border -and -not $Primary){$graphics.Stroke($X,$Y,$W,$H,(Color 'border-control'),4,1)}
     if($Icon){Icon $Icon ($X+($W-$IconSize)/2) ($Y+($H-$IconSize)/2) $IconSize $fg}
-    if($Text){$layout=$graphics.Layout($Text,'Segoe UI',(13*$ui.TextScale),$W,$false,400,$false,0);try{$m=$graphics.Metrics($layout);$graphics.DrawLayout($layout,($X+($W-$m.Width)/2),($Y+($H-$m.Height)/2),$fg)}finally{$graphics.ReleaseLayout($layout)}}
+    if($Text){$layout=$graphics.Layout($Text,'Segoe UI',($TextSize*$ui.TextScale),$W,$false,400,$false,0);try{$m=$graphics.Metrics($layout);$graphics.DrawLayout($layout,($X+($W-$m.Width)/2),($Y+($H-$m.Height)/2),$fg)}finally{$graphics.ReleaseLayout($layout)}}
 }
 function InputBox([string]$Id,[string]$Value,[double]$X,[double]$Y,[double]$W,[string]$Placeholder='',[double]$H=30,[double]$FontSize=13){
     Node $Id $X $Y $W $H ([FluentAction]::FocusInput) $Id 'text'
@@ -18826,7 +18830,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::Redo){$model.Undo($true)}
         ([FluentAction]::SelectAll){$model.Select(0,$tab.Document.Length)}
         ([FluentAction]::Copy){$start=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$length=[Math]::Abs($tab.View.Focus-$tab.View.Anchor);if($length){$null=Copy-ClipboardText (Get-SelectedDisplayText $tab $start $length)}}
-        ([FluentAction]::CopyDocument){try{if($settings.copyAsFile){[Win32Clipboard]::WriteFile($window.Handle(),$tab.Content(),$tab.Document.Title)}else{[Win32Clipboard]::WriteText($window.Handle(),$tab.Content())}}catch{Open-Modal 'Copy document' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
+        ([FluentAction]::CopyDocument){try{if($settings.copyAsFile){[Win32Clipboard]::WriteFile($window.Handle(),$tab.Content(),$tab.Document.Title)}else{[Win32Clipboard]::WriteText($window.Handle(),$tab.Content())};$ui.CopyNoticeUntil=[DateTime]::UtcNow.AddMilliseconds(1700)}catch{Open-Modal 'Copy document' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
         ([FluentAction]::EditColor){Open-CanvasColorPicker $Data -1}
         ([FluentAction]::EditAnsi){Open-CanvasColorPicker '' ([int]$Data)}
         ([FluentAction]::CycleIcon){Step-WindowIcon 1}
@@ -19575,7 +19579,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     # Reuse the tail measurement while layout inputs are stable. During a pinch the visible
     # lines are reflowed first; the exact end bound is refreshed when the gesture ends.
     $limitKey="$($Tab.Document.Revision)|$Width|$H|$showMap|$($Viewport.Zoom)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$formatted|$($settings.fontSize)|$($settings.fontFamily)|$($settings.fontStyle)"
-    $pinching=$ui.PinchDistance -gt 0 -and [object]::ReferenceEquals($ui.GestureViewport,$Viewport)
+    $pinching=!$settings.livePinchReflow -and $ui.PinchDistance -gt 0 -and [object]::ReferenceEquals($ui.GestureViewport,$Viewport)
     if($Viewport.ScrollLimitKey -cne $limitKey -and (!$pinching -or [string]::IsNullOrEmpty($Viewport.ScrollLimitKey))){
         # Find the earliest starting point that still fills the viewport with the end of the document.
         $tailLine=$lineCount-1
@@ -20018,9 +20022,9 @@ function Paint-Chrome {
     }
     $x=[Math]::Min($x+4,$right-36)
     Button 'btn-add-tab' $x 6 32 32 ([FluentAction]::NewTab) '' 'plus' $null $false $false 14
-    Button 'btn-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 10
-    Button 'btn-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 10
-    Button 'btn-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 10
+    Button 'btn-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 12
+    Button 'btn-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 12
+    Button 'btn-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 12
     if($paintChrome){$graphics.Fill(0,42,$w,38,(Surface-Hex $ribbonColor),0)}
     $mx=8.0
     foreach($entry in [CodepadMenuEntry[]]@(@{Name='file';Text='File';Width=44},@{Name='edit';Text='Edit';Width=44},@{Name='view';Text='View';Width=48})){
@@ -20036,7 +20040,7 @@ function Paint-Chrome {
         $headingLabel='P'
         $headingMatch=[Text.RegularExpressions.Regex]::Match($tab.Slice($headingStart,[Math]::Min(11,$headingEnd-$headingStart)), '^ {0,3}(#{1,6})(?:[ \t]|$)')
         if($headingMatch.Success){$headingLabel='H'+$headingMatch.Groups[1].Length}
-        Button 'format-headings' $fx 45 42 30 ([FluentAction]::ToggleMenu) $headingLabel '' 'headings'
+        Button 'format-headings' $fx 45 42 30 ([FluentAction]::ToggleMenu) $headingLabel '' 'headings' $false $false 16 16
         Icon 'chevronDown' ($fx+32) 56 8
         Button 'format-lists' ($fx+44) 45 38 30 ([FluentAction]::ToggleMenu) '' '' 'lists';Label ([string][char]0xE8FD) ($fx+51) 52 22 (Color 'text-primary') 16 'Segoe Fluent Icons'
         $inlineColor=Color 'text-primary'
@@ -20435,10 +20439,10 @@ function Paint-Settings {
     $graphics.Fill(0,39.2,$w,0.8,(Color 'border-subtle'),0)
     # The title bar drags the window, as on the editor page; the buttons drawn after it take their own clicks.
     Node 'titlebar-drag' 0 0 $w 40 ([FluentAction]::Drag) $null 'default'
-    Button 'settings-btn-back' 8 4 32 32 ([FluentAction]::Back) '' 'back';Paint-AppIcon 'settings-app-icon' 48 11 18;Label 'Codepad' 88 12 200 (Color 'text-primary') 12
-    Button 'settings-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 10
-    Button 'settings-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 10
-    Button 'settings-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 10
+    Button 'settings-btn-back' 0 0 48 40 ([FluentAction]::Back) '' 'back';Paint-AppIcon 'settings-app-icon' 48 11 18;Label 'Codepad' 88 12 200 (Color 'text-primary') 12
+    Button 'settings-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 12
+    Button 'settings-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 12
+    Button 'settings-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 12
     $col=[Math]::Min(650,$w-118);$left=($w-$col)/2;$right=$left
     $y=74-$ui.SettingsScroll
     $graphics.Clip(0,40,($w-12),($h-40));$ui.HitClip=@(0,40,($w-12),($h-40))
@@ -20465,7 +20469,8 @@ function Paint-Settings {
         @{Title='Formatting';Icon='formatting';Key='formatting';Toggle=$true}
         @{Section='Minimap'}
         @{Title='Width';Icon='wordWrap';Key='minimapWidth';Select=@(@{Text='Compact';Value='compact'},@{Text='Standard';Value='standard'},@{Text='Wide';Value='wide'},@{Text='Custom width';Value=([string][int]$settings.MinimapWidthInDips())});SelectWidth=170}
-        @{Title='Soft text';Subtitle='Soften the projected text marks';Icon='theme';Key='minimapSoft';Toggle=$true}
+        @{Title='Minimap blur';Subtitle='Soften the text and syntax marks in the minimap';Icon='theme';Key='minimapSoft';Toggle=$true}
+        @{Title='Live zoom reflow';Subtitle='Rewrap text during pinch zoom';Icon='theme';Key='livePinchReflow';Toggle=$true}
         @{Section='Opening Codepad'}
         @{Title='Opening files';Subtitle='Choose where your files are opened';Icon='openFiles';Key='openingFiles';Select=@(@{Text='Open in a new tab';Value='newTab'},@{Text='Open in a new window';Value='newWindow'});SelectWidth=184}
         @{Title='When Codepad starts';Icon='tabsApp';Accordion='card-startup-setting'}
@@ -20537,15 +20542,21 @@ function Paint-Settings {
         $y+=$height+4
     }
     $y+=28
-    Label 'About this app' $left $y $col (Color 'text-primary') 14 'Segoe UI' 600
-    Label 'Codepad by MansfieldPlumbing' $left ($y+30) $col (Color 'text-primary') 13
-    $y+=60
-    foreach($link in [string[]]@('https://github.com/MansfieldPlumbing/Codepad','http://www.mansfieldplumbing.dev')){
-        Label $link $left $y $col (Color 'text-link') 13
-        Node ('link-'+$y) $left $y $col 20 ([FluentAction]::Link) $link
-        $y+=27
-    }
-    $y+=24
+    Label 'About this app' $left $y $col (Color 'text-primary') 15 'Segoe UI' 600
+    Label 'Codepad' $left ($y+28) $col (Color 'text-primary') 14
+    Label '© 2026 Scott Mansfield' $left ($y+49) $col (Color 'text-secondary') 13
+    $y+=84
+    Label 'Codepad website' $left $y $col (Color 'text-link') 13
+    Node 'about-website' $left ($y-4) $col 30 ([FluentAction]::Link) 'http://www.mansfieldplumbing.dev/codepad'
+    $y+=34
+    Label 'Source and releases' $left $y $col (Color 'text-link') 13
+    Node 'about-source' $left ($y-4) $col 30 ([FluentAction]::Link) 'https://github.com/MansfieldPlumbing/Codepad'
+    $y+=34
+    Label 'MIT license' $left $y $col (Color 'text-link') 13
+    Node 'about-license' $left ($y-4) $col 30 ([FluentAction]::Link) 'https://github.com/MansfieldPlumbing/Codepad/blob/main/LICENSE'
+    $y+=39
+    Button 'about-help' $left $y 136 34 ([FluentAction]::Link) 'Get help' '' 'https://github.com/MansfieldPlumbing/Codepad/issues' $false $true
+    $y+=50
     if($ui.AppearanceError){Label $ui.AppearanceError $left $y $col '#e57a88' 12;$y+=40}
     if($ui.PersistError){Label $ui.PersistError $left $y $col '#e57a88' 12;$y+=40}
     $ui.SettingsExtent=$y+60+$ui.SettingsScroll-40
@@ -20784,6 +20795,19 @@ function Paint {
         $messageY=$ui.Height-75
         $graphics.Fill(16,$messageY,280,32,(Color 'bg-flyout'),5)
         Label $ui.ClipboardError 25 ($messageY+7) 262 (Color 'text-primary') 12
+    }
+    if($ui.CopyNoticeUntil -ne [DateTime]::MinValue){
+        $replyWidth=[Math]::Min(284.0,$ui.Width-32.0)
+        $replyX=($ui.Width-$replyWidth)/2
+        $replyY=($ui.Height-48)/2
+        $replyAccent=$settings.colors['chrome']
+        if(!$replyAccent){$replyAccent=Color 'accent-color'}
+        $graphics.Fill(($replyX-3),($replyY+3),($replyWidth+6),50,'rgba(0,0,0,0.25)',10)
+        $graphics.Fill($replyX,$replyY,$replyWidth,48,(Color 'bg-flyout'),9)
+        $graphics.Fill($replyX,$replyY,$replyWidth,48,(Alpha-Color $replyAccent 0.25),9)
+        $graphics.Stroke($replyX,$replyY,$replyWidth,48,$replyAccent,9,2)
+        Icon 'check' ($replyX+16) ($replyY+16) 16 $replyAccent
+        Label 'Document copied to clipboard' ($replyX+42) ($replyY+14) ($replyWidth-52) (Color 'text-primary') 14 'Segoe UI' 600
     }
     $graphics.End()
     if($graphics.TargetLost){Recover-RenderTarget;return}
@@ -21368,7 +21392,7 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
                 $ui.EnsureCaret=$false
                 Invalidate
             }
-            if($ending){
+            if($ending -or $settings.livePinchReflow){
                 $zoom=[int][Math]::Round($ui.PinchZoom*$ui.PinchScale)
                 if($zoom -ne $target.Zoom){
                     foreach($line in $target.Gate){
@@ -21380,11 +21404,11 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
                     }
                     if(!$target.Wrap){
                         $fromTextLeft=$ui.PinchX-$target.Rect[0]-16
-                        $target.ScrollX=[Math]::Max(0,($target.ScrollX+$fromTextLeft)*$ui.PinchScale-$fromTextLeft)
+                        $target.ScrollX=[Math]::Max(0,($target.ScrollX+$fromTextLeft)*$zoom/$target.Zoom-$fromTextLeft)
                     }
                     $target.Zoom=$zoom;$target.ZoomOverride=$zoom
                 }
-                Persist
+                if($ending){Persist}
             }
         }
     }
@@ -21399,6 +21423,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
     if($Event.Kind -eq 'gesture'){Handle-TouchGesture $Event;return}
     if($Event.Kind -eq 'touchContact'){Handle-TouchContact $Event;return}
     if($Event.Kind -eq 'captureChanged'){
+        if($ui.ScrollDrag){$ui.ScrollDrag=$false;$ui.Pressed='';Invalidate}
         if($null -ne $ui.HorizontalDragView){$ui.HorizontalDragView=$null;$ui.Pressed='';Invalidate}
         if($ui.SplitDrag -or $ui.MapResize -or $null -ne $ui.MapDragView){$ui.SplitDrag=$false;$ui.MapResize=$false;$ui.MapDragView=$null;$ui.Pressed='';Invalidate}
         return
@@ -21584,7 +21609,8 @@ function Handle-Event([CodepadWindowEvent]$Event){
             }
             return
         }
-        if($hit -and $hit.Action -eq [FluentAction]::Scrollbar){
+        $settingsBackground=$ui.Settings -and !$ui.Modal -and !$Event.TouchMouse -and (!$hit -or $id -eq 'settings-view') -and $y -ge 40 -and $ui.ScrollTrack
+        if($settingsBackground -or ($hit -and $hit.Action -eq [FluentAction]::Scrollbar)){
             if(!$ui.Settings){Set-EditorViewport ($model.Active()) ([bool]$hit.Data)}
             if(!$ui.ScrollTrack){return}
             $scrollTrack=$ui.ScrollTrack
@@ -21709,6 +21735,7 @@ try{
                 if($DetachedSession){[IO.File]::WriteAllText($DetachedSession+'.ready','ready')}
             }
         }
+        if($ui.CopyNoticeUntil -ne [DateTime]::MinValue -and $now -ge $ui.CopyNoticeUntil){$ui.CopyNoticeUntil=[DateTime]::MinValue;Invalidate}
         if(($now-$ui.LastBlink).TotalMilliseconds -ge 530){$ui.Blink=-not $ui.Blink;$ui.LastBlink=$now;if($ui.Focus -in @('editor-area','find-query-input','replace-query-input','dialog-input','link-text-input')){Invalidate}}
         if($ui.Dirty -and -not $ui.Minimized -and $ui.Width -gt 0 -and $ui.Height -gt 0 -and $ui.EntranceStatus -ne 'Animating'){Paint}
         if($ui.ClipboardError -and $now -ge $ui.ClipboardErrorUntil){$ui.ClipboardError='';Invalidate}
