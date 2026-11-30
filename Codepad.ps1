@@ -18232,6 +18232,7 @@ class CodepadUi {
     [Collections.Generic.HashSet[string]]$Expanded
     [double]$SettingsScroll
     [string]$SettingsDomain
+    [double]$SettingsReturnScroll
     [CodepadModal]$Modal
     [CodepadDropdown]$Dropdown
     [bool]$Drag
@@ -18988,13 +18989,14 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::OpenSettings){$ui.Settings=$true;$ui.SettingsDomain='';$ui.Menu='';$ui.Focus='settings'}
         ([FluentAction]::OpenFontSettings){$ui.Settings=$true;$ui.SettingsDomain='';$null=$ui.Expanded.Add('card-font-setting');$ui.SettingsScroll=0;$ui.Focus='settings'}
         ([FluentAction]::Back){
-            if($ui.SettingsDomain){$ui.SettingsDomain='';$ui.SettingsScroll=0}
+            if($ui.SettingsDomain){$ui.SettingsDomain='';$ui.SettingsScroll=$ui.SettingsReturnScroll}
             else{$ui.Settings=$false;$ui.Focus='editor-area'}
             $ui.Dropdown=$null
         }
         ([FluentAction]::Accordion){
             $group=[string]$Data
             if($group.StartsWith('domain-')){
+                if(!$ui.SettingsDomain){$ui.SettingsReturnScroll=$ui.SettingsScroll}
                 $section=$group.Substring(7)
                 $ui.SettingsDomain=if($section -eq 'appearance'){''}else{$section}
                 $ui.SettingsScroll=0
@@ -20528,25 +20530,56 @@ function Paint-ColorSwatch([string]$Id,[double]$X,[double]$Y,[string]$Fill,[Flue
 function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='appearance'){
     if($Domain -eq 'terminal'){
         $schemePreview=[CodepadColorScheme]::ResolveTerminal($settings.terminalScheme,$settings.ansiColors)
-        Select-Control 'setting-terminalScheme' 'terminalScheme' ([CodepadColorScheme]::TerminalOptions()) ($X+24) $Y ($W-48)
-        if($settings.terminalScheme -ne 'custom'){
-            Button 'terminal-copy-palette' ($X+24) ($Y+184) 151 32 ([FluentAction]::EditAnsi) 'Copy ANSI to custom' '' 'terminal-copy' $false $true
-        }
+        Label 'Scheme' $X ($Y+7) 70 (Color 'text-primary') 14
+        Select-Control 'setting-terminalScheme' 'terminalScheme' ([CodepadColorScheme]::TerminalOptions()) ($X+80) $Y ([Math]::Min(320.0,$W-80))
         $previewTop=$Y+48
-        $graphics.Fill(($X+24),$previewTop,($W-48),124,$schemePreview.Background,6)
-        Label 'Terminal text' ($X+38) ($previewTop+10) ($W-76) $schemePreview.Foreground 14 'Consolas'
-        $graphics.Fill(($X+163),($previewTop+11),3,16,$schemePreview.CursorColor,0)
-        $graphics.Fill(($X+179),($previewTop+9),86,22,$schemePreview.SelectionBackground,2)
-        Label 'Selection' ($X+184) ($previewTop+11) 79 $schemePreview.Background 13 'Consolas'
-        $chip=[Math]::Min(35.0,($W-76)/8)
-        for($i=0;$i -lt 16;$i++){
-            $cx=$X+38+($i%8)*$chip
-            $cy=$previewTop+39+([Math]::Floor($i/8))*36
-            if($settings.terminalScheme -eq 'custom'){
-                Paint-ColorSwatch ('palette-'+$i) $cx $cy $schemePreview.Ansi[$i] ([FluentAction]::EditAnsi) $i
-            }else{
-                $graphics.Fill($cx,($cy+4),($chip-4),23,$schemePreview.Ansi[$i],3)
+        $previewWidth=[Math]::Min(354.0,$W)
+        $graphics.Fill($X,$previewTop,$previewWidth,198,$schemePreview.Background,5)
+        $graphics.Stroke($X,$previewTop,$previewWidth,198,(Color 'border-control'),5,1)
+        Label 'Foreground' ($X+12) ($previewTop+9) 110 $schemePreview.Foreground 14 'Consolas'
+        $graphics.Fill(($X+119),($previewTop+10),3,16,$schemePreview.CursorColor,0)
+        $graphics.Fill(($X+138),($previewTop+8),88,21,$schemePreview.SelectionBackground,2)
+        Label 'Selection' ($X+145) ($previewTop+10) 80 $schemePreview.Background 13 'Consolas'
+        [string[]]$colorNames=@('Black','Red','Green','Yellow','Blue','Purple','Cyan','White')
+        for($slot=0;$slot -lt 8;$slot++){
+            $sampleY=$previewTop+32+20*$slot
+            Label $colorNames[$slot] ($X+12) $sampleY 100 $schemePreview.Ansi[$slot] 14 'Consolas'
+            Label ('Bright '+$colorNames[$slot].ToLowerInvariant()) ($X+118) $sampleY ($previewWidth-125) $schemePreview.Ansi[$slot+8] 14 'Consolas'
+        }
+
+        $cardY=$previewTop+214
+        $editable=$settings.terminalScheme -eq 'custom'
+        $cardHeight=if($W -lt 470){478.0}else{316.0}
+        $graphics.Fill($X,$cardY,$W,$cardHeight,(Surface-Color 'bg-control'),7)
+        $graphics.Stroke($X,$cardY,$W,$cardHeight,(Color 'border-subtle'),7,1)
+        Label 'Colors' ($X+18) ($cardY+12) ($W-36) (Color 'text-primary') 15 'Segoe UI' 600
+        $graphics.Fill(($X+12),($cardY+43),($W-24),1,(Color 'border-subtle'),0)
+        for($slot=0;$slot -lt 8;$slot++){
+            $rowY=$cardY+49+33*$slot
+            Label $colorNames[$slot] ($X+18) ($rowY+6) 60 (Color 'text-primary') 13
+            for($bright=0;$bright -lt 2;$bright++){
+                $index=$slot+8*$bright
+                $swatchX=$X+84+38*$bright
+                if($editable){Paint-ColorSwatch ('palette-'+$index) $swatchX $rowY $schemePreview.Ansi[$index] ([FluentAction]::EditAnsi) $index}
+                else{
+                    $graphics.Fill($swatchX,$rowY,32,32,$schemePreview.Ansi[$index],4)
+                    $graphics.Stroke($swatchX,$rowY,32,32,(Color 'border-control'),4,1)
+                }
             }
+        }
+        $roleX=$X+194
+        $roleY=$cardY+49
+        if($W -lt 470){$roleX=$X+18;$roleY=$cardY+325}
+        [string[]]$roleLabels=@('Foreground','Background','Cursor color','Selection background')
+        [string[]]$roleFills=@($schemePreview.Foreground,$schemePreview.Background,$schemePreview.CursorColor,$schemePreview.SelectionBackground)
+        for($roleIndex=0;$roleIndex -lt $roleLabels.Length;$roleIndex++){
+            $rowY=$roleY+33*$roleIndex
+            Label $roleLabels[$roleIndex] $roleX ($rowY+6) 155 (Color 'text-primary') 13
+            $graphics.Fill(($roleX+172),$rowY,32,32,$roleFills[$roleIndex],4)
+            $graphics.Stroke(($roleX+172),$rowY,32,32,(Color 'border-control'),4,1)
+        }
+        if(!$editable){
+            Button 'terminal-copy-palette' $X ($cardY+$cardHeight+12) 164 32 ([FluentAction]::EditAnsi) 'Copy ANSI to custom' '' 'terminal-copy' $false $true
         }
         return
     }
@@ -20610,25 +20643,25 @@ function Paint-Settings {
     $col=[Math]::Min(650,$w-118);$left=($w-$col)/2;$right=$left
     $y=74-$ui.SettingsScroll
     $graphics.Clip(0,40,($w-12),($h-40));$ui.HitClip=@(0,40,($w-12),($h-40))
+    if($ui.SettingsDomain){
+        $heading=if($ui.SettingsDomain -eq 'syntax'){'Syntax highlighting'}else{'Terminal color schemes'}
+        Label 'Settings' $left $y 70 (Color 'text-link') 16
+        Node 'settings-breadcrumb' $left ($y-5) 70 32 ([FluentAction]::Back)
+        Icon 'chevronRight' ($left+67) ($y+5) 11 (Color 'text-secondary')
+        Label $heading ($left+86) ($y-4) ($col-86) (Color 'text-primary') 22 'Segoe UI' 600
+        $y+=48
+        if($ui.SettingsDomain -eq 'syntax'){
+            $graphics.Fill($left,$y,$col,421,(Surface-Color 'bg-control'),7)
+            Paint-ColorControls $left ($y+18) $col 'syntax'
+            $y+=421
+        }else{
+            Paint-ColorControls $left $y $col 'terminal'
+            $y+=630
+            if($col -lt 470){$y+=162}
+        }
+    }else{
     Label 'Settings' $left $y $col (Color 'text-primary') 28 'Segoe UI' 600
     $y+=91
-    $domainWidth=($col-12)/3
-    [string[][]]$domains=@(@('appearance','Appearance'),@('syntax','Syntax highlighting'),@('terminal','Terminal color schemes'))
-    for($domainIndex=0;$domainIndex -lt $domains.Length;$domainIndex++){
-        $domainId=$domains[$domainIndex][0]
-        $domainX=$left+$domainIndex*($domainWidth+6)
-        Button ('settings-domain-'+$domainId) $domainX $y $domainWidth 34 ([FluentAction]::Accordion) $domains[$domainIndex][1] '' ('domain-'+$domainId) $false $true
-        if($ui.SettingsDomain -eq $domainId -or (!$ui.SettingsDomain -and $domainIndex -eq 0)){
-            $graphics.Fill(($domainX+10),($y+31),($domainWidth-20),2,(Color 'accent-color'),1)
-        }
-    }
-    $y+=52
-    if($ui.SettingsDomain){
-        $panelHeight=if($ui.SettingsDomain -eq 'syntax'){421.0}else{239.0}
-        $graphics.Fill($left,$y,$col,$panelHeight,(Surface-Color 'bg-control'),7)
-        Paint-ColorControls $left ($y+18) $col $ui.SettingsDomain
-        $y+=$panelHeight
-    }else{
     Label 'Appearance' $left $y $col (Color 'text-primary') 14 'Segoe UI' 600;$y+=24
     [CodepadSettingCard[]]$cards=@(
         @{Title='App theme';Subtitle='Select which app theme to display';Icon='theme';Key='theme';Select=@(@{Text='Dark';Value='dark'},@{Text='Light';Value='light'},@{Text='Use system setting';Value='system'});SelectWidth=170}
@@ -20641,6 +20674,8 @@ function Paint-Settings {
         @{Title='Surface colors';Icon='theme';Accordion='card-colors-setting'}
         @{Title='Corners';Subtitle='Choose curved or straight window and control corners';Icon='tabsApp';Key='cornerStyle';Select=@(@{Text='Curved';Value='curved'},@{Text='Straight';Value='straight'});SelectWidth=170}
         @{Title='Window icon';Subtitle='Click the top-left icon to cycle system icons';Icon='app';Button=[FluentAction]::ResetIcon;ButtonText='Reset icon'}
+        @{Title='Syntax highlighting';Icon='formatting';Accordion='domain-syntax'}
+        @{Title='Terminal color schemes';Icon='theme';Accordion='domain-terminal'}
         @{Section='Copy'}
         @{Title='Copy document as .txt file';Subtitle='Off copies text. Both modes use the whole active document.';Icon='openFiles';Key='copyAsFile';Toggle=$true}
         @{Section='Text Formatting'}
@@ -20683,7 +20718,7 @@ function Paint-Settings {
         }
         if($card.Accordion){
             Node ('header-'+$card.Accordion) $left $y $col 51.6 ([FluentAction]::Accordion) $card.Accordion
-            Icon 'chevronDown' ($left+$col-34) ($y+18.8) 14 (Color 'text-secondary') $(if($expanded){180}else{0})
+            Icon $(if($card.Accordion.StartsWith('domain-')){'chevronRight'}else{'chevronDown'}) ($left+$col-34) ($y+18.8) 14 (Color 'text-secondary') $(if($expanded){180}else{0})
             if($expanded){
                 $graphics.Fill(($left+16),($y+51.6),($col-32),0.8,(Color 'border-subtle'),0)
                 if($card.Accordion -eq 'card-font-setting'){
