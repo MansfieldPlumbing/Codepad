@@ -2832,6 +2832,170 @@ class CodepadSpellingSpan {
 }
 
 class CodepadGraphics {
+    [System.Runtime.InteropServices.UnmanagedCallConv(CallConvs = [System.Runtime.CompilerServices.CallConvStdcall])]
+    static [int] GetPrintLineMetrics([IntPtr]$method,[IntPtr]$layout,[IntPtr]$rows,[uint]$capacity,[IntPtr]$count) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('comdlg32.dll')]
+    static [int] PrintDlgW([IntPtr]$dialog) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] GetDeviceCaps([IntPtr]$dc,[int]$index) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] StartDocW([IntPtr]$dc,[IntPtr]$info) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] StartPage([IntPtr]$dc) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] EndPage([IntPtr]$dc) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] EndDoc([IntPtr]$dc) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] AbortDoc([IntPtr]$dc) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [int] SetBkMode([IntPtr]$dc,[int]$mode) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('gdi32.dll')]
+    static [IntPtr] CreateFontW([int]$height,[int]$width,[int]$escape,[int]$orientation,[int]$weight,[uint]$italic,[uint]$underline,[uint]$strike,[uint]$charset,[uint]$outPrecision,[uint]$clipPrecision,[uint]$quality,[uint]$pitch,[IntPtr]$face) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] DrawTextW([IntPtr]$dc,[IntPtr]$text,[int]$length,[IntPtr]$rect,[uint]$flags) { throw 'native' }
+
+    # Paper-space text rows are independent of the active viewport, selection color and window theme.
+    [string[]] PrintRows([string]$Text,[string]$Family,[single]$Size,[single]$Width,[single]$RowHeight){
+        $result=[Collections.Generic.List[string]]::new()
+        foreach($line in $Text.Split([char]10)){
+            if($line.Length -eq 0){$result.Add('');continue}
+            $layout=$this.Layout($line,$Family,$Size,$Width,$true,400,$false,$RowHeight)
+            $metrics=[IntPtr]::Zero
+            try{
+                [int]$count=$this.Metrics($layout).Lines
+                $metrics=[Runtime.InteropServices.Marshal]::AllocHGlobal($count*24)
+                [CodepadGraphics]::Check([CodepadGraphics]::GetPrintLineMetrics([CodepadGraphics]::Slot($layout,59),$layout,$metrics,[uint]$count,$this.scratch))
+                [int]$offset=0
+                for($i=0;$i -lt [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch);$i++){
+                    [int]$length=[Runtime.InteropServices.Marshal]::ReadInt32($metrics,$i*24)
+                    $result.Add($line.Substring($offset,$length))
+                    $offset+=$length
+                }
+            }finally{
+                if($metrics -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::FreeHGlobal($metrics)}
+                $this.ReleaseLayout($layout)
+            }
+        }
+        return $result.ToArray()
+    }
+
+    [void] PrintDocument([IntPtr]$Owner,[string]$Title,[string]$Text,[string]$Selection,[string]$Family){
+        $zero=[IntPtr]::Zero
+        $dialog=[Runtime.InteropServices.Marshal]::AllocHGlobal(120)
+        try{
+            [Runtime.InteropServices.Marshal]::Copy([byte[]]::new(120),0,$dialog,120)
+            [Runtime.InteropServices.Marshal]::WriteInt32($dialog,0,120)
+            [Runtime.InteropServices.Marshal]::WriteIntPtr($dialog,8,$Owner)
+            [int]$flags=0x40100
+            if($Selection.Length -eq 0){$flags=$flags -bor 4}
+            [Runtime.InteropServices.Marshal]::WriteInt32($dialog,40,$flags)
+            [Runtime.InteropServices.Marshal]::WriteInt16($dialog,44,[short]1)
+            [Runtime.InteropServices.Marshal]::WriteInt16($dialog,46,[short]1)
+            [Runtime.InteropServices.Marshal]::WriteInt16($dialog,48,[short]1)
+            [Runtime.InteropServices.Marshal]::WriteInt16($dialog,50,[short]-1)
+            [Runtime.InteropServices.Marshal]::WriteInt16($dialog,52,[short]1)
+            if([CodepadGraphics]::PrintDlgW($dialog) -eq 0){
+                $errorCode=[Win32FileDialog]::CommDlgExtendedError()
+                if($errorCode -ne 0){throw [InvalidOperationException]::new('Windows could not select a printer. Print dialog error '+$errorCode+'.')}
+                return
+            }
+            $dc=[Runtime.InteropServices.Marshal]::ReadIntPtr($dialog,32)
+            if($dc -eq $zero){throw [InvalidOperationException]::new('The printer did not return a device context.')}
+            $flags=[Runtime.InteropServices.Marshal]::ReadInt32($dialog,40)
+            if(($flags -band 1) -ne 0){$Text=$Selection}
+
+            [int]$first=1
+            [int]$last=0
+            if(($flags -band 2) -ne 0){
+                $first=[Runtime.InteropServices.Marshal]::ReadInt16($dialog,44) -band 65535
+                $last=[Runtime.InteropServices.Marshal]::ReadInt16($dialog,46) -band 65535
+            }
+            $output=''
+            if(($flags -band 32) -ne 0){$output='FILE:'}
+            $this.PrintToDC($dc,$Title,$Text,$Family,$first,$last,$output)
+        }finally{
+            $dc=[Runtime.InteropServices.Marshal]::ReadIntPtr($dialog,32)
+            if($dc -ne $zero){$null=[CodepadWindow]::DeleteDC($dc)}
+            $devMode=[Runtime.InteropServices.Marshal]::ReadIntPtr($dialog,16)
+            $devNames=[Runtime.InteropServices.Marshal]::ReadIntPtr($dialog,24)
+            if($devMode -ne $zero){$null=[Win32Clipboard]::GlobalFree($devMode)}
+            if($devNames -ne $zero){$null=[Win32Clipboard]::GlobalFree($devNames)}
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($dialog)
+        }
+    }
+
+    [void] PrintToDC([IntPtr]$dc,[string]$Title,[string]$Text,[string]$Family,[int]$FirstPage,[int]$LastPage,[string]$Output){
+        $zero=[IntPtr]::Zero
+        $info=$zero;$caption=$zero;$fontName=$zero;$rect=$zero;$font=$zero;$oldFont=$zero;$outputPath=$zero
+        $printing=$false
+        try{
+            # The printer context carries the driver's chosen paper size and orientation.
+            [int]$dpiX=[CodepadGraphics]::GetDeviceCaps($dc,88)
+            [int]$dpiY=[CodepadGraphics]::GetDeviceCaps($dc,90)
+            [int]$offsetX=[CodepadGraphics]::GetDeviceCaps($dc,112)
+            [int]$offsetY=[CodepadGraphics]::GetDeviceCaps($dc,113)
+            [int]$marginX=[int][Math]::Round(0.75*$dpiX)
+            [int]$marginY=[int][Math]::Round(0.75*$dpiY)
+            [int]$left=[Math]::Max(0,$marginX-$offsetX)
+            [int]$top=[Math]::Max(0,$marginY-$offsetY)
+            [int]$right=[Math]::Min([CodepadGraphics]::GetDeviceCaps($dc,8),[CodepadGraphics]::GetDeviceCaps($dc,110)-$offsetX-$marginX)
+            [int]$bottom=[Math]::Min([CodepadGraphics]::GetDeviceCaps($dc,10),[CodepadGraphics]::GetDeviceCaps($dc,111)-$offsetY-$marginY)
+            if($dpiX -le 0 -or $dpiY -le 0 -or $right -le $left -or $bottom -le $top){throw [InvalidOperationException]::new('The selected paper has no printable text area.')}
+            [single]$size=11.0*96.0/72.0
+            [single]$lineHeight=22.0
+            [int]$rowPixels=[Math]::Max(1,[int][Math]::Ceiling($lineHeight*$dpiY/96.0))
+            [int]$perPage=[int][Math]::Floor(($bottom-$top)/[double]$rowPixels)
+            if($perPage -le 0){throw [InvalidOperationException]::new('The printable area is too short for one row.')}
+            [string[]]$rows=$this.PrintRows($Text,$Family,$size,[single](($right-$left)*96.0/$dpiX),$lineHeight)
+            [int]$last=[int][Math]::Ceiling($rows.Length/[double]$perPage)
+            if($LastPage -gt 0){$last=[Math]::Min($last,$LastPage)}
+            if($FirstPage -lt 1 -or $FirstPage -gt $last){throw [InvalidOperationException]::new('The selected page range contains no pages.')}
+            $fontName=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Family)
+            $font=[CodepadGraphics]::CreateFontW(-[int][Math]::Round($size*$dpiY/96.0),0,0,0,400,0,0,0,1,0,0,0,0,$fontName)
+            if($font -eq $zero){throw [InvalidOperationException]::new('The printer font could not be created.')}
+            $oldFont=[CodepadWindow]::SelectObject($dc,$font)
+            if($oldFont -eq $zero -or $oldFont.ToInt64() -eq -1){throw [InvalidOperationException]::new('The printer font could not be selected.')}
+            $null=[CodepadGraphics]::SetBkMode($dc,1)
+            $caption=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Title)
+            $info=[Runtime.InteropServices.Marshal]::AllocHGlobal(40)
+            [Runtime.InteropServices.Marshal]::Copy([byte[]]::new(40),0,$info,40)
+            [Runtime.InteropServices.Marshal]::WriteInt32($info,0,40)
+            [Runtime.InteropServices.Marshal]::WriteIntPtr($info,8,$caption)
+            if($Output.Length -gt 0){$outputPath=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Output);[Runtime.InteropServices.Marshal]::WriteIntPtr($info,16,$outputPath)}
+            $rect=[Runtime.InteropServices.Marshal]::AllocHGlobal(16)
+            [Runtime.InteropServices.Marshal]::WriteInt32($rect,0,$left)
+            [Runtime.InteropServices.Marshal]::WriteInt32($rect,8,$right)
+            if([CodepadGraphics]::StartDocW($dc,$info) -le 0){throw [InvalidOperationException]::new('The printer could not start the document.')}
+            $printing=$true
+            for($page=$FirstPage;$page -le $last;$page++){
+                if([CodepadGraphics]::StartPage($dc) -le 0){throw [InvalidOperationException]::new('The printer could not start a page.')}
+                [int]$begin=($page-1)*$perPage
+                [int]$end=[Math]::Min($rows.Length,$begin+$perPage)
+                for($i=$begin;$i -lt $end;$i++){
+                    if($rows[$i].Length -eq 0){continue}
+                    [int]$rowTop=$top+($i-$begin)*$rowPixels
+                    [Runtime.InteropServices.Marshal]::WriteInt32($rect,4,$rowTop)
+                    [Runtime.InteropServices.Marshal]::WriteInt32($rect,12,$rowTop+$rowPixels)
+                    $characters=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($rows[$i])
+                    try{
+                        if([CodepadGraphics]::DrawTextW($dc,$characters,$rows[$i].Length,$rect,0x8a0) -le 0){throw [InvalidOperationException]::new('The printer could not draw a text row.')}
+                    }finally{[Runtime.InteropServices.Marshal]::FreeHGlobal($characters)}
+                }
+                if([CodepadGraphics]::EndPage($dc) -le 0){throw [InvalidOperationException]::new('The printer could not finish a page.')}
+            }
+            if([CodepadGraphics]::EndDoc($dc) -le 0){throw [InvalidOperationException]::new('The printer could not finish the document.')}
+            $printing=$false
+        }finally{
+            if($printing){$null=[CodepadGraphics]::AbortDoc($dc)}
+            if($oldFont -ne $zero -and $oldFont.ToInt64() -ne -1){$null=[CodepadWindow]::SelectObject($dc,$oldFont)}
+            if($font -ne $zero){$null=[CodepadWindow]::DeleteObject($font)}
+            foreach($allocation in [IntPtr[]]@($rect,$fontName,$caption,$info,$outputPath)){
+                if($allocation -ne $zero){[Runtime.InteropServices.Marshal]::FreeHGlobal($allocation)}
+            }
+        }
+    }
+
     hidden [IntPtr]$scratch
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$brushes = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$formats = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -18582,8 +18746,12 @@ function Command([FluentAction]$Action,[object]$Data=$null){
                 if($plainText -cne $sourceText){$model.Insert($plainText,$false);$model.Select($start,($start+$plainText.Length))}
             }
         }
-        ([FluentAction]::PageSetup){Open-Modal 'Page setup' 'Native print layout is not implemented in this build.' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}
-        ([FluentAction]::Print){Open-Modal 'Print' 'Native printing is not implemented in this build.' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}
+        ([FluentAction]::Print){
+            $offset=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
+            $length=[Math]::Abs($tab.View.Anchor-$tab.View.Focus)
+            try{$graphics.PrintDocument($window.Handle(),$tab.Caption(),$tab.Content(),$tab.Slice($offset,$length),$settings.fontFamily)}
+            catch{Open-Modal 'Print' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}
+        }
     }
     Invalidate $true
 }
@@ -19915,7 +20083,7 @@ function Paint-Menus {
             if(!$recentList.Count){$recentList.Add([CodepadMenuRow]@{Text='No recent files';Disabled=$true})}
             $recentRow=[CodepadMenuRow]@{Text='Recent';Action=[FluentAction]::Submenu;Data='recent';Submenu='recent';Disabled=!$settings.recentFilesEnabled}
             $recentRow.Rows=$recentList.ToArray()
-            [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit})}
+            [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit},@{Separator=$true},@{Text='Print';Action=[FluentAction]::Print;Shortcut='Ctrl+P'})}
         'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.View.Anchor -eq $currentTab.View.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
         'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='Split view';Action=[FluentAction]::ToggleSplit;Shortcut='Ctrl+\';Checked=$null -ne $model.Active().OtherView},@{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$model.Active().View.Minimap},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Markdown';Action=[FluentAction]::Submenu;Data='markdown';Submenu='markdown';Rows=@(@{Text='Preview Markdown';Action=[FluentAction]::ToggleMarkdownPreview})})}
         'headings'{[CodepadMenuRow[]]@(
@@ -20556,6 +20724,7 @@ function Key-Input([CodepadWindowEvent]$Event){
         $ui.SplitDrag=$false;$ui.MapResize=$false;$ui.MapDragView=$null;$window.Capture($false);Invalidate;return
     }
     if($ctrl -and !$ui.Modal -and !$ui.Settings){
+        if(!$shift -and !$Event.Alt -and $key -eq 80){Command ([FluentAction]::Print);return}
         if($key -eq 220){Command ([FluentAction]::ToggleSplit);return}
         if($key -eq 117){
             $tab=$model.Active()
