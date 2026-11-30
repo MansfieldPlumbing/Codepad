@@ -211,7 +211,7 @@ class CodepadTab {
         $end = $head.IndexOf([char]10, $start)
         if ($end -lt 0) { $end = $head.Length }
         $captionText=$head.Substring($start,$end-$start)
-        if($this.Document.Markdown){$captionText=[CodepadInlineLine]::Map($captionText).Text}
+        if($this.Document.Markdown){$captionText=[CodepadInlineLine]::Map($captionText).Text.Replace('\|','|')}
         return $captionText.Substring(0,[Math]::Min($captionText.Length,40)).TrimEnd()
     }
 }
@@ -443,6 +443,74 @@ class CodepadModel {
         }
         if (-not $this.modelState.Tabs.Count) { $null = $this.NewTab() }
         $this.Find()
+    }
+
+    [void] SmartHome([bool]$Extend){
+        $tab=$this.Active()
+        $position=$tab.View.Focus
+        $line=$tab.Document.LineOf($position)
+        $start=$tab.Document.LineStart($line)
+        $indent=$this.IndentEnd($tab,$start,$tab.Document.LineEnd($line,$tab.Document.LineCount()))
+        $target=if($position -eq $indent){$start}else{$indent}
+        $anchor=if($Extend){$tab.View.Anchor}else{$target}
+        $this.Select($anchor,$target)
+    }
+
+    hidden [int] IndentEnd([CodepadTab]$Tab,[int]$Start,[int]$End){
+        $at=$Start
+        while($at -lt $End){
+            $ch=$Tab.Document.At($at)
+            if($ch -ne [char]32 -and $ch -ne [char]9){break}
+            $at++
+        }
+        return $at
+    }
+
+    [void] InsertIndentedLine(){
+        $tab=$this.Active()
+        $position=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
+        $start=$tab.Document.LineStart($tab.Document.LineOf($position))
+        $end=$this.IndentEnd($tab,$start,$position)
+        $this.Insert(([string][char]10+$tab.Slice($start,$end-$start)),$false)
+    }
+
+    [bool] IndentCodeBlock([bool]$Outdent){
+        $tab=$this.Active()
+        $low=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
+        $high=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
+        $first=$tab.Document.LineOf($low)
+        $last=$tab.Document.LineOf([Math]::Max($low,$high-1))
+        if(!$Outdent -and $tab.Document.LineOf($high) -eq $first){return $false}
+        $start=$tab.Document.LineStart($first)
+        $end=$tab.Document.LineEnd($last,$tab.Document.LineCount())
+        $backward=$tab.View.Anchor -gt $tab.View.Focus
+        $builder=[Text.StringBuilder]::new()
+        $changed=$false
+        $removedFirst=0
+        for($line=$first;$line -le $last;$line++){
+            if($line -gt $first){$null=$builder.Append([char]10)}
+            $at=$tab.Document.LineStart($line)
+            $stop=$tab.Document.LineEnd($line,$tab.Document.LineCount())
+            $remove=0
+            if($Outdent){
+                if($at -lt $stop -and $tab.Document.At($at) -eq [char]9){$remove=1}
+                else{
+                    while($remove -lt 4 -and $at+$remove -lt $stop -and $tab.Document.At($at+$remove) -eq [char]32){$remove++}
+                }
+                if($remove -gt 0){$changed=$true}
+                if($line -eq $first){$removedFirst=$remove}
+            }else{$null=$builder.Append([char]9);$changed=$true}
+            $null=$builder.Append($tab.Slice($at+$remove,$stop-$at-$remove))
+        }
+        if(!$changed){return $true}
+        $this.Select($start,$end)
+        $this.Insert($builder.ToString(),$false)
+        if($low -eq $high){
+            $target=[Math]::Max($start,$low-$removedFirst)
+            $this.Select($target,$target)
+        }elseif($backward){$this.Select($start+$builder.Length,$start)}
+        else{$this.Select($start,$start+$builder.Length)}
+        return $true
     }
 
     [void] Select([int]$Anchor, [int]$Focus) {
@@ -792,6 +860,14 @@ class CodepadModel {
         $tab = $this.NewTab([IO.Path]::GetFileName($Path), $text, [IO.Path]::GetFullPath($Path), $Path.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
         $tab.Document.Bom = $offset -ne 0
         $tab.Document.Encoding = $name
+        if($null -ne [CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($Path))){
+            $profileId='code-dark'
+            if($null -ne $this.modelState.Settings){
+                $theme=$this.modelState.Settings.theme
+                if($theme -eq 'light' -or ($theme -eq 'system' -and [CodepadWindow]::AppsUseLightTheme())){$profileId='code-light'}
+            }
+            $this.ResolveProfile($tab,$profileId)
+        }
         return $tab
     }
 
@@ -2774,11 +2850,13 @@ class CodepadIcons {
         $icons['chevronRight'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
             [CodepadShape]::new('', 1, [CodepadFigure[]]@(
                 [CodepadFigure]::new(5.2, 3.2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(6.26, 3.2, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(10.53, 7.47), [CodepadSegment]::Arc(10.53, 8.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(6.26, 12.799999999999999), [CodepadSegment]::Arc(5.199999999999999, 11.739999999999998, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8.94, 8), [CodepadSegment]::Line(5.2, 4.26), [CodepadSegment]::Arc(5.2, 3.1999999999999997, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['theme'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(8, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 15, 7, 7, 0, $True, $False), [CodepadSegment]::Arc(8, 1, 7, 7, 0, $False, $False))),
-                [CodepadFigure]::new(8, 2.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 13.5, 5.5, 5.5, 0, $True, $True), [CodepadSegment]::Arc(8, 2.5, 5.5, 5.5, 0, $False, $True))),
-                [CodepadFigure]::new(7.25, 4.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(7.25, 8.5), [CodepadSegment]::Cubic(7.25, 8.7, 7.33, 8.89, 7.47, 9.03), [CodepadSegment]::Line(9.969999999999999, 11.53), [CodepadSegment]::Line(11.03, 10.469999999999999), [CodepadSegment]::Line(8.75, 8.19), [CodepadSegment]::Line(8.75, 4.5), [CodepadSegment]::Line(7.25, 4.5)))))))
+        $icons['theme'] = [CodepadIcon]::new(16,16,[CodepadShape[]]@(
+            [CodepadShape]::new('',1,[CodepadFigure[]]@(
+                [CodepadFigure]::new(8,4,$true,[CodepadSegment[]]@([CodepadSegment]::Arc(8,12,4,4,0,$true,$false),[CodepadSegment]::Arc(8,4,4,4,0,$false,$false))),
+                [CodepadFigure]::new(7.25,0.75,$true,[CodepadSegment[]]@([CodepadSegment]::Line(8.75,0.75),[CodepadSegment]::Line(8.75,3),[CodepadSegment]::Line(7.25,3))),
+                [CodepadFigure]::new(7.25,13,$true,[CodepadSegment[]]@([CodepadSegment]::Line(8.75,13),[CodepadSegment]::Line(8.75,15.25),[CodepadSegment]::Line(7.25,15.25))),
+                [CodepadFigure]::new(0.75,7.25,$true,[CodepadSegment[]]@([CodepadSegment]::Line(3,7.25),[CodepadSegment]::Line(3,8.75),[CodepadSegment]::Line(0.75,8.75))),
+                [CodepadFigure]::new(13,7.25,$true,[CodepadSegment[]]@([CodepadSegment]::Line(15.25,7.25),[CodepadSegment]::Line(15.25,8.75),[CodepadSegment]::Line(13,8.75)))))))
         $icons['font'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
             [CodepadShape]::new('', 1, [CodepadFigure[]]@(
                 [CodepadFigure]::new(3.5, 13, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5.3, 13), [CodepadSegment]::Line(6.4, 10), [CodepadSegment]::Line(9.600000000000001, 10), [CodepadSegment]::Line(10.700000000000001, 13), [CodepadSegment]::Line(12.500000000000002, 13), [CodepadSegment]::Line(8.8, 2.5), [CodepadSegment]::Line(7.2, 2.5), [CodepadSegment]::Line(3.5, 13))),
@@ -9482,7 +9560,7 @@ html, body {
         'check' = '<svg viewBox="0 0 16 16"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg>'
         'chevronDown' = '<svg viewBox="0 0 16 16"><path d="M3.2 5.2a.75.75 0 0 1 1.06 0L8 8.94l3.74-3.74a.75.75 0 1 1 1.06 1.06l-4.27 4.27a.75.75 0 0 1-1.06 0L3.2 6.26a.75.75 0 0 1 0-1.06z"/></svg>'
         'chevronRight' = '<svg viewBox="0 0 16 16"><path d="M5.2 3.2a.75.75 0 0 1 1.06 0l4.27 4.27a.75.75 0 0 1 0 1.06l-4.27 4.27a.75.75 0 0 1-1.06-1.06L8.94 8 5.2 4.26a.75.75 0 0 1 0-1.06z"/></svg>'
-        'theme' = '<svg viewBox="0 0 16 16"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 1.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zm-.75 2v4c0 .2.08.39.22.53l2.5 2.5 1.06-1.06-2.28-2.28V4.5H7.25z"/></svg>'
+        'theme' = '<svg viewBox="0 0 16 16"><path d="M8 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM7.25.75h1.5V3h-1.5zM7.25 13h1.5v2.25h-1.5zM.75 7.25H3v1.5H.75zM13 7.25h2.25v1.5H13z"/></svg>'
         'font' = '<svg viewBox="0 0 16 16"><path d="M3.5 13h1.8l1.1-3h3.2l1.1 3h1.8L8.8 2.5H7.2L3.5 13zm3.4-4.5l1.1-3.2 1.1 3.2H6.9z"/></svg>'
         'wordWrap' = '<svg viewBox="0 0 16 16"><path d="M2 3.5h12v1.5H2V3.5zm0 4h9a2.5 2.5 0 1 1 0 5H8.5v-1.5H11a1 1 0 1 0 0-2H2V7.5zm0 4h4.5V13H2v-1.5z"/><path d="M8 10.5l-2.5 2L8 14.5v-4z"/></svg>'
         'formatting' = '<svg viewBox="0 0 16 16"><path d="M12.8 1.2a1 1 0 0 0-1.4 0L7.5 5.1 10.9 8.5l3.9-3.9a1 1 0 0 0 0-1.4l-2-2zM6.8 5.8L2.2 10.4c-.2.2-.3.5-.3.8v2.3c0 .3.2.5.5.5h2.3c.3 0 .6-.1.8-.3l4.6-4.6-3.2-3.3z"/></svg>'
@@ -17521,15 +17599,27 @@ class CodepadMinimap {
     [int]$Revision
     [int]$LineCount
     [int]$Ready
+    [int]$SampleCount
+    [Collections.Generic.List[string]]$SampleText = [Collections.Generic.List[string]]::new()
+    [Collections.Generic.List[int]]$SampleState = [Collections.Generic.List[int]]::new()
     [Collections.Generic.List[Collections.Generic.List[CodepadSourceSpan]]]$Samples =
         [Collections.Generic.List[Collections.Generic.List[CodepadSourceSpan]]]::new()
 
     [void] RefreshFrom([int]$Line,[int]$Count,[int]$Revision){
-        if($this.LineCount -ne $Count){$this.Samples.Clear();$this.Ready=0}
+        if($this.LineCount -ne $Count){$this.Samples.Clear();$this.SampleText.Clear();$this.SampleState.Clear();$this.Ready=0}
         $this.LineCount=$Count
         $this.Revision=$Revision
-        $rows=[Math]::Min($Count,120)
+        $rows=$this.SampleCount
         while($this.Ready -gt 0 -and [CodepadMinimap]::SampleLine($this.Ready-1,$Count,$rows) -ge $Line){$this.Ready--}
+    }
+
+    static [double] Pitch([double]$Height,[int]$Lines){
+        return [Math]::Min(3.0,$Height/[double][Math]::Max(1,$Lines))
+    }
+
+    static [int] SamplesForHeight([double]$Height,[int]$Lines){
+        $budget=[int][Math]::Min(512.0,[Math]::Ceiling($Height/64.0)*32.0)
+        return [Math]::Min($Lines,[Math]::Max(1,$budget))
     }
 
     static [int] SampleLine([int]$Sample,[int]$LineCount,[int]$Rows){
@@ -19602,8 +19692,10 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
     $nodeId=if($Right){'editor-minimap-right'}else{'editor-minimap'}
     $graphics.Fill($X,$top,$width,$height,(Alpha-Color (Color 'bg-window') 0.70),0)
     $graphics.Clip($X,$top,$width,$height)
-    $rows=[Math]::Min($count,120)
-    $pixelsPerLine=$height/$count
+    $rows=[CodepadMinimap]::SamplesForHeight($height,$count)
+    $pixelsPerLine=[CodepadMinimap]::Pitch($height,$count)
+    $trackHeight=$pixelsPerLine*$count
+    $markHeight=[Math]::Clamp($trackHeight/[double]$rows*0.82,1.0,3.0)
     $ink=Color 'text-secondary'
     $soft=$settings.minimapSoft
     $haloInk=''
@@ -19615,12 +19707,13 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
     }
     [CodepadMinimap]$map=$Tab.Document.Map
     if($null -ne $Provider -and $LexicalKey){
-        if($null -eq $map -or $map.Key -cne $LexicalKey){
+        if($null -eq $map -or $map.Key -cne $LexicalKey -or $map.SampleCount -ne $rows){
             $map=[CodepadMinimap]::new()
             $map.Key=$LexicalKey
             $map.Provider=$Provider
             $map.Revision=$Tab.Document.Revision
             $map.LineCount=$count
+            $map.SampleCount=$rows
             $Tab.Document.Map=$map
         }
     }else{$map=$null;$Tab.Document.Map=$null}
@@ -19630,15 +19723,15 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
         $length=[Math]::Min($width-6,($end-$Tab.Document.LineStart($line))*0.6)
         if($length -le 0){continue}
         $rowY=$top+$line*$pixelsPerLine
-        if($soft){$graphics.Fill(($X+2),($rowY-0.6),($length+1),2.2,$haloInk,0.7)}
-        $graphics.Fill(($X+2),$rowY,$length,1,$ink,0.4)
+        if($soft){$graphics.Fill(($X+2),($rowY-0.6),($length+1),($markHeight+1.2),$haloInk,0.7)}
+        $graphics.Fill(($X+2),$rowY,$length,$markHeight,$ink,0.4)
         if($null -ne $map -and $sample -lt $map.Samples.Count){
             foreach($span in $map.Samples[$sample]){
                 $spanX=$span.Start*0.6
                 if($spanX -ge $width-4){break}
                 $markWidth=[Math]::Max(1.0,$span.Length*0.6)
-                if($soft){$graphics.Fill(($X+2+$spanX),($rowY-0.6),$markWidth,2.2,$haloAnsi[$span.Palette],0.7)}
-                $graphics.Fill(($X+2+$spanX),$rowY,$markWidth,1,$Ansi[$span.Palette],0.4)
+                if($soft){$graphics.Fill(($X+2+$spanX),($rowY-0.6),$markWidth,($markHeight+1.2),$haloAnsi[$span.Palette],0.7)}
+                $graphics.Fill(($X+2+$spanX),$rowY,$markWidth,$markHeight,$Ansi[$span.Palette],0.4)
             }
         }
     }
@@ -19663,7 +19756,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
         $end=$last.Line+[Math]::Clamp(($clipBottom-$last.Top)/[Math]::Max(1.0,$last.Height),0.0,1.0)
         $thumbHeight=[Math]::Max(0.0,($end-$start)*$pixelsPerLine)
         $thumbY=$top+$start*$pixelsPerLine
-        $Viewport.MapThumb=@($top,($height-$thumbHeight),$thumbY,$thumbHeight)
+        $Viewport.MapThumb=@($top,($trackHeight-$thumbHeight),$thumbY,$thumbHeight)
         $graphics.Fill($X,$thumbY,$width,$thumbHeight,(Alpha-Color (Color 'accent-color') 0.16),2)
         $graphics.Stroke($X,$thumbY,$width,$thumbHeight,(Color 'accent-color'),2,1)
     }
@@ -19682,7 +19775,7 @@ function Step-DocumentMinimap {
     $map=$doc.Map
     if($null -eq $map -or $map.Revision -ne $doc.Revision -or $null -eq $doc.LexicalCache){return}
     $lineCount=$doc.LineCount()
-    $rows=[Math]::Min($lineCount,120)
+    $rows=$map.SampleCount
     if($map.Ready -ge $rows){return}
     $through=[Math]::Min($lineCount-1,$doc.LexicalCache.CachedThrough()+96)
     $first=$map.Ready
@@ -19697,7 +19790,16 @@ function Step-DocumentMinimap {
         $incoming=$doc.LexicalCache.Entry($doc,$map.Provider,0,$line)
         $start=$doc.LineStart($line)
         $length=$doc.LineEnd($line,$lineCount)-$start
-        $spans=$ui.SyntaxLines.Get($map.Provider,$doc.GetText($start,$length),$incoming,$map.Key)
+        $text=$doc.GetText($start,$length)
+        if($sample -lt $map.Samples.Count -and $map.SampleState[$sample] -eq $incoming -and
+            [string]::Equals($map.SampleText[$sample],$text,[StringComparison]::Ordinal)){
+            $map.Ready++;continue
+        }
+        $spans=$ui.SyntaxLines.Get($map.Provider,$text,$incoming,$map.Key)
+        if($sample -lt $map.Samples.Count){
+            $map.SampleText[$sample]=$text
+            $map.SampleState[$sample]=$incoming
+        }else{$map.SampleText.Add($text);$map.SampleState.Add($incoming)}
         if($sample -lt $map.Samples.Count){
             if(![object]::ReferenceEquals($map.Samples[$sample],$spans)){$map.Samples[$sample]=$spans;$changed=$true}
         }else{$map.Samples.Add($spans);$changed=$true}
@@ -19781,10 +19883,6 @@ function Paint-Chrome {
     $w=$ui.Width;$tab=$model.Active()
     $titleColor=Color 'bg-titlebar'
     $ribbonColor=Color 'bg-menubar'
-    if($ui.Focused -and -not $settings.gradientEnabled){
-        if($ui.Theme -eq 'light'){$titleColor='#d9e8fa';$ribbonColor='#e7f0fc'}
-        else{$titleColor='#101d34';$ribbonColor='#23334d'}
-    }
     $customChrome=$settings.colors['chrome']
     $opaqueChrome=!$ui.BackdropActive -or $settings.backgroundOpacity -eq 100
     if($customChrome){$titleColor=$customChrome;$ribbonColor=$customChrome}
@@ -19815,7 +19913,7 @@ function Paint-Chrome {
     $tw=[Math]::Min(240,[Math]::Floor($tabSpace/[Math]::Max(1,$visible))-2)
     for($tabIndex=$ui.TabOffset;$tabIndex -lt $ui.TabOffset+$visible;$tabIndex++){
         $document=$state.Tabs[$tabIndex]
-        $id='tab-'+$document.Id;$active=$document.Id -eq $state.ActiveId;$hover=$ui.Hover.StartsWith($id)
+        $id='tab-'+$document.Id;$active=$document.Id -eq $state.ActiveId;$hover=$ui.Hover -eq $id -or $ui.Hover -eq ($id+'-close')
         # Every tab is translucent: the active one is a surface over the material like the ribbon it sits on, the
         # others a darker film (22% black) over whatever is beneath, solid or material. One shape per tab, rounded at
         # the top and cut square at the bottom by a clip, so a translucent fill never overlaps itself.
@@ -19832,10 +19930,12 @@ function Paint-Chrome {
         Node $id $x 5.2 $tw 34 ([FluentAction]::SwitchTab) $document.Id
         $graphics.Clip(($x+12),8,($tw-62),28);Label $document.Caption() ($x+12) 14 ($tw-62) (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'})) 12;$graphics.Unclip()
         $cx=$x+$tw-28
-        if($document.Document.Dirty){$graphics.Fill(($cx-9),19.2,6,6,(Color 'accent-color'),3)}
-        Node ($id+'-close') $cx 12.2 20 20 ([FluentAction]::CloseSpecific) $document.Id
-        if($ui.Hover -eq $id+'-close'){$graphics.Fill($cx,12.2,20,20,(Color 'bg-control-hover'),4)}
-        Icon 'close' ($cx+4) 16 12 (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'}))
+        if($active -or $hover){
+            if($document.Document.Dirty){$graphics.Fill(($cx-9),19.2,6,6,(Color 'accent-color'),3)}
+            Node ($id+'-close') $cx 12.2 20 20 ([FluentAction]::CloseSpecific) $document.Id
+            if($ui.Hover -eq $id+'-close'){$graphics.Fill($cx,12.2,20,20,(Color 'bg-control-hover'),4)}
+            Icon 'close' ($cx+4) 16 12
+        }elseif($document.Document.Dirty){$graphics.Fill(($cx+7),19.2,6,6,(Color 'accent-color'),3)}
         $x+=$tw+2
     }
     if($overflow){
@@ -20947,7 +21047,7 @@ function Key-Input([CodepadWindowEvent]$Event){
         8{if(!(Edit-InlineText $tab '' -1)){$model.Delete($true)}};46{if(!(Edit-InlineText $tab '' 1)){$model.Delete($false)}}
         37{if($ctrl -or (!$shift -and $tab.View.Anchor -ne $tab.View.Focus) -or !(Move-InlineCaret $tab $true $shift)){$model.Move('left',$shift,$ctrl)}}
         39{if($ctrl -or (!$shift -and $tab.View.Anchor -ne $tab.View.Focus) -or !(Move-InlineCaret $tab $false $shift)){$model.Move('right',$shift,$ctrl)}}
-        36{$model.Move('home',$shift,$ctrl)};35{$model.Move('end',$shift,$ctrl)}
+        36{if(!$ctrl -and $tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal)){$model.SmartHome($shift)}else{$model.Move('home',$shift,$ctrl)}};35{$model.Move('end',$shift,$ctrl)}
         {$_ -in @(38,40,33,34)}{
             # Up and Down move a wrapped row within the line, then into the neighbouring line; Page Up and Down move
             # the caret and the gate by the gate's height in lines. Each lays out only the lines it touches.
@@ -21254,7 +21354,16 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if([char]::IsHighSurrogate($char)){$ui.PendingHigh=[string]$char;return}
         $text=[string]$char
         if([char]::IsLowSurrogate($char)){if(-not $high){return};$text=$high+$text}
-        if($ui.Focus -eq 'editor-area' -and -not $ui.Modal -and -not $ui.Settings){if($Event.W -eq 13){$text="`n"};if(!(Edit-InlineText ($model.Active()) $text 0)){$model.Insert($text,($text -ne "`n" -and $text -ne "`t"))}}
+        if($ui.Focus -eq 'editor-area' -and !$ui.Modal -and !$ui.Settings){
+            $tab=$model.Active()
+            $code=$tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal)
+            if($Event.W -eq 9 -and $code -and $model.IndentCodeBlock($Event.Shift)){Invalidate $true;return}
+            if($Event.W -eq 13){$text=[string][char]10}
+            if(!(Edit-InlineText $tab $text 0)){
+                if($Event.W -eq 13 -and $code){$model.InsertIndentedLine()}
+                else{$model.Insert($text,($Event.W -ne 13 -and $Event.W -ne 9))}
+            }
+        }
         elseif(($ui.Focus -in @('find-query-input','replace-query-input','dialog-input','link-text-input') -or ($ui.ColorPicker -and $ui.Focus.StartsWith('picker-input-'))) -and $Event.W -ge 32){Input-Insert $text}
         Invalidate $true;return
     }
