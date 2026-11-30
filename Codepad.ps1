@@ -99,6 +99,9 @@ class CodepadProfile {
 class CodepadViewport {
     [int]$Anchor
     [int]$Focus
+    [double]$VerticalX
+    [int]$VerticalPosition=-1
+    [int]$VerticalRevision=-1
     [double]$ScrollX
     [double]$MaxScrollX
     [string]$HorizontalLimitKey
@@ -515,6 +518,7 @@ class CodepadModel {
 
     [void] Select([int]$Anchor, [int]$Focus) {
         $tab = $this.Active()
+        $tab.View.VerticalPosition=-1
         $tab.View.Anchor = [Math]::Clamp($Anchor, 0, $tab.Document.Length)
         $tab.View.Focus = [Math]::Clamp($Focus, 0, $tab.Document.Length)
     }
@@ -19384,11 +19388,22 @@ function Edit-TableStructure([CodepadTab]$Tab,[string]$Operation){
     $model.Select($destination,$destination)
 }
 
-function Get-EditorGeometryLayout([string]$Text,[bool]$Formatted,[CodepadViewport]$Viewport,[double]$Width=0){
-    $plain=Get-LineLayout $Text -Viewport $Viewport -Width $Width
-    if(!$Formatted){return $plain}
-    return Get-InlineLayout $Text ([CodepadInlineLine]::Map($Text)) -Viewport $Viewport -Width $Width
+function Get-EditorGeometryLayout([string]$Text,[bool]$Formatted,[CodepadViewport]$Viewport,[double]$Width=0,[CodepadGateLine]$Projection,[CodepadTableView]$Table){
+    if(!$Formatted){return Get-LineLayout $Text -Viewport $Viewport -Width $Width}
+    $row=$null
+    $divider=$false
+    if($null -ne $Projection){
+        $row=[CodepadTableRow]::Parse($Text)
+        if($null -ne $row -and ($null -eq $Table -or $Projection.Line -lt $Table.FirstLine -or $Projection.Line -gt $Table.LastLine)){$Table=Get-TableView $Projection.Line $row}
+        if($null -ne $row -and $null -ne $Table -and $Projection.Line -ge $Table.FirstLine -and $Projection.Line -le $Table.LastLine){
+            $divider=$Projection.Line -eq $Table.FirstLine+1
+        }else{$row=$null}
+    }
+    $inline=if($null -ne $row){$row.Project($Table.Widths,$Table.Alignment,$divider)}else{[CodepadInlineLine]::Map($Text)}
+    if($null -ne $Projection){$Projection.Inline=$inline;$Projection.TableRow=$row;$Projection.TableDivider=$divider}
+    return Get-InlineLayout $Text $inline ($null -ne $row) -Viewport $Viewport -Width $Width
 }
+
 
 function Uses-Spelling([CodepadTab]$Tab){
     return $settings.spellCheck -and [IO.Path]::GetExtension($Tab.Document.Path) -in @('','.txt','.md','.markdown')
@@ -19580,26 +19595,18 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     for($line=$top;$line -lt $lineCount -and $y -lt $paintBottom;$line++){
         $start=$Tab.Document.LineStart($line);$end=$Tab.Document.LineEnd($line,$lineCount)
         $lineText=$tab.Slice($start,$end-$start)
-        $layout=Get-LineLayout $lineText -Viewport $Viewport -Width $Width
-        $inline=$null
-        $tableRow=$null;$divider=$false;$renderTable=$false
-        if($formatted){
-            $tableRow=[CodepadTableRow]::Parse($lineText)
-            if($tableRow -and (!$tableView -or $line -gt $tableView.LastLine)){$tableView=Get-TableView $line $tableRow}
-            if($tableRow -and $tableView -and $line -ge $tableView.FirstLine -and $line -le $tableView.LastLine){
-                $divider=$line -eq $tableView.FirstLine+1
-                $inline=$tableRow.Project($tableView.Widths,$tableView.Alignment,$divider)
-                $renderTable=$true
-            }else{$inline=[CodepadInlineLine]::Map($lineText);$tableRow=$null}
-            $layout=Get-InlineLayout $lineText $inline $renderTable -Viewport $Viewport -Width $Width
-        }
-        $gateLine=[CodepadGateLine]::new();$gateLine.Line=$line;$gateLine.Start=$start;$gateLine.Length=$end-$start;$gateLine.Top=$y;$gateLine.Height=$graphics.Metrics($layout).Height;$gateLine.Layout=$layout
+        $gateLine=[CodepadGateLine]::new();$gateLine.Line=$line;$gateLine.Start=$start;$gateLine.Length=$end-$start;$gateLine.Top=$y
+        $layout=Get-EditorGeometryLayout $lineText $formatted $Viewport $Width $gateLine $tableView
+        $gateLine.Layout=$layout;$gateLine.Height=$graphics.Metrics($layout).Height
+        $inline=$gateLine.Inline
+        $tableRow=$gateLine.TableRow
+        $divider=$gateLine.TableDivider
+        $renderTable=$null -ne $tableRow
+        if($renderTable -and (!$tableView -or $line -gt $tableView.LastLine)){$tableView=Get-TableView $line $tableRow}
         if(!$Viewport.Wrap){
             $textWidth=$graphics.Metrics($layout).TrailingWidth
             $Viewport.MaxScrollX=[Math]::Max($Viewport.MaxScrollX,$textWidth-$available+2)
         }
-        $gateLine.Inline=$inline
-        $gateLine.TableRow=$tableRow;$gateLine.TableDivider=$divider
         $gate.Add($gateLine)
         # This line's share of the selection, plus a sliver for its line break when the selection runs past it.
         $from=[Math]::Max($selStart,$start);$to=[Math]::Min($selEnd,$end)
@@ -21049,22 +21056,47 @@ function Key-Input([CodepadWindowEvent]$Event){
         39{if($ctrl -or (!$shift -and $tab.View.Anchor -ne $tab.View.Focus) -or !(Move-InlineCaret $tab $false $shift)){$model.Move('right',$shift,$ctrl)}}
         36{if(!$ctrl -and $tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal)){$model.SmartHome($shift)}else{$model.Move('home',$shift,$ctrl)}};35{$model.Move('end',$shift,$ctrl)}
         {$_ -in @(38,40,33,34)}{
-            # Up and Down move a wrapped row within the line, then into the neighbouring line; Page Up and Down move
-            # the caret and the gate by the gate's height in lines. Each lays out only the lines it touches.
-            $tab=$model.Active();$lineCount=$tab.Document.LineCount()
-            $line=Get-LineIndex $tab.View.Focus;$layout=Get-LineLayout (Get-LineText $line)
-            $caret=$graphics.Caret($layout,[uint32]($tab.View.Focus-$tab.Document.LineStart($line)),$false);$position=$tab.View.Focus
-            if($key -in @(33,34)){
-                $step=[Math]::Max(1,$(if($null -ne $ui.GateLines){$ui.GateLines.Count}else{1})-1);if($key -eq 33){$step=-$step}
-                $target=[Math]::Clamp($line+$step,0,$lineCount-1);$tab.View.ScrollY=[Math]::Clamp($tab.View.ScrollY+$step,0,$lineCount-1)
-                $hit=$graphics.HitText((Get-LineLayout (Get-LineText $target)),$caret.X,1);$position=$tab.Document.LineStart($target)+$hit.Position
-            }else{
-                $rowY=$caret.Y+$caret.Height/2+$(if($key -eq 38){-$caret.Height}else{$caret.Height})
-                if($rowY -ge 0 -and $rowY -lt $graphics.Metrics($layout).Height){$hit=$graphics.HitText($layout,$caret.X,$rowY);$position=$tab.Document.LineStart($line)+$hit.Position}
-                elseif($key -eq 38 -and $line -gt 0){$above=Get-LineLayout (Get-LineText ($line-1));$hit=$graphics.HitText($above,$caret.X,($graphics.Metrics($above).Height-1));$position=$tab.Document.LineStart($line-1)+$hit.Position}
-                elseif($key -eq 40 -and $line+1 -lt $lineCount){$hit=$graphics.HitText((Get-LineLayout (Get-LineText ($line+1))),$caret.X,1);$position=$tab.Document.LineStart($line+1)+$hit.Position}
+            $view=$tab.View
+            $revision=$tab.Document.Revision
+            $line=Get-LineIndex $view.Focus
+            $lines=$tab.Document.LineCount()
+            $formatted=$tab.Document.Markdown -and $view.Formatted
+            $navigationLine=[CodepadGateLine]::new()
+            $navigationLine.Line=$line
+            $layout=Get-EditorGeometryLayout (Get-LineText $line) $formatted $view -Projection $navigationLine
+            $offset=$view.Focus-$tab.Document.LineStart($line)
+            if($navigationLine.Inline){$offset=$navigationLine.Inline.VisibleAtSource[$offset]}
+            $caret=$graphics.Caret($layout,[uint32]$offset,$false)
+            if($view.VerticalPosition -ne $view.Focus -or $view.VerticalRevision -ne $revision){$view.VerticalX=$caret.X}
+            $goal=$view.VerticalX
+            $distance=[double]$caret.Height
+            if($key -in @(33,34) -and $null -ne $view.Rect){$distance=[Math]::Max($distance,$view.Rect[3]-28.0-$distance)}
+            $y=$caret.Y+$caret.Height/2.0
+            if($key -eq 38 -or $key -eq 33){$y-=$distance}else{$y+=$distance}
+            $height=$graphics.Metrics($layout).Height
+            while($y -lt 0 -and $line -gt 0){
+                $line--
+                $navigationLine.Line=$line
+                $layout=Get-EditorGeometryLayout (Get-LineText $line) $formatted $view -Projection $navigationLine
+                $height=$graphics.Metrics($layout).Height
+                $y+=$height
             }
-            $model.Select($(if($shift){$tab.View.Anchor}else{$position}),$position)
+            while($y -ge $height -and $line+1 -lt $lines){
+                $y-=$height
+                $line++
+                $navigationLine.Line=$line
+                $layout=Get-EditorGeometryLayout (Get-LineText $line) $formatted $view -Projection $navigationLine
+                $height=$graphics.Metrics($layout).Height
+            }
+            $hit=$graphics.HitText($layout,$goal,[Math]::Clamp($y,0.0,[Math]::Max(0.0,$height-0.5)))
+            $start=$tab.Document.LineStart($line)
+            $offset=[Math]::Clamp($hit.Position,0,($tab.Document.LineEnd($line,$lines)-$start))
+            if($navigationLine.Inline){$offset=$navigationLine.Inline.SourceAtVisible[[Math]::Clamp($hit.Position,0,$navigationLine.Inline.Text.Length)]}
+            $position=$start+$offset
+            $model.Select($(if($shift){$view.Anchor}else{$position}),$position)
+            $view.VerticalX=$goal
+            $view.VerticalRevision=$revision
+            $view.VerticalPosition=$position
         }
     }
     # Only a key that edits or moves the caret brings the caret into view; Shift, Ctrl, Alt and the like only repaint.
