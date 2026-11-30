@@ -15350,9 +15350,11 @@ if ($VerifyNativeFeatures) {
         $replayChecks.Add([pscustomobject]@{Property='Table picker inserts selected dimensions';Expected='3 columns × 2 rows';Observed=$tableText;Verdict=if($tableText -ceq $expectedTable){'TRUE'}else{'FALSE'}})
         Click-Replay 'btn-settings-toggle'
         $copyModeBefore=(Read-Replay).Settings.copyAsFile
+        Click-Replay 'settings-category-editor'
         Click-Replay 'toggle-setting-copyAsFile'
         $copyModeAfter=(Read-Replay).Settings.copyAsFile
         $replayChecks.Add([pscustomobject]@{Property='Whole-document file mode rocker';Expected=!$copyModeBefore;Observed=$copyModeAfter;Verdict=if($copyModeAfter -ne $copyModeBefore){'TRUE'}else{'FALSE'}})
+        Click-Replay 'settings-category-appearance'
         Click-Replay 'setting-background-opacity' '' 0.54
         $opacity=(Read-Replay).Settings.backgroundOpacity
         $replayChecks.Add([pscustomobject]@{Property='Background opacity slider';Expected=54;Observed=$opacity;Verdict=if($opacity -eq 54){'TRUE'}else{'FALSE'}})
@@ -15376,8 +15378,11 @@ if ($VerifyNativeFeatures) {
         $swatches=@($grid.Nodes | Where-Object {$_.Id -match '^(palette-[0-9]+|color-(foreground|tabs|cursor|selectionBackground|topLeft|topRight|bottomLeft|bottomRight|chrome))$'})
         $scale=$grid.Dpi/96.0
         $sizes=@($swatches | ForEach-Object {"$([Math]::Round($_.Rect[2]*$scale))x$([Math]::Round($_.Rect[3]*$scale))"} | Sort-Object -Unique)
-        $replayChecks.Add([pscustomobject]@{Property='Color swatches share physical dimensions';Expected='9 equally sized surface swatches';Observed="$($swatches.Count) swatches, $($sizes -join ', ')";Verdict=if($swatches.Count -eq 9 -and $sizes.Count -eq 1){'TRUE'}else{'FALSE'}})
+        $replayChecks.Add([pscustomobject]@{Property='Color swatches share physical dimensions';Expected='5 equally sized surface swatches';Observed="$($swatches.Count) swatches, $($sizes -join ', ')";Verdict=if($swatches.Count -eq 5 -and $sizes.Count -eq 1){'TRUE'}else{'FALSE'}})
+        Click-Replay 'settings-category-colors'
+        Capture-Replay 'terminal-colors'
         Choose-ReplayColor 'topLeft' '#1C1B22';Choose-ReplayColor 'topRight' '#3A294D';Choose-ReplayColor 'bottomLeft' '#283647';Choose-ReplayColor 'bottomRight' '#402039'
+        Click-Replay 'settings-category-appearance'
         Click-Replay 'setting-background-opacity' '' 1.0
         $null=$send.DynamicInvoke([object[]]@($replayHandle,[uint32]0x100,[IntPtr]35,[IntPtr]::Zero))
         for($j=0;$j -lt 30;$j++){Start-Sleep -Milliseconds 30;if((Read-Replay).Settings.backgroundOpacity -eq 100){break}}
@@ -16949,7 +16954,7 @@ if(!$NoSession){
 [string]$configPath=[IO.Path]::Join($PSScriptRoot,'config.ini')
 [string]$userConfigPath=[IO.Path]::Join($store,'config.ini')
 [string]$configReadPath=$configPath
-if([IO.File]::Exists($userConfigPath) -and (![IO.File]::Exists($configPath) -or [IO.File]::GetLastWriteTimeUtc($userConfigPath) -gt [IO.File]::GetLastWriteTimeUtc($configPath))){
+if([IO.File]::Exists($userConfigPath)){
     $configReadPath=$userConfigPath
 }
 $sessionPath=[IO.Path]::Join($store,'session.bin')
@@ -18232,7 +18237,7 @@ class CodepadUi {
     [Collections.Generic.HashSet[string]]$Expanded
     [double]$SettingsScroll
     [string]$SettingsDomain
-    [double]$SettingsReturnScroll
+    [string]$SettingsColorDomain
     [CodepadModal]$Modal
     [CodepadDropdown]$Dropdown
     [bool]$Drag
@@ -18636,9 +18641,7 @@ function Persist {
     # Each file is written beside its destination and moved over it, so a reader never sees half a file.
     $null=[IO.Directory]::CreateDirectory($store)
     try{
-        try{Write-CodepadConfig $configPath}
-        catch [UnauthorizedAccessException]{Write-CodepadConfig $userConfigPath}
-        catch [IO.IOException]{Write-CodepadConfig $userConfigPath}
+        Write-CodepadConfig $userConfigPath
         $ui.PersistError=''
     }catch{$ui.PersistError='Settings could not be saved: '+$_.Exception.Message;$ui.Dirty=$true}
     $temporary=$sessionPath+'.tmp'
@@ -18986,19 +18989,17 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::ToggleStatusBar){$settings.showStatusBar=-not $settings.showStatusBar}
         ([FluentAction]::ToggleWordWrap){$model.ToggleWrap()}
         ([FluentAction]::LineEnding){$tab.Document.LineEnding=if($tab.Document.LineEnding -eq 'Unix (LF)'){'Windows (CRLF)'}else{'Unix (LF)'};$tab.Document.RefreshModified()}
-        ([FluentAction]::OpenSettings){$ui.Settings=$true;$ui.SettingsDomain='';$ui.Menu='';$ui.Focus='settings'}
-        ([FluentAction]::OpenFontSettings){$ui.Settings=$true;$ui.SettingsDomain='';$null=$ui.Expanded.Add('card-font-setting');$ui.SettingsScroll=0;$ui.Focus='settings'}
-        ([FluentAction]::Back){
-            if($ui.SettingsDomain){$ui.SettingsDomain='';$ui.SettingsScroll=$ui.SettingsReturnScroll}
-            else{$ui.Settings=$false;$ui.Focus='editor-area'}
-            $ui.Dropdown=$null
-        }
+        ([FluentAction]::OpenSettings){$ui.Settings=$true;$ui.SettingsDomain='';$ui.SettingsScroll=0;$ui.Menu='';$ui.Focus='settings'}
+        ([FluentAction]::OpenFontSettings){$ui.Settings=$true;$ui.SettingsDomain='editor';$null=$ui.Expanded.Add('card-font-setting');$ui.SettingsScroll=0;$ui.Focus='settings'}
+        ([FluentAction]::Back){$ui.Settings=$false;$ui.Dropdown=$null;$ui.Focus='editor-area'}
         ([FluentAction]::Accordion){
             $group=[string]$Data
-            if($group.StartsWith('domain-')){
-                if(!$ui.SettingsDomain){$ui.SettingsReturnScroll=$ui.SettingsScroll}
-                $section=$group.Substring(7)
-                $ui.SettingsDomain=if($section -eq 'appearance'){''}else{$section}
+            if($group.StartsWith('category-')){
+                $ui.SettingsDomain=$group.Substring(9)
+                $ui.SettingsScroll=0
+                $ui.Dropdown=$null
+            }elseif($group.StartsWith('palette-')){
+                $ui.SettingsColorDomain=$group.Substring(8)
                 $ui.SettingsScroll=0
                 $ui.Dropdown=$null
             }elseif(!$ui.Expanded.Remove($group)){$null=$ui.Expanded.Add($group)}
@@ -19019,7 +19020,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::DiscardWindow){$ui.Running=$false}
         ([FluentAction]::SaveCloseWindow){$success=$true;foreach($document in $state.Tabs){if($document.Document.Dirty -and -not(Save-Document $document)){$success=$false;break}};if($success){$ui.Running=$false}}
         ([FluentAction]::Dismiss){$ui.Focus='editor-area'}
-        ([FluentAction]::ToggleMarkdownPreview){Open-Modal ('Markdown Preview: '+$tab.Document.Title) '' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true});$ui.Modal.Markdown=$tab.Content()}
+        ([FluentAction]::ToggleMarkdownPreview){if($tab.Document.Markdown){Command ([FluentAction]::ToggleMarkdownSource)}}
         ([FluentAction]::ToggleMarkdownSource){
             $tab.View.Formatted=-not $tab.View.Formatted
             if($tab.View.Formatted){$tab.Document.Markdown=$true}
@@ -20073,8 +20074,12 @@ function Paint-WorkspaceRibbon([CodepadTab]$Tab,[double]$Left){
 
 function Paint-Chrome {
     $w=$ui.Width;$tab=$model.Active()
-    $titleColor=Color 'bg-window'
-    $ribbonColor=Color 'bg-editor'
+    $titleColor=Color 'bg-titlebar'
+    $ribbonColor=Color 'bg-menubar'
+    if($ui.Focused -and !$settings.gradientEnabled){
+        if($ui.Theme -eq 'light'){$titleColor='#d9e8fa';$ribbonColor='#e7f0fc'}
+        else{$titleColor='#101d34';$ribbonColor='#23334d'}
+    }
     $customChrome=$settings.colors['chrome']
     $opaqueChrome=!$ui.BackdropActive -or $settings.backgroundOpacity -eq 100
     if($customChrome){$titleColor=$customChrome;$ribbonColor=$customChrome}
@@ -20445,7 +20450,7 @@ function Paint-Menus {
             $recentRow.Rows=$recentList.ToArray()
             [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit},@{Separator=$true},@{Text='Print preview';Action=[FluentAction]::Print;Shortcut='Ctrl+P'})}
         'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.View.Anchor -eq $currentTab.View.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
-        'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='Split view';Action=[FluentAction]::ToggleSplit;Shortcut='Ctrl+\';Checked=$null -ne $model.Active().OtherView},@{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$model.Active().View.Minimap},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Markdown';Action=[FluentAction]::Submenu;Data='markdown';Submenu='markdown';Rows=@(@{Text='Preview Markdown';Action=[FluentAction]::ToggleMarkdownPreview})})}
+        'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='Split view';Action=[FluentAction]::ToggleSplit;Shortcut='Ctrl+\';Checked=$null -ne $model.Active().OtherView},@{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$model.Active().View.Minimap},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Formatted Markdown';Action=[FluentAction]::ToggleMarkdownPreview;Checked=$model.Active().View.Formatted;Disabled=!$model.Active().Document.Markdown})}
         'headings'{[CodepadMenuRow[]]@(
             @{Text='Title';Shortcut='H1';FontSize=24;Action=[FluentAction]::FormatHeading;Data='# '},
             @{Text='Subtitle';Shortcut='H2';FontSize=21;Action=[FluentAction]::FormatHeading;Data='## '},
@@ -20528,13 +20533,18 @@ function Paint-ColorSwatch([string]$Id,[double]$X,[double]$Y,[string]$Fill,[Flue
     $graphics.Stroke(($left+$border/2),($top+$border/2),($size-$border),($size-$border),(Color 'border-control'),4,$border)
 }
 function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='appearance'){
+    [string[]]$corners=@('topLeft','topRight','bottomLeft','bottomRight')
+    [string[]]$cornerLabels=@('Top left','Top right','Bottom left','Bottom right')
+    [string[]]$gradient=@($settings.colors.topLeft,$settings.colors.topRight,$settings.colors.bottomLeft,$settings.colors.bottomRight)
+    $gradientAlpha=[single]($settings.gradientStrength/100.0)
     if($Domain -eq 'terminal'){
         $schemePreview=[CodepadColorScheme]::ResolveTerminal($settings.terminalScheme,$settings.ansiColors)
         Label 'Scheme' $X ($Y+7) 70 (Color 'text-primary') 14
         Select-Control 'setting-terminalScheme' 'terminalScheme' ([CodepadColorScheme]::TerminalOptions()) ($X+80) $Y ([Math]::Min(320.0,$W-80))
         $previewTop=$Y+48
         $previewWidth=[Math]::Min(354.0,$W)
-        $graphics.Fill($X,$previewTop,$previewWidth,198,$schemePreview.Background,5)
+        $graphics.Fill($X,$previewTop,$previewWidth,198,(Alpha-Color $schemePreview.Background (Get-BackgroundAlpha)),0)
+        if($settings.gradientEnabled){$graphics.FourCorner($X,$previewTop,$previewWidth,198,$gradient,$gradientAlpha)}
         $graphics.Stroke($X,$previewTop,$previewWidth,198,(Color 'border-control'),5,1)
         Label 'Foreground' ($X+12) ($previewTop+9) 110 $schemePreview.Foreground 14 'Consolas'
         $graphics.Fill(($X+119),($previewTop+10),3,16,$schemePreview.CursorColor,0)
@@ -20549,7 +20559,7 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
 
         $cardY=$previewTop+214
         $editable=$settings.terminalScheme -eq 'custom'
-        $cardHeight=if($W -lt 470){478.0}else{316.0}
+        $cardHeight=if($W -lt 470){603.0}else{316.0}
         $graphics.Fill($X,$cardY,$W,$cardHeight,(Surface-Color 'bg-control'),7)
         $graphics.Stroke($X,$cardY,$W,$cardHeight,(Color 'border-subtle'),7,1)
         Label 'Colors' ($X+18) ($cardY+12) ($W-36) (Color 'text-primary') 15 'Segoe UI' 600
@@ -20577,6 +20587,11 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
             Label $roleLabels[$roleIndex] $roleX ($rowY+6) 155 (Color 'text-primary') 13
             $graphics.Fill(($roleX+172),$rowY,32,32,$roleFills[$roleIndex],4)
             $graphics.Stroke(($roleX+172),$rowY,32,32,(Color 'border-control'),4,1)
+        }
+        for($cornerIndex=0;$cornerIndex -lt 4;$cornerIndex++){
+            $rowY=$roleY+33*($cornerIndex+4)
+            Label $cornerLabels[$cornerIndex] $roleX ($rowY+6) 155 (Color 'text-primary') 13
+            Paint-ColorSwatch ('color-'+$corners[$cornerIndex]) ($roleX+172) $rowY (Role-Color $corners[$cornerIndex]) ([FluentAction]::EditColor) $corners[$cornerIndex]
         }
         if(!$editable){
             Button 'terminal-copy-palette' $X ($cardY+$cardHeight+12) 164 32 ([FluentAction]::EditAnsi) 'Copy ANSI to custom' '' 'terminal-copy' $false $true
@@ -20606,25 +20621,48 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
         $sampleLayout=$graphics.Layout($sample,'Consolas',16,($W-76),$true,400,$false,0)
         try{
             foreach($sampleSpan in $sampleSpans){$graphics.SetLayoutColor($sampleLayout,[uint]$sampleSpan.Start,[uint]$sampleSpan.Length,$activePalette[$sampleSpan.Palette])}
-            $graphics.Fill(($X+24),($Y+47),($W-48),47,(Color 'bg-editor'),5)
+            $graphics.Fill(($X+24),($Y+47),($W-48),47,(Alpha-Color (Color 'bg-editor') (Get-BackgroundAlpha)),0)
+            if($settings.gradientEnabled){$graphics.FourCorner(($X+24),($Y+47),($W-48),47,$gradient,$gradientAlpha)}
             $graphics.DrawLayout($sampleLayout,($X+38),($Y+60),(Role-Color 'foreground'))
         }finally{$graphics.ReleaseLayout($sampleLayout)}
+        $syntaxCardY=$Y+104
+        $syntaxCardHeight=if($W -lt 470){544.0}else{312.0}
+        $graphics.Fill($X,$syntaxCardY,$W,$syntaxCardHeight,(Surface-Color 'bg-control'),7)
         [string[]]$classes=@('Comments','Directives','Strings','Numbers','Variables and entities','Keywords and tags','Types and attributes')
         for($i=0;$i -lt $classes.Length;$i++){
-            $rowY=$Y+104+$i*38
-            Label $classes[$i] ($X+24) ($rowY+8) ($W-100) (Color 'text-primary') 14
-            Paint-ColorSwatch ('syntax-slot-'+$i) ($X+$W-56) $rowY $activePalette[8+$i] ([FluentAction]::EditAnsi) ('syntax-'+($i+8))
+            $rowY=$syntaxCardY+16+$i*33
+            Label $classes[$i] ($X+18) ($rowY+6) 165 (Color 'text-primary') 13
+            Paint-ColorSwatch ('syntax-slot-'+$i) ($X+178) $rowY $activePalette[8+$i] ([FluentAction]::EditAnsi) ('syntax-'+($i+8))
+        }
+        $surfaceX=$X+240
+        $surfaceY=$syntaxCardY+16
+        if($W -lt 470){$surfaceX=$X+18;$surfaceY+=231}
+        [string[]]$syntaxRoles=@('foreground','background','cursor','selectionBackground')
+        [string[]]$syntaxLabels=@('Foreground','Background','Cursor color','Selection background')
+        for($surfaceIndex=0;$surfaceIndex -lt 8;$surfaceIndex++){
+            $rowY=$surfaceY+33*$surfaceIndex
+            if($surfaceIndex -lt 4){
+                $surfaceRole=$syntaxRoles[$surfaceIndex]
+                Label $syntaxLabels[$surfaceIndex] $surfaceX ($rowY+6) 155 (Color 'text-primary') 13
+                if($surfaceRole -eq 'background'){
+                    $graphics.Fill(($surfaceX+162),$rowY,32,32,(Color 'bg-editor'),4)
+                }else{Paint-ColorSwatch ('color-'+$surfaceRole) ($surfaceX+162) $rowY (Role-Color $surfaceRole) ([FluentAction]::EditColor) $surfaceRole}
+            }else{
+                $cornerIndex=$surfaceIndex-4
+                Label $cornerLabels[$cornerIndex] $surfaceX ($rowY+6) 155 (Color 'text-primary') 13
+                Paint-ColorSwatch ('color-'+$corners[$cornerIndex]) ($surfaceX+162) $rowY (Role-Color $corners[$cornerIndex]) ([FluentAction]::EditColor) $corners[$cornerIndex]
+            }
         }
         return
     }
 
-    [string[][]]$roles=@(@('foreground','Foreground'),@('tabs','Tabs'),@('cursor','Cursor color'),@('selectionBackground','Selection background'),@('topLeft','Top left'),@('topRight','Top right'),@('bottomLeft','Bottom left'),@('bottomRight','Bottom right'),@('chrome','Title bar and toolbar'))
+    [string[][]]$roles=@(@('foreground','Foreground'),@('tabs','Tabs'),@('cursor','Cursor color'),@('selectionBackground','Selection background'),@('chrome','Title bar and toolbar'))
     for($i=0;$i -lt $roles.Length;$i++){
         $rowY=$Y+$i*40
         Label $roles[$i][1] ($X+24) ($rowY+8) ($W-100) (Color 'text-primary') 14
         Paint-ColorSwatch ('color-'+$roles[$i][0]) ($X+$W-56) $rowY (Role-Color $roles[$i][0]) ([FluentAction]::EditColor) $roles[$i][0]
     }
-    Button 'reset-colors' ($X+24) ($Y+370) 130 32 ([FluentAction]::ResetColors) 'Reset colors' '' $null $false $true
+    Button 'reset-colors' ($X+24) ($Y+210) 130 32 ([FluentAction]::ResetColors) 'Reset colors' '' $null $false $true
 }
 
 function Paint-Settings {
@@ -20640,29 +20678,45 @@ function Paint-Settings {
     Button 'settings-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 12
     Button 'settings-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 12
     Button 'settings-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 12
-    $col=[Math]::Min(650,$w-118);$left=($w-$col)/2;$right=$left
-    $y=74-$ui.SettingsScroll
-    $graphics.Clip(0,40,($w-12),($h-40));$ui.HitClip=@(0,40,($w-12),($h-40))
-    if($ui.SettingsDomain){
-        $heading=if($ui.SettingsDomain -eq 'syntax'){'Syntax highlighting'}else{'Terminal color schemes'}
-        Label 'Settings' $left $y 70 (Color 'text-link') 16
-        Node 'settings-breadcrumb' $left ($y-5) 70 32 ([FluentAction]::Back)
-        Icon 'chevronRight' ($left+67) ($y+5) 11 (Color 'text-secondary')
-        Label $heading ($left+86) ($y-4) ($col-86) (Color 'text-primary') 22 'Segoe UI' 600
-        $y+=48
-        if($ui.SettingsDomain -eq 'syntax'){
-            $graphics.Fill($left,$y,$col,421,(Surface-Color 'bg-control'),7)
-            Paint-ColorControls $left ($y+18) $col 'syntax'
-            $y+=421
-        }else{
-            Paint-ColorControls $left $y $col 'terminal'
-            $y+=630
-            if($col -lt 470){$y+=162}
-        }
+    $rail=if($w -ge 690){176.0}else{52.0}
+    $category=$ui.SettingsDomain
+    if(!$category){$category='appearance'}
+    $graphics.Fill(0,40,$rail,($h-40),(Surface-Color 'bg-card' 0.8),0)
+    Node 'settings-navigation' 0 40 $rail ($h-40) ([FluentAction]::None) $null 'default'
+    $graphics.Fill(($rail-1),40,1,($h-40),(Color 'border-subtle'),0)
+    [string[][]]$categories=@(
+        @('startup','Startup','openFiles'),@('appearance','Appearance','theme'),@('colors','Color schemes','formatting'),
+        @('editor','Editor','font'),@('about','About','app')
+    )
+    $navY=54.0
+    foreach($nav in $categories){
+        $selected=$category -eq $nav[0]
+        $navId='settings-category-'+$nav[0]
+        Node $navId 4 $navY ($rail-8) 42 ([FluentAction]::Accordion) ('category-'+$nav[0])
+        if($selected -or $ui.Hover -eq $navId){$graphics.Fill(4,$navY,($rail-8),42,(Color 'bg-control-hover'),5)}
+        if($selected){$graphics.Fill(5,($navY+11),3,20,(Color 'accent-color'),1)}
+        Icon $nav[2] 17 ($navY+12) 18
+        if($rail -gt 60){Label $nav[1] 47 ($navY+12) ($rail-53) (Color 'text-primary') 14}
+        $navY+=46
+    }
+
+    $left=$rail+20
+    $col=[Math]::Min(920.0,$w-$left-28)
+    $y=65-$ui.SettingsScroll
+    $graphics.Clip($rail,40,($w-$rail-12),($h-40))
+    $ui.HitClip=@($rail,40,($w-$rail-12),($h-40))
+    $heading=switch($category){'startup'{'Startup'};'colors'{'Color schemes'};'editor'{'Editor'};'about'{'About'};default{'Appearance'}}
+    Label $heading $left $y $col (Color 'text-primary') 26 'Segoe UI' 600
+    $y+=50
+    if($category -eq 'colors'){
+        $paletteDomain=if($ui.SettingsColorDomain -eq 'syntax'){'syntax'}else{'terminal'}
+        Button 'settings-palette-terminal' $left $y 94 32 ([FluentAction]::Accordion) 'Terminal' '' 'palette-terminal' ($paletteDomain -eq 'terminal') $true
+        Button 'settings-palette-syntax' ($left+100) $y 151 32 ([FluentAction]::Accordion) 'Syntax highlighting' '' 'palette-syntax' ($paletteDomain -eq 'syntax') $true
+        $y+=46
+        Paint-ColorControls $left $y $col $paletteDomain
+        if($paletteDomain -eq 'syntax'){$y+=416;if($col -lt 470){$y+=232}}
+        else{$y+=630;if($col -lt 470){$y+=290}}
     }else{
-    Label 'Settings' $left $y $col (Color 'text-primary') 28 'Segoe UI' 600
-    $y+=91
-    Label 'Appearance' $left $y $col (Color 'text-primary') 14 'Segoe UI' 600;$y+=24
     [CodepadSettingCard[]]$cards=@(
         @{Title='App theme';Subtitle='Select which app theme to display';Icon='theme';Key='theme';Select=@(@{Text='Dark';Value='dark'},@{Text='Light';Value='light'},@{Text='Use system setting';Value='system'});SelectWidth=170}
         # MansfieldPlumbing additions: native DWM material, geometry and whole-document clipboard.
@@ -20674,8 +20728,6 @@ function Paint-Settings {
         @{Title='Surface colors';Icon='theme';Accordion='card-colors-setting'}
         @{Title='Corners';Subtitle='Choose curved or straight window and control corners';Icon='tabsApp';Key='cornerStyle';Select=@(@{Text='Curved';Value='curved'},@{Text='Straight';Value='straight'});SelectWidth=170}
         @{Title='Window icon';Subtitle='Click the top-left icon to cycle system icons';Icon='app';Button=[FluentAction]::ResetIcon;ButtonText='Reset icon'}
-        @{Title='Syntax highlighting';Icon='formatting';Accordion='domain-syntax'}
-        @{Title='Terminal color schemes';Icon='theme';Accordion='domain-terminal'}
         @{Section='Copy'}
         @{Title='Copy document as .txt file';Subtitle='Off copies text. Both modes use the whole active document.';Icon='openFiles';Key='copyAsFile';Toggle=$true}
         @{Section='Text Formatting'}
@@ -20692,11 +20744,17 @@ function Paint-Settings {
         @{Title='When Codepad starts';Icon='tabsApp';Accordion='card-startup-setting'}
         @{Title='Recent Files';Icon='recentFiles';Key='recentFilesEnabled';Toggle=$true}
     )
+    $cardCategory='appearance'
     foreach($card in $cards){
-        if($card.Section){$y+=24;Label $card.Section $left $y $col (Color 'text-primary') 14 'Segoe UI' 600;$y+=28;continue}
+        if($card.Section){
+            $cardCategory=if($card.Section -eq 'Opening Codepad'){'startup'}else{'editor'}
+            if($cardCategory -eq $category -and $card.Section -ne 'Opening Codepad'){$y+=10;Label $card.Section $left $y $col (Color 'text-secondary') 14;$y+=27}
+            continue
+        }
+        if($cardCategory -ne $category){continue}
         $height=if($card.Slider){96.0}elseif($card.Subtitle){68.0}else{49.6}
         $expanded=$card.Accordion -and $ui.Expanded.Contains([string]$card.Accordion)
-        if($card.Accordion){$height=51.6;if($expanded){$height=switch($card.Accordion){'card-font-setting'{296.125};'card-colors-setting'{478};default{147.6}}}}
+        if($card.Accordion){$height=51.6;if($expanded){$height=switch($card.Accordion){'card-font-setting'{296.125};'card-colors-setting'{320};default{147.6}}}}
         $graphics.Fill($left,$y,$col,$height,(Surface-Color 'bg-card' 0.12),8);$graphics.Stroke($left,$y,$col,$height,(Color 'border-subtle'),8,0.8)
         $headerHeight=if($card.Subtitle){68}else{51.6};Icon $card.Icon ($left+17) ($y+($headerHeight-18)/2) 18
         Label $card.Title ($left+52) ($y+$(if($card.Subtitle){14}else{16})) ($col-230) (Color 'text-primary') 14
@@ -20758,6 +20816,7 @@ function Paint-Settings {
         $y+=$height+4
     }
     $y+=28
+    if($category -eq 'about'){
     Label 'About this app' $left $y $col (Color 'text-primary') 15 'Segoe UI' 600
     Label 'Codepad' $left ($y+28) $col (Color 'text-primary') 14
     Label '© 2026 Scott Mansfield' $left ($y+49) $col (Color 'text-secondary') 13
@@ -20773,6 +20832,7 @@ function Paint-Settings {
     $y+=39
     Button 'about-help' $left $y 136 34 ([FluentAction]::Link) 'Get help' '' 'https://github.com/MansfieldPlumbing/Codepad/issues' $false $true
     $y+=50
+    }
     }
     if($ui.AppearanceError){Label $ui.AppearanceError $left $y $col '#e57a88' 12;$y+=40}
     if($ui.PersistError){Label $ui.PersistError $left $y $col '#e57a88' 12;$y+=40}
