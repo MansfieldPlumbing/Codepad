@@ -50,6 +50,22 @@ You can also start that executable directly:
 When you customize the icon, Codepad maintains **Codepad (custom icon).lnk** in its per-user data directory.
 The shortcut follows the icon selected in the title bar and can be pinned separately.
 
+### Print preview
+
+Open **File → Print preview** or press **Ctrl+P**. The preview has controls for
+portrait or landscape orientation, uniform margins, the document or selection,
+and page navigation. Page Up and Page Down also navigate. Use **Print** in
+the preview to open Windows printer selection and page ranges.
+
+The preview paginates on Letter paper in paper-space units. Printer output
+uses those same rows and page boundaries, fitted to the selected paper without
+rewrapping. Match the orientation in Printer Preferences. If the layout
+exceeds the printer's printable area, increase the margins or choose paper
+with a larger printable area.
+
+Multipage printer and Microsoft Print to PDF output remain release
+qualification gates.
+
 ## Edit through a PSC projection
 
 `Codepad.ps1` is the canonical source. PSC projects its declarations into disposable
