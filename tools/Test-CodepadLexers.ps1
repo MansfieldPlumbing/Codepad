@@ -10,7 +10,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Resolve-Path -LiteralPath $Source).Path, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors.Message -join [Environment]::NewLine) }
 $types = @('CodepadSourceSpan','CodepadLexerWord','CodepadLexerWords','CodepadDelimitedGrammar','CodepadDelimitedLexer',
-    'CodepadCLexer','CodepadJsonLexer','CodepadPowerShellLexer','CodepadLexerKind','CodepadLexerProvider')
+    'CodepadCLexer','CodepadJsonLexer','CodepadPowerShellLexer','CodepadLexerKind','CodepadLanguage','CodepadLexerProvider')
 $declarations = $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.TypeDefinitionAst] -and $node.Name -in $types

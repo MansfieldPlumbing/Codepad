@@ -140,6 +140,7 @@ class CodepadProfile {
 }
 
 class CodepadViewport {
+    [string]$LanguageId
     [int]$Anchor
     [int]$Focus
     [double]$VerticalX
@@ -196,6 +197,7 @@ class CodepadViewport {
         $view.RightToLeft=$this.RightToLeft
         $view.ShowControls=$this.ShowControls
         $view.Minimap=$this.Minimap
+        $view.LanguageId=$this.LanguageId
         return $view
     }
 }
@@ -896,7 +898,7 @@ class CodepadModel {
         $tab = $this.NewTab([IO.Path]::GetFileName($Path), $text, [IO.Path]::GetFullPath($Path), $Path.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
         $tab.Document.Bom = $offset -ne 0
         $tab.Document.Encoding = $name
-        if($null -ne [CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($Path))){
+        if($null -ne [CodepadLexerProvider]::ForPath($Path)){
             $profileId='code-dark'
             if($null -ne $this.modelState.Settings){
                 $theme=$this.modelState.Settings.theme
@@ -919,7 +921,7 @@ class CodepadModel {
     # written as BinaryWriter writes strings (UTF-8, length first); a string that may be $null is preceded by whether
     # it is present. Without tabs, only the header is written.
     [void] WriteSession([IO.BinaryWriter]$Writer, [bool]$WithTabs) {
-        $Writer.Write([int]3)
+        $Writer.Write([int]4)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($this.modelState.ActiveId)
         if(!$WithTabs){$Writer.Write([int]0);return}
@@ -942,7 +944,7 @@ class CodepadModel {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw 'The tab is no longer open.' }
         if($tab.Document.Views.Count -ne 1){throw 'The document has another open view.'}
-        $Writer.Write([int]3)
+        $Writer.Write([int]4)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($Id)
         $Writer.Write([int]1)
@@ -964,6 +966,7 @@ class CodepadModel {
         if($null -ne $Tab.View.ZoomOverride){$Writer.Write([int]$Tab.View.ZoomOverride)}
         $Writer.Write($null -ne $Tab.View.WrapOverride)
         if($null -ne $Tab.View.WrapOverride){$Writer.Write([bool]$Tab.View.WrapOverride)}
+        $Writer.Write([string]$Tab.View.LanguageId)
     }
 
     hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[CodepadTab]$Tab) {
@@ -1012,7 +1015,7 @@ class CodepadModel {
 
     hidden [void] DecodeSession([IO.BinaryReader]$Reader) {
         $version=$Reader.ReadInt32()
-        if($version -lt 1 -or $version -gt 3){throw 'Invalid session document'}
+        if($version -lt 1 -or $version -gt 4){throw 'Invalid session document'}
         $nextId=$Reader.ReadInt32()
         $activeId=$Reader.ReadInt32()
         $count=$Reader.ReadInt32()
@@ -1069,6 +1072,7 @@ class CodepadModel {
                     if($Reader.ReadBoolean()){$tab.View.ZoomOverride=[Math]::Clamp($Reader.ReadInt32(),20,500)}
                     if($Reader.ReadBoolean()){$tab.View.WrapOverride=$Reader.ReadBoolean()}
                 }
+                if($version -ge 4){$tab.View.LanguageId=$Reader.ReadString()}
                 $this.ResolveProfile($tab,$profileId)
             }
         }
@@ -1328,6 +1332,21 @@ try{
     for($line=0;$line -lt $incremental.LineCount();$line++){
         Assert ($incremental.LexicalCache.Entry($incremental,$c,0,$line) -eq $full.Entry($incremental,$c,0,$line)) 'Incremental entry state differs from a full rescan.'
     }
+    $catalogIds=[Collections.Generic.HashSet[string]]::new()
+    foreach($language in [CodepadLexerProvider]::Languages()){
+        Assert ($catalogIds.Add($language.Id)) 'Duplicate language identity.'
+        $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+        $null=$language.Provider.Scan($language.Preview,0,$spans)
+        Assert ($spans.Count -gt 0) ('Uncolored preview for '+$language.Id)
+        foreach($extension in $language.Extensions){
+            Assert ([object]::ReferenceEquals($language.Provider,[CodepadLexerProvider]::ForExtension($extension))) ('Catalog extension mismatch: '+$extension)
+        }
+    }
+    $previewSettings=[CodepadSettings]::new()
+    $previewSettings.Set('syntaxPreview','.ps1')
+    Assert ($previewSettings.syntaxPreview -eq 'powershell') 'Legacy preview language did not migrate.'
+    $previewSettings.Set('syntaxPreview','kotlin')
+    Assert ($previewSettings.syntaxPreview -eq 'kotlin') 'Catalog language did not become available for preview.'
     $json=[CodepadLexerProvider]::ForExtension('.json')
     $jsonSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
     $jsonEnd=$json.Scan('{"a":-1.2e-3,"b":true,"c":null}',0,$jsonSpans)
@@ -15382,6 +15401,20 @@ if ($VerifyNativeFeatures) {
         Click-Replay 'settings-category-colors'
         Capture-Replay 'terminal-colors'
         Choose-ReplayColor 'topLeft' '#1C1B22';Choose-ReplayColor 'topRight' '#3A294D';Choose-ReplayColor 'bottomLeft' '#283647';Choose-ReplayColor 'bottomRight' '#402039'
+        $themeBefore=(Read-Replay).Settings.syntaxTheme
+        Click-Replay 'settings-category-syntax'
+        Click-Replay 'setting-syntaxPreview'
+        foreach($c in 'kotlin'.ToCharArray()){$null=$send.DynamicInvoke([object[]]@($replayHandle,[uint32]0x102,[IntPtr][int]$c,[IntPtr]::Zero))}
+        for($j=0;$j -lt 40;$j++){
+            $languageNodes=@((Read-Replay).Nodes | Where-Object {$_.Id -like 'language-*' -and $_.Id -notin 'language-overlay','language-close'})
+            if($languageNodes.Count -eq 1 -and $languageNodes[0].Id -eq 'language-kotlin'){break}
+            Start-Sleep -Milliseconds 40
+        }
+        Click-Replay 'language-kotlin'
+        $languageSettings=(Read-Replay).Settings
+        $languagePass=$languageNodes.Count -eq 1 -and $languageSettings.syntaxPreview -eq 'kotlin' -and $languageSettings.syntaxTheme -eq $themeBefore
+        $replayChecks.Add([pscustomobject]@{Property='Searchable language preview leaves the theme unchanged';Expected='kotlin';Observed=$languageSettings.syntaxPreview;Verdict=if($languagePass){'TRUE'}else{'FALSE'}})
+        Capture-Replay 'syntax-kotlin'
         Click-Replay 'settings-category-appearance'
         Click-Replay 'setting-background-opacity' '' 1.0
         $null=$send.DynamicInvoke([object[]]@($replayHandle,[uint32]0x100,[IntPtr]35,[IntPtr]::Zero))
@@ -16413,6 +16446,8 @@ if ($Compare) {
 # What a person can ask the application to do: a menu row, a button, a key or a hit region names one. None, the
 # default, asks for nothing.
 enum FluentAction {
+    ChooseLanguage
+    SelectLanguage
     ContextPage
     InsertControl
     InsertTable
@@ -16702,7 +16737,7 @@ class CodepadSettings {
     [string]$terminalScheme = 'Campbell'
     [string]$syntaxTheme = 'automatic'
     [string]$syntaxCustom
-    [string]$syntaxPreview = '.c'
+    [string]$syntaxPreview = 'c'
     [string]$windowIcon
     [string]$entranceAnimation
 
@@ -16792,7 +16827,16 @@ class CodepadSettings {
             'colors' { $this.colors = [CodepadSettings]::ColorTable($Value); return }
             'terminalScheme' { $this.terminalScheme = [string]$Value; return }
             'syntaxTheme' { $this.syntaxTheme = [string]$Value; return }
-            'syntaxPreview' { if([string]$Value -in '.c','.ps1','.html'){$this.syntaxPreview=[string]$Value}; return }
+            'syntaxPreview' {
+                $language=[CodepadLexerProvider]::Language([string]$Value)
+                if($null -eq $language){
+                    foreach($entry in [CodepadLexerProvider]::Languages()){
+                        if([CodepadLanguage]::ContainsName($entry.Extensions,[string]$Value)){$language=$entry;break}
+                    }
+                }
+                if($null -ne $language){$this.syntaxPreview=$language.Id}
+                return
+            }
             'syntaxCustom' {
                 if([string]::IsNullOrEmpty([string]$Value) -or [Text.RegularExpressions.Regex]::IsMatch([string]$Value,'^#[0-9a-fA-F]{6}(\|#[0-9a-fA-F]{6}){6}$')){$this.syntaxCustom=[string]$Value}
                 return
@@ -17110,6 +17154,7 @@ class CodepadPowerShell {
 
 # A modal dialog. Markdown is $null unless the dialog previews a document.
 class CodepadModal {
+    [string]$LanguageTarget
     [string]$Title
     [string]$Message
     [CodepadModalButton[]]$Buttons
@@ -17564,6 +17609,31 @@ enum CodepadLexerKind {
 
 # State belongs to this provider revision. Pass a null buffer to compute only the outgoing state.
 # With a buffer, Scan appends typed spans with UTF-16 offsets relative to the supplied line.
+class CodepadLanguage {
+    [string]$Id
+    [string]$Name
+    [string[]]$Extensions
+    [string[]]$Filenames
+    [CodepadLexerProvider]$Provider
+    [string]$Preview
+
+    static [bool] ContainsName([string[]]$Names,[string]$Value){
+        foreach($name in $Names){
+            if([string]::Equals($name,$Value,[StringComparison]::OrdinalIgnoreCase)){return $true}
+        }
+        return $false
+    }
+
+    CodepadLanguage([string]$Id,[string]$Name,[string[]]$Extensions,[string[]]$Filenames,[CodepadLexerProvider]$Provider,[string]$Preview){
+        $this.Id=$Id
+        $this.Name=$Name
+        $this.Extensions=$Extensions
+        $this.Filenames=$Filenames
+        $this.Provider=$Provider
+        $this.Preview=$Preview
+    }
+}
+
 class CodepadLexerProvider {
     hidden [CodepadLexerKind]$Kind
     [int]$GrammarRevision
@@ -17647,51 +17717,58 @@ class CodepadLexerProvider {
         $this.ProviderRevision=$ProviderRevision
     }
 
-    static [CodepadLexerProvider] ForExtension([string]$Extension){
-        switch($Extension){
-            '.c' {return [CodepadLexerProvider]::C}
-            '.h' {return [CodepadLexerProvider]::C}
-            '.ps1' {return [CodepadLexerProvider]::PowerShell}
-            '.psm1' {return [CodepadLexerProvider]::PowerShell}
-            '.psd1' {return [CodepadLexerProvider]::PowerShell}
-            '.json' {return [CodepadLexerProvider]::Json}
-            '.cpp' {return [CodepadLexerProvider]::Cpp}
-            '.cc' {return [CodepadLexerProvider]::Cpp}
-            '.cxx' {return [CodepadLexerProvider]::Cpp}
-            '.hpp' {return [CodepadLexerProvider]::Cpp}
-            '.hh' {return [CodepadLexerProvider]::Cpp}
-            '.hxx' {return [CodepadLexerProvider]::Cpp}
-            '.cs' {return [CodepadLexerProvider]::CSharp}
-            '.js' {return [CodepadLexerProvider]::JavaScript}
-            '.mjs' {return [CodepadLexerProvider]::JavaScript}
-            '.cjs' {return [CodepadLexerProvider]::JavaScript}
-            '.ts' {return [CodepadLexerProvider]::TypeScript}
-            '.mts' {return [CodepadLexerProvider]::TypeScript}
-            '.cts' {return [CodepadLexerProvider]::TypeScript}
-            '.java' {return [CodepadLexerProvider]::Java}
-            '.kt' {return [CodepadLexerProvider]::Kotlin}
-            '.kts' {return [CodepadLexerProvider]::Kotlin}
-            '.go' {return [CodepadLexerProvider]::Go}
-            '.dart' {return [CodepadLexerProvider]::Dart}
-            '.hlsl' {return [CodepadLexerProvider]::Hlsl}
-            '.hlsli' {return [CodepadLexerProvider]::Hlsl}
-            '.fx' {return [CodepadLexerProvider]::Hlsl}
-            '.fxh' {return [CodepadLexerProvider]::Hlsl}
-            '.glsl' {return [CodepadLexerProvider]::Glsl}
-            '.vert' {return [CodepadLexerProvider]::Glsl}
-            '.frag' {return [CodepadLexerProvider]::Glsl}
-            '.geom' {return [CodepadLexerProvider]::Glsl}
-            '.tesc' {return [CodepadLexerProvider]::Glsl}
-            '.tese' {return [CodepadLexerProvider]::Glsl}
-            '.comp' {return [CodepadLexerProvider]::Glsl}
-            '.html' {return [CodepadLexerProvider]::Html}
-            '.htm' {return [CodepadLexerProvider]::Html}
-            '.xhtml' {return [CodepadLexerProvider]::Html}
-            '.xml' {return [CodepadLexerProvider]::Xml}
-            '.svg' {return [CodepadLexerProvider]::Svg}
+    hidden static [CodepadLanguage[]]$Catalog=@(
+        [CodepadLanguage]::new('c','C',[string[]]@('.c','.h'),[string[]]@(),[CodepadLexerProvider]::C,'int count = 42; /* Comment */'),
+        [CodepadLanguage]::new('powershell','PowerShell',[string[]]@('.ps1','.psm1','.psd1'),[string[]]@(),[CodepadLexerProvider]::PowerShell,'if ($count -gt 42) { "Ready" }'),
+        [CodepadLanguage]::new('json','JSON',[string[]]@('.json'),[string[]]@('global.json','package.json'),[CodepadLexerProvider]::Json,'{"enabled": true, "count": 42, "name": "Ready"}'),
+        [CodepadLanguage]::new('cpp','C++',[string[]]@('.cpp','.cc','.cxx','.hpp','.hh','.hxx'),[string[]]@(),[CodepadLexerProvider]::Cpp,'constexpr int count = 42; // Limit'),
+        [CodepadLanguage]::new('csharp','C#',[string[]]@('.cs'),[string[]]@(),[CodepadLexerProvider]::CSharp,'public string Name => @"Ready"; // Literal'),
+        [CodepadLanguage]::new('javascript','JavaScript',[string[]]@('.js','.mjs','.cjs'),[string[]]@(),[CodepadLexerProvider]::JavaScript,'const label = `Item ${42}`; // Template'),
+        [CodepadLanguage]::new('typescript','TypeScript',[string[]]@('.ts','.mts','.cts'),[string[]]@(),[CodepadLexerProvider]::TypeScript,'const count: number = 42; // Typed value'),
+        [CodepadLanguage]::new('java','Java',[string[]]@('.java'),[string[]]@(),[CodepadLexerProvider]::Java,'private final int count = 42; // Limit'),
+        [CodepadLanguage]::new('kotlin','Kotlin',[string[]]@('.kt','.kts'),[string[]]@(),[CodepadLexerProvider]::Kotlin,'val label: String = "Ready" // Value'),
+        [CodepadLanguage]::new('go','Go',[string[]]@('.go'),[string[]]@(),[CodepadLexerProvider]::Go,'var label string = `Ready` // Raw string'),
+        [CodepadLanguage]::new('dart','Dart',[string[]]@('.dart'),[string[]]@(),[CodepadLexerProvider]::Dart,'final String label = "Ready"; // Value'),
+        [CodepadLanguage]::new('hlsl','HLSL',[string[]]@('.hlsl','.hlsli','.fx','.fxh'),[string[]]@(),[CodepadLexerProvider]::Hlsl,'float4 color = float4(1, 0, 0, 1); // Pixel'),
+        [CodepadLanguage]::new('glsl','GLSL',[string[]]@('.glsl','.vert','.frag','.geom','.tesc','.tese','.comp'),[string[]]@(),[CodepadLexerProvider]::Glsl,'uniform vec4 color; /* Surface */'),
+        [CodepadLanguage]::new('html','HTML',[string[]]@('.html','.htm','.xhtml'),[string[]]@(),[CodepadLexerProvider]::Html,'<input value="42" /> <!-- Note -->'),
+        [CodepadLanguage]::new('xml','XML',[string[]]@('.xml'),[string[]]@(),[CodepadLexerProvider]::Xml,'<item id="42">A &amp; B</item>'),
+        [CodepadLanguage]::new('svg','SVG',[string[]]@('.svg'),[string[]]@(),[CodepadLexerProvider]::Svg,'<circle cx="24" r="8" fill="blue" />')
+    )
+
+    static [CodepadLanguage[]] Languages(){return [CodepadLexerProvider]::Catalog}
+
+    static [CodepadLanguage] Language([string]$Id){
+        foreach($language in [CodepadLexerProvider]::Catalog){
+            if($language.Id -eq $Id){return $language}
         }
         return $null
     }
+
+    static [CodepadLexerProvider] ForExtension([string]$Extension){
+        foreach($language in [CodepadLexerProvider]::Catalog){
+            if([CodepadLanguage]::ContainsName($language.Extensions,$Extension)){return $language.Provider}
+        }
+        return $null
+    }
+
+    static [CodepadLexerProvider] ForViewport([string]$Path,[string]$LanguageId){
+        if($LanguageId -eq 'plain-text'){return $null}
+        if($LanguageId){
+            $entry=[CodepadLexerProvider]::Language($LanguageId)
+            if($null -ne $entry){return $entry.Provider}
+        }
+        return [CodepadLexerProvider]::ForPath($Path)
+    }
+
+    static [CodepadLexerProvider] ForPath([string]$Path){
+        $filename=[IO.Path]::GetFileName($Path)
+        foreach($language in [CodepadLexerProvider]::Catalog){
+            if([CodepadLanguage]::ContainsName($language.Filenames,$filename)){return $language.Provider}
+        }
+        return [CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($Path))
+    }
+
 
     [CodepadLexerKind] Identity(){return $this.Kind}
 
@@ -18237,7 +18314,6 @@ class CodepadUi {
     [Collections.Generic.HashSet[string]]$Expanded
     [double]$SettingsScroll
     [string]$SettingsDomain
-    [string]$SettingsColorDomain
     [CodepadModal]$Modal
     [CodepadDropdown]$Dropdown
     [bool]$Drag
@@ -18866,6 +18942,23 @@ function Request-Close([int]$TabId=0){
 function Command([FluentAction]$Action,[object]$Data=$null){
     $tab=$model.Active()
     switch($Action){
+        ([FluentAction]::ChooseLanguage){
+            $target=[string]$Data
+            $title=if($target -eq 'preview'){'Preview language'}else{'Document language'}
+            Open-Modal $title '' @() $true ''
+            $ui.Modal.LanguageTarget=$target
+        }
+        ([FluentAction]::SelectLanguage){
+            $languageId=[string]$Data
+            if($ui.Modal.LanguageTarget -eq 'preview'){
+                $settings.Set('syntaxPreview',$languageId)
+                $ui.Focus='settings'
+            }else{
+                $tab.View.LanguageId=$languageId
+                $ui.Focus='editor-area'
+            }
+            $ui.Modal=$null
+        }
         ([FluentAction]::ApplyProfile){$model.ApplyProfile($ui.ContextTabId,[string]$Data)}
         ([FluentAction]::DuplicateTab){$id=$tab.Id;if($Data){$id=[int]$Data};$null=$model.DuplicateTab($id);$ui.Focus='editor-area'}
         ([FluentAction]::ToggleSplit){$tab.ToggleSplit();$ui.Focus='editor-area'}
@@ -18996,10 +19089,6 @@ function Command([FluentAction]$Action,[object]$Data=$null){
             $group=[string]$Data
             if($group.StartsWith('category-')){
                 $ui.SettingsDomain=$group.Substring(9)
-                $ui.SettingsScroll=0
-                $ui.Dropdown=$null
-            }elseif($group.StartsWith('palette-')){
-                $ui.SettingsColorDomain=$group.Substring(8)
                 $ui.SettingsScroll=0
                 $ui.Dropdown=$null
             }elseif(!$ui.Expanded.Remove($group)){$null=$ui.Expanded.Add($group)}
@@ -19566,7 +19655,7 @@ function Get-EditorGeometryLayout([string]$Text,[bool]$Formatted,[CodepadViewpor
 
 
 function Uses-Spelling([CodepadTab]$Tab){
-    return $settings.spellCheck -and [IO.Path]::GetExtension($Tab.Document.Path) -in @('','.txt','.md','.markdown')
+    return $settings.spellCheck -and $null -eq [CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId) -and [IO.Path]::GetExtension($Tab.Document.Path) -in @('','.txt','.md','.markdown')
 }
 
 function Check-VisibleSpelling {
@@ -19741,7 +19830,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         $selectionFore=$scheme.Foreground
 
     }
-    $provider=[CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($tab.Document.Path))
+    $provider=[CodepadLexerProvider]::ForViewport($tab.Document.Path,$Viewport.LanguageId)
     $syntaxPalette=''
     $lexicalKey=''
     if($provider -and !$formatted){
@@ -20027,7 +20116,7 @@ function Start-MinimapDrag([CodepadTab]$Tab,[CodepadHitNode]$Hit,[double]$Y){
 
 function Editor-DocumentType([CodepadTab]$Tab){
     if($Tab.Document.Markdown){return 'Markdown'}
-    $provider=[CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($Tab.Document.Path))
+    $provider=[CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
     if($null -ne $provider){return $provider.DisplayName()}
     return 'Plain text'
 }
@@ -20450,7 +20539,7 @@ function Paint-Menus {
             $recentRow.Rows=$recentList.ToArray()
             [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit},@{Separator=$true},@{Text='Print preview';Action=[FluentAction]::Print;Shortcut='Ctrl+P'})}
         'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.View.Anchor -eq $currentTab.View.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
-        'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='Split view';Action=[FluentAction]::ToggleSplit;Shortcut='Ctrl+\';Checked=$null -ne $model.Active().OtherView},@{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$model.Active().View.Minimap},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Formatted Markdown';Action=[FluentAction]::ToggleMarkdownPreview;Checked=$model.Active().View.Formatted;Disabled=!$model.Active().Document.Markdown})}
+        'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='Split view';Action=[FluentAction]::ToggleSplit;Shortcut='Ctrl+\';Checked=$null -ne $model.Active().OtherView},@{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$model.Active().View.Minimap},@{Text='Language';Action=[FluentAction]::ChooseLanguage;Data='document'},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Formatted Markdown';Action=[FluentAction]::ToggleMarkdownPreview;Checked=$model.Active().View.Formatted;Disabled=!$model.Active().Document.Markdown})}
         'headings'{[CodepadMenuRow[]]@(
             @{Text='Title';Shortcut='H1';FontSize=24;Action=[FluentAction]::FormatHeading;Data='# '},
             @{Text='Subtitle';Shortcut='H2';FontSize=21;Action=[FluentAction]::FormatHeading;Data='## '},
@@ -20607,15 +20696,12 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
         )
         $themeWidth=($W-58)*0.66
         Select-Control 'setting-syntaxTheme' 'syntaxTheme' $themes ($X+24) $Y $themeWidth
-        [CodepadOption[]]$samples=@(@{Text='C';Value='.c'},@{Text='PowerShell';Value='.ps1'},@{Text='HTML';Value='.html'})
-        Select-Control 'setting-syntaxPreview' 'syntaxPreview' $samples ($X+34+$themeWidth) $Y ($W-58-$themeWidth)
+        $previewLanguage=[CodepadLexerProvider]::Language($settings.syntaxPreview)
+        if($null -eq $previewLanguage){$previewLanguage=[CodepadLexerProvider]::Languages()[0]}
+        Button 'setting-syntaxPreview' ($X+34+$themeWidth) $Y ($W-58-$themeWidth) 34 ([FluentAction]::ChooseLanguage) $previewLanguage.Name '' 'preview' $false $true
         $activePalette=$settings.ResolveSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)
-        $sample=switch($settings.syntaxPreview){
-            '.ps1' {'if ($count -gt 42) { "Ready" }'}
-            '.html' {'<input value="42" /> <!-- Note -->'}
-            default {'int count = 42; /* Comment */'}
-        }
-        $sampleProvider=[CodepadLexerProvider]::ForExtension($settings.syntaxPreview)
+        $sample=$previewLanguage.Preview
+        $sampleProvider=$previewLanguage.Provider
         $sampleSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
         $null=$sampleProvider.Scan($sample,0,$sampleSpans)
         $sampleLayout=$graphics.Layout($sample,'Consolas',16,($W-76),$true,400,$false,0)
@@ -20626,32 +20712,13 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
             $graphics.DrawLayout($sampleLayout,($X+38),($Y+60),(Role-Color 'foreground'))
         }finally{$graphics.ReleaseLayout($sampleLayout)}
         $syntaxCardY=$Y+104
-        $syntaxCardHeight=if($W -lt 470){544.0}else{312.0}
+        $syntaxCardHeight=252.0
         $graphics.Fill($X,$syntaxCardY,$W,$syntaxCardHeight,(Surface-Color 'bg-control'),7)
         [string[]]$classes=@('Comments','Directives','Strings','Numbers','Variables and entities','Keywords and tags','Types and attributes')
         for($i=0;$i -lt $classes.Length;$i++){
             $rowY=$syntaxCardY+16+$i*33
             Label $classes[$i] ($X+18) ($rowY+6) 165 (Color 'text-primary') 13
             Paint-ColorSwatch ('syntax-slot-'+$i) ($X+178) $rowY $activePalette[8+$i] ([FluentAction]::EditAnsi) ('syntax-'+($i+8))
-        }
-        $surfaceX=$X+240
-        $surfaceY=$syntaxCardY+16
-        if($W -lt 470){$surfaceX=$X+18;$surfaceY+=231}
-        [string[]]$syntaxRoles=@('foreground','background','cursor','selectionBackground')
-        [string[]]$syntaxLabels=@('Foreground','Background','Cursor color','Selection background')
-        for($surfaceIndex=0;$surfaceIndex -lt 8;$surfaceIndex++){
-            $rowY=$surfaceY+33*$surfaceIndex
-            if($surfaceIndex -lt 4){
-                $surfaceRole=$syntaxRoles[$surfaceIndex]
-                Label $syntaxLabels[$surfaceIndex] $surfaceX ($rowY+6) 155 (Color 'text-primary') 13
-                if($surfaceRole -eq 'background'){
-                    $graphics.Fill(($surfaceX+162),$rowY,32,32,(Color 'bg-editor'),4)
-                }else{Paint-ColorSwatch ('color-'+$surfaceRole) ($surfaceX+162) $rowY (Role-Color $surfaceRole) ([FluentAction]::EditColor) $surfaceRole}
-            }else{
-                $cornerIndex=$surfaceIndex-4
-                Label $cornerLabels[$cornerIndex] $surfaceX ($rowY+6) 155 (Color 'text-primary') 13
-                Paint-ColorSwatch ('color-'+$corners[$cornerIndex]) ($surfaceX+162) $rowY (Role-Color $corners[$cornerIndex]) ([FluentAction]::EditColor) $corners[$cornerIndex]
-            }
         }
         return
     }
@@ -20686,7 +20753,7 @@ function Paint-Settings {
     $graphics.Fill(($rail-1),40,1,($h-40),(Color 'border-subtle'),0)
     [string[][]]$categories=@(
         @('startup','Startup','openFiles'),@('appearance','Appearance','theme'),@('colors','Color schemes','formatting'),
-        @('editor','Editor','font'),@('about','About','app')
+        @('editor','Editor','font'),@('syntax','Syntax','formatting'),@('about','About','app')
     )
     $navY=54.0
     foreach($nav in $categories){
@@ -20705,17 +20772,15 @@ function Paint-Settings {
     $y=65-$ui.SettingsScroll
     $graphics.Clip($rail,40,($w-$rail-12),($h-40))
     $ui.HitClip=@($rail,40,($w-$rail-12),($h-40))
-    $heading=switch($category){'startup'{'Startup'};'colors'{'Color schemes'};'editor'{'Editor'};'about'{'About'};default{'Appearance'}}
+    $heading=switch($category){'startup'{'Startup'};'colors'{'Color schemes'};'syntax'{'Syntax highlighting'};'editor'{'Editor'};'about'{'About'};default{'Appearance'}}
     Label $heading $left $y $col (Color 'text-primary') 26 'Segoe UI' 600
     $y+=50
     if($category -eq 'colors'){
-        $paletteDomain=if($ui.SettingsColorDomain -eq 'syntax'){'syntax'}else{'terminal'}
-        Button 'settings-palette-terminal' $left $y 94 32 ([FluentAction]::Accordion) 'Terminal' '' 'palette-terminal' ($paletteDomain -eq 'terminal') $true
-        Button 'settings-palette-syntax' ($left+100) $y 151 32 ([FluentAction]::Accordion) 'Syntax highlighting' '' 'palette-syntax' ($paletteDomain -eq 'syntax') $true
-        $y+=46
-        Paint-ColorControls $left $y $col $paletteDomain
-        if($paletteDomain -eq 'syntax'){$y+=416;if($col -lt 470){$y+=232}}
-        else{$y+=630;if($col -lt 470){$y+=290}}
+        Paint-ColorControls $left $y $col 'terminal'
+        $y+=630;if($col -lt 470){$y+=290}
+    }elseif($category -eq 'syntax'){
+        Paint-ColorControls $left $y $col 'syntax'
+        $y+=356
     }else{
     [CodepadSettingCard[]]$cards=@(
         @{Title='App theme';Subtitle='Select which app theme to display';Icon='theme';Key='theme';Select=@(@{Text='Dark';Value='dark'},@{Text='Light';Value='light'},@{Text='Use system setting';Value='system'});SelectWidth=170}
@@ -20865,6 +20930,38 @@ function Paint-Dropdown {
 function Paint-Modal {
     if(-not $ui.Modal){return}
     $m=$ui.Modal
+    if($m.LanguageTarget){
+        $width=[Math]::Min(440.0,$ui.Width-32)
+        $height=[Math]::Min(452.0,$ui.Height-24)
+        $x=($ui.Width-$width)/2;$y=($ui.Height-$height)/2
+        $graphics.Fill(0,0,$ui.Width,$ui.Height,'rgba(0,0,0,0.5)',0)
+        Node 'language-overlay' 0 0 $ui.Width $ui.Height ([FluentAction]::None)
+        $graphics.Fill($x,$y,$width,$height,(Color 'bg-dialog'),8)
+        Label $m.Title ($x+16) ($y+12) ($width-90) (Color 'text-primary') 18
+        Button 'language-close' ($x+$width-67) ($y+7) 54 28 ([FluentAction]::Dismiss) 'Close'
+        InputBox 'dialog-input' $m.Value ($x+16) ($y+43) ($width-32) 'Search languages' 32
+        $query=$m.Value.Trim()
+        $row=$y+82
+        $limit=$y+$height-10
+        if($m.LanguageTarget -eq 'document' -and !$query){
+            Button 'language-auto' ($x+16) $row ($width-32) 20 ([FluentAction]::SelectLanguage) 'Automatic' '' ''
+            $row+=20
+            Button 'language-plain-text' ($x+16) $row ($width-32) 20 ([FluentAction]::SelectLanguage) 'Plain text' '' 'plain-text'
+            $row+=20
+        }
+        $count=0
+        foreach($language in [CodepadLexerProvider]::Languages()){
+            $extensions=[string]::Join(', ',$language.Extensions)
+            if($query -and $language.Name.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0 -and $extensions.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
+            if($row+20 -gt $limit){break}
+            Button ('language-'+$language.Id) ($x+16) $row ($width-32) 20 ([FluentAction]::SelectLanguage) $language.Name '' $language.Id
+            $row+=20
+            $count++
+        }
+        if($count -eq 0 -and $query){Label 'No matching language' ($x+16) ($row+5) ($width-32) (Color 'text-secondary')}
+        return
+    }
+
     if($null -ne $m.PrintLayout){
         $paper=$m.PrintLayout
         $width=[Math]::Min(720.0,$ui.Width*0.94)
