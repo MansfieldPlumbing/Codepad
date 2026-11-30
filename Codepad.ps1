@@ -657,19 +657,8 @@ class CodepadModel {
         if (-not $find.Query) { return }
         $comparison = [StringComparison]::OrdinalIgnoreCase
         if ($find.MatchCase) { $comparison = [StringComparison]::Ordinal }
-        $positions = [Collections.Generic.List[CodepadMatch]]::new()
-        $content = $tab.Content()
-        $offset = 0
-        while ($offset -le $content.Length - $find.Query.Length) {
-            $index = $content.IndexOf($find.Query, $offset, $comparison)
-            if ($index -lt 0) { break }
-            $match = [CodepadMatch]::new()
-            $match.Start = $index
-            $match.End = $index + $find.Query.Length
-            $positions.Add($match)
-            $offset = $index + $find.Query.Length
-        }
-        $find.Matches = $positions.ToArray()
+        [CodepadMatch[]]$positions=$tab.Document.FindLiteral($find.Query,$comparison)
+        $find.Matches=$positions
         if ($positions.Count) {
             if($find.Wrap){$find.Index=0}
             for ($i = 0; $i -lt $positions.Count; $i++) { if ($positions[$i].Start -ge [Math]::Min($tab.View.Anchor, $tab.View.Focus)) { $find.Index = $i; break } }
@@ -680,7 +669,7 @@ class CodepadModel {
     [void] SelectMatch([int]$Step) {
         $find = $this.Active().View.Find
         $tab=$this.Active()
-        if ($find.Stale -or $find.DocumentId -ne $tab.Id -or $find.Revision -ne $tab.Document.Revision -or -not $find.Matches.Count) { $this.Find() }
+        if ($find.Stale -or $find.DocumentId -ne $tab.Id -or $find.Revision -ne $tab.Document.Revision) { $this.Find() }
         if (-not $find.Matches.Count) { return }
         $next = $find.Index + $Step
         if($find.Index -lt 0 -and !$find.Wrap){
@@ -1124,6 +1113,17 @@ try{
     Assert ($second.Content() -ceq 'one ONE one') 'Replace All did not undo as a single edit.'
     $model.Undo($true)
     Assert ($second.Content() -ceq '$literal ONE $literal') 'Replace All redo did not restore all replacements.'
+    $crossing=[CodepadDocument]::new(('x'*16382)+'aBde ABcDE')
+    $crossing.Insert(16384,'c')
+    $found=$crossing.FindLiteral('abcde',[StringComparison]::OrdinalIgnoreCase)
+    Assert ($found.Length -eq 2 -and $found[0].Start -eq 16382 -and $found[0].End -eq 16387 -and $found[1].Start -eq 16388) 'Find missed a window or piece boundary.'
+    $repeated=[CodepadDocument]::new('a'*16388)
+    $pairs=$repeated.FindLiteral('aa',[StringComparison]::Ordinal)
+    Assert ($pairs.Length -eq 8194 -and $pairs[-1].Start -eq 16386) 'Find overlapped or dropped adjacent matches at a window boundary.'
+    $longQuery='y'*20000
+    $longDocument=[CodepadDocument]::new(('x'*16383)+$longQuery)
+    $longMatch=$longDocument.FindLiteral($longQuery,[StringComparison]::Ordinal)
+    Assert ($longMatch.Length -eq 1 -and $longMatch[0].Start -eq 16383) 'Find missed a query larger than the search window step.'
     $matchModel=Invoke-Model
     $null=$matchModel.NewTab('old','one here',$null,$false)
     $matchModel.Active().View.Find.Query='one'
@@ -14242,6 +14242,48 @@ class CodepadDocument {
         return $latest.Position + $this.PiecesLength($latest.Inserted)
     }
 
+    [CodepadMatch[]] FindLiteral([string]$Query,[StringComparison]$Comparison){
+        $matches=[Collections.Generic.List[CodepadMatch]]::new()
+        $queryLength=$Query.Length
+        if($queryLength -eq 0 -or $queryLength -gt $this.Length){return $matches.ToArray()}
+        # Keep enough suffix to match across any number of pieces, even when an edit splits a surrogate pair.
+        $windowStep=[Math]::Clamp(($this.Length -shr 5),16384,524288)
+        $capacity=[int][Math]::Min([long]$this.Length,[long]$queryLength+$windowStep-1)
+        $buffer=[char[]]::new($capacity)
+        $used=0
+        $basePosition=0
+        $next=0
+        for($pieceIndex=0;$pieceIndex -lt $this.Pieces.Count;$pieceIndex++){
+            $piece=$this.Pieces[$pieceIndex]
+            [char[]]$source=$this.Original
+            if($piece.Buffer -ne 0){$source=$this.Added}
+            $copied=0
+            while($copied -lt $piece.Length){
+                $take=[Math]::Min($capacity-$used,$piece.Length-$copied)
+                [Array]::Copy($source,$piece.Start+$copied,$buffer,$used,$take)
+                $copied+=$take
+                $used+=$take
+                if($used -lt $capacity -and $basePosition+$used -lt $this.Length){continue}
+                $window=[string]::new($buffer,0,$used)
+                while($next -le $used-$queryLength){
+                    $index=$window.IndexOf($Query,$next,$Comparison)
+                    if($index -lt 0){break}
+                    $match=[CodepadMatch]::new()
+                    $match.Start=$basePosition+$index
+                    $match.End=$match.Start+$queryLength
+                    $matches.Add($match)
+                    $next=$index+$queryLength
+                }
+                $consumed=[Math]::Max($next,$used-$queryLength+1)
+                $used-=$consumed
+                [Array]::Copy($buffer,$consumed,$buffer,0,$used)
+                $basePosition+=$consumed
+                $next=0
+            }
+        }
+        return $matches.ToArray()
+    }
+
     # The character at a position in the document.
     [char] At([int] $position) {
         [int] $offset = 0
@@ -19592,6 +19634,18 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $spell=Uses-Spelling $tab
     $gate=[Collections.Generic.List[CodepadGateLine]]::new()
     $tableView=$null
+    $findState=$Viewport.Find
+    [CodepadMatch[]]$visibleMatches=$null
+    $matchSlot=0
+    if($findState.Open -and !$findState.Stale -and $findState.Revision -eq $Tab.Document.Revision -and $findState.Matches.Length){
+        $visibleMatches=$findState.Matches
+        $firstPosition=$Tab.Document.LineStart($top)
+        $limit=$visibleMatches.Length
+        while($matchSlot -lt $limit){
+            $mid=$matchSlot+(($limit-$matchSlot) -shr 1)
+            if($visibleMatches[$mid].End -le $firstPosition){$matchSlot=$mid+1}else{$limit=$mid}
+        }
+    }
     for($line=$top;$line -lt $lineCount -and $y -lt $paintBottom;$line++){
         $start=$Tab.Document.LineStart($line);$end=$Tab.Document.LineEnd($line,$lineCount)
         $lineText=$tab.Slice($start,$end-$start)
@@ -19608,6 +19662,19 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
             $Viewport.MaxScrollX=[Math]::Max($Viewport.MaxScrollX,$textWidth-$available+2)
         }
         $gate.Add($gateLine)
+        if($null -ne $visibleMatches){
+            while($matchSlot -lt $visibleMatches.Length -and $visibleMatches[$matchSlot].End -le $start){$matchSlot++}
+            for($slot=$matchSlot;$slot -lt $visibleMatches.Length -and $visibleMatches[$slot].Start -lt $end;$slot++){
+                $matchFrom=[Math]::Max(0,$visibleMatches[$slot].Start-$start)
+                $matchTo=[Math]::Min($end,$visibleMatches[$slot].End)-$start
+                if($inline){$matchFrom=$inline.VisibleAtSource[$matchFrom];$matchTo=$inline.VisibleAtSource[$matchTo]}
+                if($matchTo -gt $matchFrom){
+                    foreach($matchRect in $graphics.Selection($layout,$matchFrom,$matchTo-$matchFrom)){
+                        $graphics.Fill(($ox+$matchRect.X),($y+$matchRect.Y),[Math]::Max(1,$matchRect.Width),$matchRect.Height,'rgba(188,143,36,0.35)',0)
+                    }
+                }
+            }
+        }
         # This line's share of the selection, plus a sliver for its line break when the selection runs past it.
         $from=[Math]::Max($selStart,$start);$to=[Math]::Min($selEnd,$end)
         [CodepadRect[]]$rects=[CodepadRect[]]::new(0)
