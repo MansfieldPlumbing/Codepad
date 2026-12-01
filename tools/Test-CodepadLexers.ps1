@@ -11,6 +11,12 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile(
 if ($errors.Count) { throw ($errors.Message -join [Environment]::NewLine) }
 $types = @('CodepadSourceSpan','CodepadLexerWord','CodepadLexerWords','CodepadDelimitedGrammar','CodepadDelimitedLexer',
     'CodepadCLexer','CodepadJsonLexer','CodepadPowerShellLexer','CodepadLexerKind','CodepadLanguage','CodepadLexerProvider')
+if (-not $Baseline -and $null -ne $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.TypeDefinitionAst] -and $node.Name -eq 'CodepadTokenKind'
+}, $false)) {
+    $types += 'CodepadTokenKind'
+}
 $declarations = $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.TypeDefinitionAst] -and $node.Name -in $types

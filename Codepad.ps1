@@ -139,8 +139,46 @@ class CodepadProfile {
     }
 }
 
+class CodepadFold {
+    [int]$Start
+    [int]$End
+}
 class CodepadViewport {
     [string]$LanguageId
+    [double]$GutterWidth
+    [string]$DelimiterKey
+    [int[]]$DelimiterPair
+    [int]$FoldRevision=-1
+    [string]$FoldLanguage
+    [Collections.Generic.List[CodepadFold]]$Folds=[Collections.Generic.List[CodepadFold]]::new()
+
+    [int] SourceLine([int]$Row){
+        $line=$Row
+        foreach($fold in $this.Folds){
+            if($line -le $fold.Start){break}
+            $line+=$fold.End-$fold.Start
+        }
+        return $line
+    }
+
+    [int] VisibleRow([int]$Source){
+        $row=$Source
+        foreach($fold in $this.Folds){
+            if($Source -le $fold.Start){break}
+            $row-=[Math]::Min($Source,$fold.End)-$fold.Start
+        }
+        return $row
+    }
+
+    [double] SourceScroll(){
+        $row=[int][Math]::Floor($this.ScrollY)
+        return $this.SourceLine($row)+($this.ScrollY-$row)
+    }
+
+    [void] SetSourceScroll([double]$Source){
+        $line=[int][Math]::Floor($Source)
+        $this.ScrollY=$this.VisibleRow($line)+($Source-$line)
+    }
     [int]$Anchor
     [int]$Focus
     [double]$VerticalX
@@ -198,6 +236,14 @@ class CodepadViewport {
         $view.ShowControls=$this.ShowControls
         $view.Minimap=$this.Minimap
         $view.LanguageId=$this.LanguageId
+        $view.FoldRevision=$this.FoldRevision
+        $view.FoldLanguage=$this.FoldLanguage
+        foreach($fold in $this.Folds){
+            $copy=[CodepadFold]::new()
+            $copy.Start=$fold.Start
+            $copy.End=$fold.End
+            $view.Folds.Add($copy)
+        }
         return $view
     }
 }
@@ -514,15 +560,19 @@ class CodepadModel {
         return $at
     }
 
-    [void] InsertIndentedLine(){
+    [void] InsertIndentedLine(){ $this.InsertIndentedLine('') }
+
+    [void] InsertIndentedLine([string]$ExtraIndent){
         $tab=$this.Active()
         $position=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
         $start=$tab.Document.LineStart($tab.Document.LineOf($position))
         $end=$this.IndentEnd($tab,$start,$position)
-        $this.Insert(([string][char]10+$tab.Slice($start,$end-$start)),$false)
+        $this.Insert(([string][char]10+$tab.Slice($start,$end-$start)+$ExtraIndent),$false)
     }
 
-    [bool] IndentCodeBlock([bool]$Outdent){
+    [bool] IndentCodeBlock([bool]$Outdent){return $this.IndentCodeBlock($Outdent,4,$false)}
+
+    [bool] IndentCodeBlock([bool]$Outdent,[int]$Width,[bool]$Spaces){
         $tab=$this.Active()
         $low=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
         $high=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
@@ -543,11 +593,14 @@ class CodepadModel {
             if($Outdent){
                 if($at -lt $stop -and $tab.Document.At($at) -eq [char]9){$remove=1}
                 else{
-                    while($remove -lt 4 -and $at+$remove -lt $stop -and $tab.Document.At($at+$remove) -eq [char]32){$remove++}
+                    while($remove -lt $Width -and $at+$remove -lt $stop -and $tab.Document.At($at+$remove) -eq [char]32){$remove++}
                 }
                 if($remove -gt 0){$changed=$true}
                 if($line -eq $first){$removedFirst=$remove}
-            }else{$null=$builder.Append([char]9);$changed=$true}
+            }else{
+                if($Spaces){$null=$builder.Append([char]32,$Width)}else{$null=$builder.Append([char]9)}
+                $changed=$true
+            }
             $null=$builder.Append($tab.Slice($at+$remove,$stop-$at-$remove))
         }
         if(!$changed){return $true}
@@ -921,7 +974,7 @@ class CodepadModel {
     # written as BinaryWriter writes strings (UTF-8, length first); a string that may be $null is preceded by whether
     # it is present. Without tabs, only the header is written.
     [void] WriteSession([IO.BinaryWriter]$Writer, [bool]$WithTabs) {
-        $Writer.Write([int]4)
+        $Writer.Write([int]5)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($this.modelState.ActiveId)
         if(!$WithTabs){$Writer.Write([int]0);return}
@@ -944,7 +997,7 @@ class CodepadModel {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw 'The tab is no longer open.' }
         if($tab.Document.Views.Count -ne 1){throw 'The document has another open view.'}
-        $Writer.Write([int]4)
+        $Writer.Write([int]5)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($Id)
         $Writer.Write([int]1)
@@ -968,6 +1021,49 @@ class CodepadModel {
         if($null -ne $Tab.View.WrapOverride){$Writer.Write([bool]$Tab.View.WrapOverride)}
         if($null -eq $Tab.View.LanguageId){$Writer.Write([string]::Empty)}
         else{$Writer.Write($Tab.View.LanguageId)}
+        [CodepadModel]::WriteSourceView($Writer,$Tab.View,$Tab.Document.Revision)
+        $Writer.Write($null -ne $Tab.OtherView)
+        if($null -ne $Tab.OtherView){
+            $Writer.Write($Tab.SplitFraction)
+            $Writer.Write($Tab.RightFocused)
+            [CodepadModel]::WriteView($Writer,$Tab.OtherView)
+            $Writer.Write($Tab.OtherView.Formatted)
+            $Writer.Write($Tab.OtherView.RightToLeft)
+            $Writer.Write($Tab.OtherView.ShowControls)
+            $Writer.Write($null -ne $Tab.OtherView.ZoomOverride)
+            if($null -ne $Tab.OtherView.ZoomOverride){$Writer.Write([int]$Tab.OtherView.ZoomOverride)}
+            $Writer.Write($null -ne $Tab.OtherView.WrapOverride)
+            if($null -ne $Tab.OtherView.WrapOverride){$Writer.Write([bool]$Tab.OtherView.WrapOverride)}
+            [CodepadModel]::WriteText($Writer,$Tab.OtherView.LanguageId)
+            [CodepadModel]::WriteSourceView($Writer,$Tab.OtherView,$Tab.Document.Revision)
+        }
+    }
+
+    hidden static [void] WriteSourceView([IO.BinaryWriter]$Writer,[CodepadViewport]$View,[int]$Revision){
+        $Writer.Write($View.Minimap)
+        if($View.FoldRevision -ne $Revision){$Writer.Write([int]0);return}
+        $Writer.Write($View.Folds.Count)
+        foreach($fold in $View.Folds){$Writer.Write($fold.Start);$Writer.Write($fold.End)}
+    }
+
+    hidden static [void] ReadSourceView([IO.BinaryReader]$Reader,[CodepadViewport]$View,[CodepadDocument]$Document){
+        $View.Minimap=$Reader.ReadBoolean()
+        $count=$Reader.ReadInt32()
+        $lines=$Document.LineCount()
+        if($count -lt 0 -or $count -gt $lines/2){throw 'Invalid fold count'}
+        $top=$View.ScrollY
+        $previous=-1
+        for($i=0;$i -lt $count;$i++){
+            $fold=[CodepadFold]::new()
+            $fold.Start=$Reader.ReadInt32()
+            $fold.End=$Reader.ReadInt32()
+            if($fold.Start -le $previous -or $fold.End -le $fold.Start -or $fold.End -ge $lines){throw 'Invalid fold range'}
+            $View.Folds.Add($fold)
+            $previous=$fold.End
+        }
+        $View.FoldRevision=$Document.Revision
+        $View.FoldLanguage=$View.LanguageId
+        $View.SetSourceScroll($top)
     }
 
     hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[CodepadTab]$Tab) {
@@ -986,7 +1082,7 @@ class CodepadModel {
         $Writer.Write($View.Anchor)
         $Writer.Write($View.Focus)
         $Writer.Write($View.ScrollX)
-        $Writer.Write($View.ScrollY)
+        $Writer.Write($View.SourceScroll())
     }
 
     static [void] WriteText([IO.BinaryWriter]$Writer, [string]$Value) {
@@ -1016,7 +1112,7 @@ class CodepadModel {
 
     hidden [void] DecodeSession([IO.BinaryReader]$Reader) {
         $version=$Reader.ReadInt32()
-        if($version -lt 1 -or $version -gt 4){throw 'Invalid session document'}
+        if($version -lt 1 -or $version -gt 5){throw 'Invalid session document'}
         $nextId=$Reader.ReadInt32()
         $activeId=$Reader.ReadInt32()
         $count=$Reader.ReadInt32()
@@ -1074,6 +1170,27 @@ class CodepadModel {
                     if($Reader.ReadBoolean()){$tab.View.WrapOverride=$Reader.ReadBoolean()}
                 }
                 if($version -ge 4){$tab.View.LanguageId=$Reader.ReadString()}
+                if($version -ge 5){
+                    [CodepadModel]::ReadSourceView($Reader,$tab.View,$tab.Document)
+                    if($Reader.ReadBoolean()){
+                        $tab.SplitFraction=[Math]::Clamp($Reader.ReadDouble(),0.0,1.0)
+                        $tab.RightFocused=$Reader.ReadBoolean()
+                        $other=[CodepadViewport]::new()
+                        $other.Anchor=[Math]::Clamp($Reader.ReadInt32(),0,$tab.Document.Length)
+                        $other.Focus=[Math]::Clamp($Reader.ReadInt32(),0,$tab.Document.Length)
+                        $other.ScrollX=$Reader.ReadDouble()
+                        $other.ScrollY=$Reader.ReadDouble()
+                        $other.Formatted=$Reader.ReadBoolean()
+                        $other.RightToLeft=$Reader.ReadBoolean()
+                        $other.ShowControls=$Reader.ReadBoolean()
+                        if($Reader.ReadBoolean()){$other.ZoomOverride=[Math]::Clamp($Reader.ReadInt32(),20,500)}
+                        if($Reader.ReadBoolean()){$other.WrapOverride=$Reader.ReadBoolean()}
+                        $other.LanguageId=[CodepadModel]::ReadText($Reader)
+                        [CodepadModel]::ReadSourceView($Reader,$other,$tab.Document)
+                        $tab.OtherView=$other
+                        $tab.Document.Views.Add($other)
+                    }
+                }
                 $this.ResolveProfile($tab,$profileId)
             }
         }
@@ -1266,6 +1383,32 @@ try{
     $workspace.ApplyProfile($clone.Id,'code-light')
     Assert ($clone.Scheme.Background -ne $origin.Scheme.Background) 'Two tabs did not retain independent color schemes.'
     $workspace.ApplyProfile($clone.Id,'plain-text')
+    $foldModel=[CodepadModel]::new([CodepadSettings]::new())
+    $foldText="if (ready) {`n    act();`n}`nnext();"
+    $foldTab=$foldModel.NewTab('fold.c',$foldText)
+    $foldTab.ToggleSplit()
+    $firstFold=[CodepadFold]::new()
+    $firstFold.Start=0
+    $firstFold.End=2
+    $foldTab.View.Folds.Add($firstFold)
+    $foldTab.View.FoldRevision=$foldTab.Document.Revision
+    $foldTab.View.LanguageId='c'
+    $foldTab.View.FoldLanguage='c'
+    $foldTab.View.ScrollY=1
+    $foldTab.OtherView.Minimap=$true
+    Assert ($foldTab.View.SourceLine(1) -eq 3 -and $foldTab.View.VisibleRow(2) -eq 0 -and $foldTab.OtherView.SourceLine(1) -eq 1) 'Fold projection did not preserve independent source coordinates.'
+    $binary=[IO.MemoryStream]::new()
+    $foldWriter=[IO.BinaryWriter]::new($binary)
+    $foldModel.WriteSession($foldWriter,$true)
+    $foldWriter.Flush()
+    $binary.Position=0
+    $foldReader=[IO.BinaryReader]::new($binary)
+    $foldRestore=[CodepadModel]::new([CodepadSettings]::new())
+    $foldRestore.ReadSession($foldReader)
+    $restoredFoldTab=$foldRestore.Active()
+    Assert ($restoredFoldTab.Content() -ceq $foldText -and $restoredFoldTab.View.ScrollY -eq 1 -and $restoredFoldTab.View.SourceLine(1) -eq 3 -and $restoredFoldTab.OtherView.Folds.Count -eq 0 -and $restoredFoldTab.OtherView.Minimap) 'Folded split did not round-trip independently.'
+    $foldReader.Dispose()
+    $foldWriter.Dispose()
     $schemeModel=[CodepadModel]::new([CodepadSettings]::new())
     $styledTab=$schemeModel.NewTab('scheme','text')
     $schemeModel.ApplyProfile($styledTab.Id,'code-dark')
@@ -1274,6 +1417,11 @@ try{
     $document=[CodepadDocument]::new("/* open`nresume`n*/")
     $cache=[CodepadLexicalCache]::new()
     $c=[CodepadLexerProvider]::ForExtension('.c')
+    $structureText='if (ready) { puts("}"); /* [ */ }'
+    $structureSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+    $null=$c.Scan($structureText,0,$structureSpans)
+    $structureTokens=[CodepadStructuralToken]::FromLine($structureText,$structureSpans)
+    Assert ($structureTokens.Length -eq 6 -and $structureTokens[2].Delimiter -eq '{' -and $structureTokens[5].Offset -eq $structureText.Length-1) 'Structural tokens included string or comment delimiters.'
     Assert ($cache.Entry($document,$c,0,2) -eq 1) 'Lexical cache did not propagate incoming line state.'
     $revision=$document.Revision
     $replacement=[CodepadLexerProvider]::new([CodepadLexerKind]::C,1,2)
@@ -2708,14 +2856,64 @@ class Win32FileDialog {
     static [int] GetSaveFileNameW([IntPtr]$dialog) { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('comdlg32.dll')]
     static [uint] CommDlgExtendedError() { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [int] MessageBoxW([IntPtr]$owner,[IntPtr]$text,[IntPtr]$caption,[uint]$type) { throw 'native' }
+
+    hidden static [bool] ConfirmOverwrite([IntPtr]$Owner,[string]$Path) {
+        $caption = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('Save As')
+        $message = [IntPtr]::Zero
+        try {
+            $message = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('Replace '+[IO.Path]::GetFileName($Path)+'?')
+            return [Win32FileDialog]::MessageBoxW($Owner,$message,$caption,0x134) -eq 6
+        }
+        finally {
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($message)
+            [Runtime.InteropServices.Marshal]::FreeHGlobal($caption)
+        }
+    }
 
     # The chosen path; $null when the dialog is cancelled. Suggested is the save dialog's starting name.
-    static [string] Choose([IntPtr]$Owner, [bool]$Save, [string]$Suggested) {
+    static [string] Choose([IntPtr]$Owner, [bool]$Save, [string]$Suggested, [string]$LanguageId) {
+        [char]$separator = [char]0
+        $sourcePatterns = [Collections.Generic.List[string]]::new()
+        [string]$languageFilters = ''
+        [string]$suffix = ''
+        if ($Save) { $suffix = [IO.Path]::GetExtension($Suggested) }
+        [int]$filterIndex = 1
+        if ($Save) {
+            $filterIndex = 0
+            if ($suffix -in @('.txt','.log','.text')) { $filterIndex = 2 }
+            if ($suffix -in @('.md','.markdown')) { $filterIndex = 3 }
+        }
+        [int]$index = 4
+        foreach ($language in [CodepadLexerProvider]::Languages()) {
+            $patterns = [Collections.Generic.List[string]]::new()
+            foreach ($suffix in $language.Extensions) { $patterns.Add('*' + $suffix) }
+            foreach ($name in $language.Filenames) { $patterns.Add($name) }
+            if ($patterns.Count -eq 0) { continue }
+            $sourcePatterns.AddRange($patterns)
+            $pattern = [string]::Join(';', $patterns.ToArray(), 0, $patterns.Count)
+            $languageFilters += $language.Name + ' (' + $pattern + ')' + $separator + $pattern + $separator
+            if ($Save -and $language.Id -eq $LanguageId) { $filterIndex = $index }
+            $index++
+        }
+        if ($filterIndex -eq 0) { $filterIndex = $index }
+        [string]$filters = 'Supported source files' + $separator + [string]::Join(';', $sourcePatterns.ToArray(), 0, $sourcePatterns.Count) + $separator
+        $filters += 'Text documents (*.txt;*.text;*.log)' + $separator + '*.txt;*.text;*.log' + $separator
+        $filters += 'Markdown documents (*.md;*.markdown)' + $separator + '*.md;*.markdown' + $separator
+        $filters += $languageFilters + 'All files (*.*)' + $separator + '*.*' + $separator
+        [IntPtr]$extension = [IntPtr]::Zero
+        if ($Save) {
+            # OPENFILENAME truncates the default extension to three characters.
+            # The suggested name already includes the complete extension.
+            if ($suffix.Length -gt 1 -and $suffix.Length -le 4) {
+                $extension = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($suffix.Substring(1))
+            }
+        }
         # OPENFILENAMEW x64 layout, commdlg.h. All buffers outlive the modal call.
         $dialog = [Runtime.InteropServices.Marshal]::AllocHGlobal(152)
         $file = [Runtime.InteropServices.Marshal]::AllocHGlobal(65536)
-        $filter = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('Text documents (*.txt;*.md)' + [char]0 + '*.txt;*.md' + [char]0 + 'All files (*.*)' + [char]0 + '*.*' + [char]0 + [char]0)
-        $extension = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('txt')
+        $filter = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($filters + $separator)
         try {
             [byte[]]$zero = [byte[]]::new(152)
             [Runtime.InteropServices.Marshal]::Copy($zero, 0, $dialog, 152)
@@ -2727,7 +2925,7 @@ class Win32FileDialog {
             [Runtime.InteropServices.Marshal]::WriteInt32($dialog, 0, 152)
             [Runtime.InteropServices.Marshal]::WriteIntPtr($dialog, 8, $Owner)
             [Runtime.InteropServices.Marshal]::WriteIntPtr($dialog, 24, $filter)
-            [Runtime.InteropServices.Marshal]::WriteInt32($dialog, 44, 1)
+            [Runtime.InteropServices.Marshal]::WriteInt32($dialog, 44, $filterIndex)
             [Runtime.InteropServices.Marshal]::WriteIntPtr($dialog, 48, $file)
             [Runtime.InteropServices.Marshal]::WriteInt32($dialog, 56, 32768)
             # OFN_EXPLORER 0x80000 | OFN_PATHMUSTEXIST 0x800 | OFN_NOCHANGEDIR 0x8, with OFN_FILEMUSTEXIST 0x1000 to open
@@ -2738,7 +2936,18 @@ class Win32FileDialog {
             [Runtime.InteropServices.Marshal]::WriteIntPtr($dialog, 104, $extension)
             [int]$chosen = 0
             if ($Save) { $chosen = [Win32FileDialog]::GetSaveFileNameW($dialog) } else { $chosen = [Win32FileDialog]::GetOpenFileNameW($dialog) }
-            if ($chosen -ne 0) { return [Runtime.InteropServices.Marshal]::PtrToStringUni($file) }
+            if ($chosen -ne 0) {
+                $path = [Runtime.InteropServices.Marshal]::PtrToStringUni($file)
+                $selectedFilter = [Runtime.InteropServices.Marshal]::ReadInt32($dialog,44)
+                if ($Save -and $suffix.Length -gt 4 -and $selectedFilter -eq $filterIndex -and -not [IO.Path]::GetExtension($path)) {
+                    $path += $suffix
+                    # The common dialog checked the name before the full suffix was restored.
+                    if ([IO.File]::Exists($path) -and -not [Win32FileDialog]::ConfirmOverwrite($Owner,$path)) {
+                        return $null
+                    }
+                }
+                return $path
+            }
             [uint]$code = [Win32FileDialog]::CommDlgExtendedError()
             if ($code -ne 0) { throw [InvalidOperationException]::new('File dialog failed: ' + $code) }
             return $null
@@ -3731,6 +3940,10 @@ class CodepadGraphics {
         $brush = $this.Brush($Color)
         [CodepadGraphics]::DrawTextLayout([CodepadGraphics]::Slot($this.target, 28), $this.target, [CodepadGraphics]::Point($X, $Y), $Layout, $brush, 4)
     }
+    [void] SetLayoutTabWidth([IntPtr]$Layout,[single]$Width){
+        [CodepadGraphics]::Check([CodepadGraphics]::SetFormatSingle([CodepadGraphics]::Slot($Layout,8),$Layout,$Width))
+    }
+
     [void] SetLayoutColor([IntPtr]$Layout, [uint]$Start, [uint]$Length, [string]$Color) {
         $range = ([ulong]$Length -shl 32) -bor [ulong]$Start
         $brush = $this.Brush($Color)
@@ -15285,7 +15498,8 @@ if ($VerifyNativeFeatures) {
         for($i=0;$i -lt 100;$i++){if((Read-Replay).EntranceStatus -eq 'Completed'){break};Start-Sleep -Milliseconds 40}
         $entrance=Read-Replay
         $replayChecks.Add([pscustomobject]@{Property='Painted offscreen fade entrance';Expected='Completed, alpha 0 to 255';Observed=$entrance.EntranceStatus;Verdict=if($entrance.EntranceStatus -eq 'Completed' -and $(if($entrance.Settings.entranceAnimation -eq 'slide'){$entrance.Entrance.FromX -gt $entrance.Entrance.ToX}else{$entrance.Entrance.FromX -eq $entrance.Entrance.ToX}) -and $entrance.EntranceSamples.Count -ge 2 -and $entrance.EntranceSamples[-1].Alpha -eq 255 -and $entrance.EntranceSamples[-1].X -eq $entrance.Entrance.ToX -and $entrance.EntranceRestore.OriginalStyle -eq $entrance.EntranceRestore.ObservedStyle){'TRUE'}else{'FALSE'}})
-        $replayChecks.Add([pscustomobject]@{Property='DWM outline disabled';Expected=-2;Observed=$entrance.Appearance.BorderColor;Verdict=if($entrance.Appearance.BorderColor -eq -2){'TRUE'}else{'FALSE'}})
+        $outline=if($null -ne $entrance.Appearance){$entrance.Appearance.BorderColor}else{$entrance.AppearanceError}
+        $replayChecks.Add([pscustomobject]@{Property='DWM outline disabled';Expected=-2;Observed=$outline;Verdict=if($outline -eq -2){'TRUE'}else{'FALSE'}})
         Capture-Replay 'editor'
         Click-Replay 'app-icon'
         $colorKey=(Read-Replay).Settings.windowIcon
@@ -15382,12 +15596,14 @@ if ($VerifyNativeFeatures) {
         foreach($pair in @(@('acrylic',3,2),@('reverseMica',4,3),@('mica',2,1))){
             Click-Replay 'setting-backdrop';Click-Replay ('dropdown-backdrop-'+$pair[2]) $pair[0]
             $d=Read-Replay
-            $replayChecks.Add([pscustomobject]@{Property=('DWM '+$pair[0]);Expected=$pair[1];Observed=$d.Appearance.Observed;Verdict=if($d.Settings.backdrop -eq $pair[0] -and $d.Appearance.Observed -eq $pair[1]){'TRUE'}else{'FALSE'}})
+            $material=if($null -ne $d.Appearance){$d.Appearance.Observed}else{$d.AppearanceError}
+            $replayChecks.Add([pscustomobject]@{Property=('DWM '+$pair[0]);Expected=$pair[1];Observed=$material;Verdict=if($d.Settings.backdrop -eq $pair[0] -and $material -eq $pair[1]){'TRUE'}else{'FALSE'}})
             Capture-Replay $pair[0]
         }
         Click-Replay 'setting-cornerStyle';Click-Replay 'dropdown-cornerStyle-1' 'straight'
         $d=Read-Replay
-        $replayChecks.Add([pscustomobject]@{Property='Straight corner setting';Expected=$false;Observed=$d.Appearance.Curved;Verdict=if(-not $d.Appearance.Curved -and $d.Settings.cornerStyle -eq 'straight'){'TRUE'}else{'FALSE'}})
+        $curved=if($null -ne $d.Appearance){$d.Appearance.Curved}else{$d.AppearanceError}
+        $replayChecks.Add([pscustomobject]@{Property='Straight corner setting';Expected=$false;Observed=$curved;Verdict=if($null -ne $d.Appearance -and -not $curved -and $d.Settings.cornerStyle -eq 'straight'){'TRUE'}else{'FALSE'}})
         Capture-Replay 'straight'
         Click-Replay 'setting-resetIcon'
         $reset=(Read-Replay).Settings.windowIcon
@@ -16448,6 +16664,9 @@ if ($Compare) {
 # default, asks for nothing.
 enum FluentAction {
     ChooseLanguage
+    ToggleLineComment
+    GoToDelimiter
+    ToggleFold
     SelectLanguage
     ContextPage
     InsertControl
@@ -16476,7 +16695,6 @@ enum FluentAction {
     CloseTab
     CloseSpecific
     CloseWindow
-    Exit
     Save
     SaveAs
     SaveAll
@@ -16722,6 +16940,15 @@ class CodepadSettings {
     [bool]$recentFilesEnabled
     [bool]$spellCheck
     [bool]$showStatusBar
+    [bool]$lineNumbers = $true
+    [bool]$currentLineHighlight = $true
+    [bool]$visibleWhitespace
+    [bool]$folding=$true
+    [bool]$matchingDelimiters=$true
+    [bool]$indentGuides = $true
+    [bool]$autoIndent = $true
+    [bool]$indentWithSpaces
+    [int]$tabWidth = 4
     [string]$minimapWidth = 'standard'
     [bool]$minimapSoft = $true
     [bool]$livePinchReflow
@@ -16736,6 +16963,8 @@ class CodepadSettings {
     [Collections.Generic.Dictionary[string,string]]$colors
     [string[]]$ansiColors
     [string]$terminalScheme = 'Campbell'
+    [string]$editorSchemeDark = 'profile'
+    [string]$editorSchemeLight = 'profile'
     [string]$syntaxTheme = 'automatic'
     [string]$syntaxCustom
     [string]$syntaxPreview = 'c'
@@ -16758,7 +16987,7 @@ class CodepadSettings {
     }
 
     [string[]] SettingNames() {
-        return [string[]]@('theme','fontFamily','fontStyle','fontSize','wordWrap','formatting','openingFiles','startupOption','recentFilesEnabled','spellCheck','showStatusBar','minimapWidth','minimapSoft','livePinchReflow','zoom','backdrop','cornerStyle','copyAsFile','backgroundOpacity','gradientEnabled','gradientStrength','colors','ansiColors','terminalScheme','syntaxTheme','syntaxCustom','syntaxPreview','windowIcon','entranceAnimation')
+        return [string[]]@('theme','fontFamily','fontStyle','fontSize','wordWrap','formatting','openingFiles','startupOption','recentFilesEnabled','spellCheck','showStatusBar','lineNumbers','currentLineHighlight','visibleWhitespace','folding','matchingDelimiters','tabWidth','indentWithSpaces','autoIndent','indentGuides','minimapWidth','minimapSoft','livePinchReflow','zoom','backdrop','cornerStyle','copyAsFile','backgroundOpacity','gradientEnabled','gradientStrength','colors','ansiColors','editorSchemeDark','editorSchemeLight','terminalScheme','syntaxTheme','syntaxCustom','syntaxPreview','windowIcon','entranceAnimation')
     }
 
     [object] Get([string]$Name) {
@@ -16774,6 +17003,15 @@ class CodepadSettings {
             'recentFilesEnabled' { return $this.recentFilesEnabled }
             'spellCheck' { return $this.spellCheck }
             'showStatusBar' { return $this.showStatusBar }
+            'lineNumbers' { return $this.lineNumbers }
+            'currentLineHighlight' { return $this.currentLineHighlight }
+            'visibleWhitespace' { return $this.visibleWhitespace }
+            'tabWidth' { return $this.tabWidth }
+            'indentWithSpaces' { return $this.indentWithSpaces }
+            'autoIndent' { return $this.autoIndent }
+            'indentGuides' { return $this.indentGuides }
+            'folding' { return $this.folding }
+            'matchingDelimiters' { return $this.matchingDelimiters }
             'minimapWidth' { return $this.minimapWidth }
             'minimapSoft' { return $this.minimapSoft }
             'livePinchReflow' { return $this.livePinchReflow }
@@ -16785,6 +17023,8 @@ class CodepadSettings {
             'gradientEnabled' { return $this.gradientEnabled }
             'gradientStrength' { return $this.gradientStrength }
             'colors' { return $this.colors }
+            'editorSchemeDark' { return $this.editorSchemeDark }
+            'editorSchemeLight' { return $this.editorSchemeLight }
             'terminalScheme' { return $this.terminalScheme }
             'syntaxTheme' { return $this.syntaxTheme }
             'syntaxPreview' { return $this.syntaxPreview }
@@ -16809,6 +17049,15 @@ class CodepadSettings {
             'recentFilesEnabled' { $this.recentFilesEnabled = $Value; return }
             'spellCheck' { $this.spellCheck = $Value; return }
             'showStatusBar' { $this.showStatusBar = $Value; return }
+            'lineNumbers' { $this.lineNumbers = $Value; return }
+            'currentLineHighlight' { $this.currentLineHighlight = $Value; return }
+            'visibleWhitespace' { $this.visibleWhitespace = $Value; return }
+            'tabWidth' { $this.tabWidth = [Math]::Clamp([int]$Value,1,16); return }
+            'indentWithSpaces' { $this.indentWithSpaces = [bool]$Value; return }
+            'autoIndent' { $this.autoIndent = [bool]$Value; return }
+            'indentGuides' { $this.indentGuides = [bool]$Value; return }
+            'folding' { $this.folding = [bool]$Value; return }
+            'matchingDelimiters' { $this.matchingDelimiters = [bool]$Value; return }
             'minimapWidth' {
                 $choice=[string]$Value
                 if($choice -eq 'compact' -or $choice -eq 'standard' -or $choice -eq 'wide'){$this.minimapWidth=$choice;return}
@@ -16826,6 +17075,8 @@ class CodepadSettings {
             'gradientEnabled' { $this.gradientEnabled = $Value; return }
             'gradientStrength' { $this.gradientStrength = $Value; return }
             'colors' { $this.colors = [CodepadSettings]::ColorTable($Value); return }
+            'editorSchemeDark' { $this.editorSchemeDark = [string]$Value; return }
+            'editorSchemeLight' { $this.editorSchemeLight = [string]$Value; return }
             'terminalScheme' { $this.terminalScheme = [string]$Value; return }
             'syntaxTheme' { $this.syntaxTheme = [string]$Value; return }
             'syntaxPreview' {
@@ -16847,6 +17098,41 @@ class CodepadSettings {
             'entranceAnimation' { $this.entranceAnimation = $Value; return }
         }
         throw [ArgumentException]::new("No setting is named '$Name'.")
+    }
+
+    [CodepadColorScheme] TerminalAppearance([string]$Name){
+        $scheme=[CodepadColorScheme]::ResolveTerminal($Name,$this.ansiColors)
+        if($Name -eq 'custom'){
+            if($this.colors['terminalForeground']){$scheme.Foreground=$this.colors['terminalForeground']}
+            if($this.colors['terminalBackground']){$scheme.Background=$this.colors['terminalBackground']}
+            if($this.colors['terminalCursor']){$scheme.CursorColor=$this.colors['terminalCursor']}
+            if($this.colors['terminalSelection']){$scheme.SelectionBackground=$this.colors['terminalSelection']}
+        }
+        return $scheme
+    }
+
+    [CodepadColorScheme] EditorAppearance([bool]$Light,[CodepadColorScheme]$Profile){
+        if($null -eq $Profile){return $null}
+        $name=$this.editorSchemeDark
+        if($Light){$name=$this.editorSchemeLight}
+        if(!$name -or $name -eq 'profile'){return $Profile}
+        return $this.TerminalAppearance($name)
+    }
+
+    [string[]] EditorSyntax([bool]$Light,[CodepadColorScheme]$Profile,[CodepadColorScheme]$Appearance){
+        if($null -ne $Appearance -and ![object]::ReferenceEquals($Appearance,$Profile)){
+            $background=$Appearance.Background
+            $red=[Convert]::ToInt32($background.Substring(1,2),16)
+            $green=[Convert]::ToInt32($background.Substring(3,2),16)
+            $blue=[Convert]::ToInt32($background.Substring(5,2),16)
+            $Light=299*$red+587*$green+114*$blue -ge 150000
+            $Profile=$null
+        }
+        return $this.ResolveSyntax($Light,$Profile)
+    }
+
+    [string[]] EditorSyntax([bool]$Light,[CodepadColorScheme]$Profile){
+        return $this.EditorSyntax($Light,$Profile,$this.EditorAppearance($Light,$Profile))
     }
 
     # Slots 8–14 are lexical classifications shared by the editor and minimap.
@@ -16882,7 +17168,7 @@ class CodepadSettings {
 
     # The colour roles in the order the Settings page lists them; config.ini writes them in this order.
     static [string[]] ColorRoles() {
-        return [string[]]@('foreground','tabs','cursor','selectionBackground','topLeft','topRight','bottomLeft','bottomRight','chrome')
+        return [string[]]@('foreground','tabs','cursor','selectionBackground','topLeft','topRight','bottomLeft','bottomRight','chrome','terminalForeground','terminalBackground','terminalCursor','terminalSelection')
     }
 
     # A setting's value as config.ini writes it: true/false, invariant integers, text as it is.
@@ -16981,7 +17267,7 @@ $settings.theme='dark';$settings.fontFamily='Consolas';$settings.fontStyle='Regu
 $settings.openingFiles='newTab';$settings.startupOption='continueSession';$settings.recentFilesEnabled=$false;$settings.spellCheck=$true;$settings.showStatusBar=$true;$settings.zoom=100
 $settings.backdrop='solid';$settings.entranceAnimation='fade';$settings.cornerStyle='curved';$settings.copyAsFile=$false
 $settings.backgroundOpacity=85;$settings.gradientEnabled=$false;$settings.gradientStrength=30
-$settings.colors=[CodepadSettings]::ColorTable(@{foreground='';tabs='';cursor='';selectionBackground='';topLeft='#272727';topRight='#272727';bottomLeft='#272727';bottomRight='#272727';chrome=''})
+$settings.colors=[CodepadSettings]::ColorTable(@{foreground='';tabs='';cursor='';selectionBackground='';topLeft='#272727';topRight='#272727';bottomLeft='#272727';bottomRight='#272727';chrome='';terminalForeground='';terminalBackground='';terminalCursor='';terminalSelection=''})
 $settings.ansiColors=@('#0C0C0C','#C50F1F','#13A10E','#C19C00','#0037DA','#881798','#3A96DD','#CCCCCC','#767676','#E74856','#16C60C','#F9F1A5','#3B78FF','#B4009E','#61D6D6','#F2F2F2')
 $settings.windowIcon='default'
 $store=[CodepadIdentity]::Storage()
@@ -17290,12 +17576,24 @@ class CodepadMenuEntry {
 }
 # One line of the document as the editor's gate drew it this frame: its line number, where it starts in the text,
 # its length without the line break, its top in window coordinates, its laid-out height and its text layout.
+enum CodepadTokenKind {
+    Unknown
+    Comment
+    Directive
+    String
+    Number
+    Variable
+    Keyword
+    Type
+}
 class CodepadSourceSpan {
     [int]$Start
     [int]$Length
     [int]$Palette
+    [CodepadTokenKind]$Kind
     CodepadSourceSpan([int]$Start,[int]$Length,[int]$Palette){
         $this.Start=$Start;$this.Length=$Length;$this.Palette=$Palette
+        if($Palette -ge 8 -and $Palette -le 14){$this.Kind=[CodepadTokenKind]($Palette-7)}
     }
 }
 
@@ -17763,11 +18061,21 @@ class CodepadLexerProvider {
     }
 
     static [CodepadLexerProvider] ForPath([string]$Path){
+        $language=[CodepadLexerProvider]::LanguageForPath($Path)
+        if($null -ne $language){return $language.Provider}
+        return $null
+    }
+
+    static [CodepadLanguage] LanguageForPath([string]$Path){
         $filename=[IO.Path]::GetFileName($Path)
         foreach($language in [CodepadLexerProvider]::Catalog){
-            if([CodepadLanguage]::ContainsName($language.Filenames,$filename)){return $language.Provider}
+            if([CodepadLanguage]::ContainsName($language.Filenames,$filename)){return $language}
         }
-        return [CodepadLexerProvider]::ForExtension([IO.Path]::GetExtension($Path))
+        $extension=[IO.Path]::GetExtension($Path)
+        foreach($language in [CodepadLexerProvider]::Catalog){
+            if([CodepadLanguage]::ContainsName($language.Extensions,$extension)){return $language}
+        }
+        return $null
     }
 
 
@@ -17795,7 +18103,44 @@ class CodepadLexerProvider {
 }
 
 # Each entry after the initial one is the preceding line's outgoing state.
+class CodepadStructuralToken {
+    [int]$Offset
+    [char]$Delimiter
+
+    static [CodepadStructuralToken[]] FromLine([string]$Text,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+        $tokens=[Collections.Generic.List[CodepadStructuralToken]]::new()
+        $spanIndex=0
+        for($i=0;$i -lt $Text.Length;$i++){
+            $character=$Text[$i]
+            if('()[]{}'.IndexOf($character) -lt 0){continue}
+            while($spanIndex -lt $Spans.Count -and $Spans[$spanIndex].Start+$Spans[$spanIndex].Length -le $i){$spanIndex++}
+            if($spanIndex -lt $Spans.Count -and $Spans[$spanIndex].Start -le $i){continue}
+            $token=[CodepadStructuralToken]::new()
+            $token.Offset=$i
+            $token.Delimiter=$character
+            $tokens.Add($token)
+        }
+        return $tokens.ToArray()
+    }
+}
+
+class CodepadStructuralLine {
+    [CodepadStructuralToken[]]$Tokens
+}
 class CodepadSyntaxCache {
+    hidden [Collections.Generic.Dictionary[string,CodepadStructuralLine]]$StructureLines =
+        [Collections.Generic.Dictionary[string,CodepadStructuralLine]]::new([StringComparer]::Ordinal)
+
+    [CodepadStructuralLine] Structure([CodepadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
+        $key="$LexicalKey|$State|$Text"
+        if(!$this.StructureLines.ContainsKey($key)){
+            if($this.StructureLines.Count -ge 256){$this.StructureLines.Clear()}
+            $line=[CodepadStructuralLine]::new()
+            $line.Tokens=[CodepadStructuralToken]::FromLine($Text,$this.Get($Provider,$Text,$State,$LexicalKey))
+            $this.StructureLines[$key]=$line
+        }
+        return $this.StructureLines[$key]
+    }
     hidden [Collections.Generic.Dictionary[string,Collections.Generic.List[CodepadSourceSpan]]]$Lines
 
     [Collections.Generic.List[CodepadSourceSpan]] Get([CodepadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
@@ -18477,7 +18822,7 @@ function Apply-WindowAppearance {
         $ui.Appearance=$window.Appearance($settings.backdrop,($ui.Theme -eq 'dark'),($settings.cornerStyle -eq 'curved'))
         # A solid window has no material behind it, so everything is painted opaque.
         $ui.BackdropActive=$settings.backdrop -ne 'solid';$ui.AppearanceError=''
-    }catch{$ui.BackdropActive=$false;$ui.AppearanceError=$_.Exception.Message}
+    }catch{$ui.Appearance=$null;$ui.BackdropActive=$false;$ui.AppearanceError=$_.Exception.Message}
     $graphics.CornerStyle(($settings.cornerStyle -eq 'curved'));Invalidate
 }
 function Initialize-IconCatalog {
@@ -18708,23 +19053,26 @@ function Write-CodepadConfig([string]$Destination){
 }
 function Persist {
     if($NoSession -or $SeparateWindow -or $DetachedSession){return}
-    if($window -and $window.Info().Alive){
-        $null=[IO.Directory]::CreateDirectory($store)
-        $temporary=$placementPath+'.tmp'
-        $placementWriter=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
-        try{$window.Placement().Write($placementWriter)}finally{$placementWriter.Dispose()}
-        [IO.File]::Move($temporary,$placementPath,$true)
-    }
     # Each file is written beside its destination and moved over it, so a reader never sees half a file.
-    $null=[IO.Directory]::CreateDirectory($store)
+    $errorMessage=''
+    $suffix='.'+[Environment]::ProcessId+'.tmp'
+    $temporary=$sessionPath+$suffix
+    try{
+        $null=[IO.Directory]::CreateDirectory($store)
+        $sessionWriter=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
+        try{$model.WriteSession($sessionWriter,($settings.startupOption -eq 'continueSession'))}finally{$sessionWriter.Dispose()}
+        [IO.File]::Move($temporary,$sessionPath,$true)
+    }catch{$errorMessage='Session could not be saved: '+$_.Exception.Message}
     try{
         Write-CodepadConfig $userConfigPath
-        $ui.PersistError=''
-    }catch{$ui.PersistError='Settings could not be saved: '+$_.Exception.Message;$ui.Dirty=$true}
-    $temporary=$sessionPath+'.tmp'
-    $sessionWriter=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
-    try{$model.WriteSession($sessionWriter,($settings.startupOption -eq 'continueSession'))}finally{$sessionWriter.Dispose()}
-    [IO.File]::Move($temporary,$sessionPath,$true)
+        if($window -and $window.Info().Alive){
+            $temporary=$placementPath+$suffix
+            $placementWriter=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
+            try{$window.Placement().Write($placementWriter)}finally{$placementWriter.Dispose()}
+            [IO.File]::Move($temporary,$placementPath,$true)
+        }
+    }catch{if(-not $errorMessage){$errorMessage='Preferences could not be saved: '+$_.Exception.Message}}
+    if($ui.PersistError -cne $errorMessage){$ui.PersistError=$errorMessage;$ui.Dirty=$true}
 }
 function Invalidate([bool]$Caret=$false){$ui.Dirty=$true;if($Caret){$ui.EnsureCaret=$true;$ui.Blink=$true;$ui.LastBlink=[DateTime]::UtcNow}}
 function Node([string]$Id,[double]$X,[double]$Y,[double]$W,[double]$H,[FluentAction]$Action,[object]$Data=$null,[string]$Cursor='pointer'){
@@ -18784,6 +19132,22 @@ function Open-Modal([string]$Title,[string]$Message,[CodepadModalButton[]]$Butto
     $ui.Menu='';$ui.Dropdown=$null;$ui.Modal=[CodepadModal]@{Title=$Title;Message=$Message;Buttons=$Buttons;Input=$HasInput;Value=$Value}
     if($HasInput){$ui.Focus='dialog-input';$ui.InputAnchor=0;$ui.InputFocus=$Value.Length}else{$ui.Focus='modal'}
     Invalidate
+}
+function Invoke-ModalButton([CodepadModalButton]$Button=$null){
+    [CodepadModal]$modal=$ui.Modal
+    if($null -eq $modal){return}
+    if($null -eq $Button){
+        foreach($option in $modal.Buttons){
+            if($null -eq $Button -or $option.Primary){$Button=$option}
+            if($option.Primary){break}
+        }
+    }
+    if($null -eq $Button){return}
+    if($Button.Action -eq [FluentAction]::InsertLink){Command $Button.Action;return}
+    $value=$modal.Value
+    $ui.Modal=$null
+    if($Button.Action -in @([FluentAction]::GotoConfirm,[FluentAction]::RunPowerShell)){Command $Button.Action $value}
+    else{Command $Button.Action $Button.Data}
 }
 function Report-ClipboardFailure {
     $ui.ClipboardError='Clipboard unavailable. Try again.'
@@ -18927,7 +19291,26 @@ function Complete-TabTransfer([datetime]$Now){
 function Save-Document([CodepadTab]$Tab,[bool]$SaveAs=$false){
     try{
         $destination=$Tab.Document.Path
-        if($SaveAs -or -not $destination){$suggested=$Tab.Document.Title;if(-not [IO.Path]::GetExtension($suggested)){$suggested+='.txt'};$destination=[Win32FileDialog]::Choose($window.Handle(),$true,$suggested)}
+        if($SaveAs -or -not $destination){
+            $suggested=$Tab.Document.Title
+            $languageId=$Tab.View.LanguageId
+            if($destination){
+                $suggested=[IO.Path]::GetFileName($destination)
+                $languageId=''
+                $language=[CodepadLexerProvider]::LanguageForPath($destination)
+                if($null -ne $language){$languageId=$language.Id}
+            }else{
+                $language=[CodepadLexerProvider]::Language($languageId)
+                if($language -and $language.Extensions.Length -gt 0){
+                    $suggested=[IO.Path]::ChangeExtension($suggested,$language.Extensions[0])
+                }elseif($languageId -eq 'plain-text'){
+                    $suggested=[IO.Path]::ChangeExtension($suggested,'.txt')
+                }elseif(-not [IO.Path]::GetExtension($suggested)){
+                    if($Tab.Document.Markdown){$suggested+='.md'}else{$suggested+='.txt'}
+                }
+            }
+            $destination=[Win32FileDialog]::Choose($window.Handle(),$true,$suggested,$languageId)
+        }
         if(-not $destination){return $false}
         $savedDocument=$model.Save($Tab.Id,$destination)
         try{Remember-RecentFile $savedDocument.Path}catch{}
@@ -18936,6 +19319,10 @@ function Save-Document([CodepadTab]$Tab,[bool]$SaveAs=$false){
 }
 function Test-AnyModified{foreach($candidate in $state.Tabs){if($candidate.Document.Dirty){return $true}};return $false}
 function Request-Close([int]$TabId=0){
+    if(-not $TabId -and -not $NoSession -and -not $SeparateWindow -and -not $DetachedSession -and $settings.startupOption -eq 'continueSession'){
+        Persist
+        if(-not $ui.PersistError){$ui.Running=$false;return}
+    }
     if($TabId){[CodepadTab]$tab=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $TabId){$tab=$candidate;break}};if(-not $tab -or -not $tab.Document.Dirty -or -not $model.IsLastView($TabId)){$model.CloseTab($TabId);Invalidate $true;return};Open-Modal 'Codepad' "Do you want to save changes to $($tab.Caption())?" @(@{Text='Save';Action=[FluentAction]::SaveCloseTab;Data=$TabId;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardTab;Data=$TabId},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
     elseif(Test-AnyModified){Open-Modal 'Codepad' 'You have unsaved changes. Do you want to save before closing?' @(@{Text='Save All';Action=[FluentAction]::SaveCloseWindow;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardWindow},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
     else{$ui.Running=$false}
@@ -18943,6 +19330,9 @@ function Request-Close([int]$TabId=0){
 function Command([FluentAction]$Action,[object]$Data=$null){
     $tab=$model.Active()
     switch($Action){
+        ([FluentAction]::ToggleLineComment){Toggle-LineComment $tab}
+        ([FluentAction]::GoToDelimiter){GoTo-EditorDelimiter $tab}
+        ([FluentAction]::ToggleFold){Toggle-EditorFold ([int[]]$Data)}
         ([FluentAction]::ChooseLanguage){
             $target=[string]$Data
             $title=if($target -eq 'preview'){'Preview language'}else{'Document language'}
@@ -18980,12 +19370,11 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::CloseTab){Request-Close $tab.Id}
         ([FluentAction]::CloseSpecific){Request-Close ([int]$Data)}
         ([FluentAction]::CloseWindow){Request-Close}
-        ([FluentAction]::Exit){Request-Close}
         ([FluentAction]::Save){$null=Save-Document $tab}
         ([FluentAction]::SaveAs){$null=Save-Document $tab $true}
         ([FluentAction]::SaveAll){foreach($document in $state.Tabs){if($document.Document.Dirty -and -not (Save-Document $document)){break}}}
         ([FluentAction]::ScrollTabs){$ui.TabOffset+=[int]$Data;Invalidate;return}
-        ([FluentAction]::OpenFile){try{Open-EditorFile ([Win32FileDialog]::Choose($window.Handle(),$false,''))}catch{Open-Modal 'Open file' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
+        ([FluentAction]::OpenFile){try{Open-EditorFile ([Win32FileDialog]::Choose($window.Handle(),$false,'',''))}catch{Open-Modal 'Open file' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
         ([FluentAction]::OpenRecent){try{Open-EditorFile ([string]$Data)}catch{Open-Modal 'Open file' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})}}
         ([FluentAction]::ContextPage){$ui.ContextPage=[string]$Data;$ui.ContextSelection='';$ui.Hover='';Invalidate;return}
         ([FluentAction]::InsertControl){$model.Insert([string][char][int]$Data,$false)}
@@ -19022,7 +19411,15 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::EditAnsi){
             $entry=[string]$Data
             if($entry.StartsWith('syntax-')){Open-CanvasColorPicker 'syntax' ([int]$entry.Substring(7))}
-            elseif($entry -eq 'terminal-copy'){$settings.ansiColors=[CodepadColorScheme]::ResolveTerminal($settings.terminalScheme,$settings.ansiColors).Ansi;$settings.terminalScheme='custom'}
+            elseif($entry -eq 'terminal-copy'){
+                $scheme=$settings.TerminalAppearance($settings.terminalScheme)
+                $settings.ansiColors=$scheme.Ansi
+                $settings.colors['terminalForeground']=$scheme.Foreground
+                $settings.colors['terminalBackground']=$scheme.Background
+                $settings.colors['terminalCursor']=$scheme.CursorColor
+                $settings.colors['terminalSelection']=$scheme.SelectionBackground
+                $settings.terminalScheme='custom'
+            }
             else{Open-CanvasColorPicker '' ([int]$Data)}
         }
         ([FluentAction]::CycleIcon){Step-WindowIcon 1}
@@ -19182,7 +19579,7 @@ function Sync-ColorPickerInputs {
 function Commit-ColorPicker {
     $p=$ui.ColorPicker;if(-not $p){return}
     if($p.Role -eq 'syntax'){
-        $palette=$settings.ResolveSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)
+        $palette=$settings.EditorSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)
         $palette[$p.Ansi]=$p.Hex
         $settings.syntaxCustom=[string]::Join('|',$palette,8,7)
         $settings.syntaxTheme='custom'
@@ -19192,7 +19589,15 @@ function Commit-ColorPicker {
 }
 function Open-CanvasColorPicker([string]$Role,[int]$Ansi=-1){
     $anchor=if($ui.Nodes.ContainsKey($ui.Pressed)){$ui.Nodes[$ui.Pressed].Rect}else{@(($ui.Width-60),80,32,32)}
-    $hex=if($Role -eq 'syntax'){$settings.ResolveSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)[$Ansi]}elseif($Ansi -ge 0){$settings.ansiColors[$Ansi]}else{Role-Color $Role}
+    $hex=if($Role.StartsWith('terminal',[StringComparison]::Ordinal)){
+        $scheme=$settings.TerminalAppearance('custom')
+        switch($Role){
+            'terminalForeground' {$scheme.Foreground}
+            'terminalBackground' {$scheme.Background}
+            'terminalCursor' {$scheme.CursorColor}
+            'terminalSelection' {$scheme.SelectionBackground}
+        }
+    }elseif($Role -eq 'syntax'){$settings.EditorSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)[$Ansi]}elseif($Ansi -ge 0){$settings.ansiColors[$Ansi]}else{Role-Color $Role}
     $ui.ColorPicker=[CodepadColorPicker]@{Role=$Role;Ansi=$Ansi;H=0.0;S=0.0;V=1.0;Hex=$hex;R=0;G=0;B=0;Mode='RGB';Inputs=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase);Anchor=$anchor;Scroll=0.0;Invalid='';OpenedUtc=[DateTime]::UtcNow}
     $ui.Focus='color-picker';$ui.Dropdown=$null;Set-ColorPickerHex $hex;Sync-ColorPickerInputs;Invalidate
 }
@@ -19476,6 +19881,151 @@ function Get-LineText([int]$LineNumber){
 
 # The layout of one line in the editor's format, reused while the same text is drawn in the same format. Layouts
 # not used by a frame are released at the end of Paint-Editor.
+function Toggle-LineComment([CodepadTab]$Tab){
+    $provider=[CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
+    if($null -eq $provider -or ($Tab.Document.Markdown -and $Tab.View.Formatted)){return}
+    $prefix='//'
+    if($provider.Identity() -eq [CodepadLexerKind]::PowerShell){$prefix='#'}
+    elseif($provider.Identity() -in @([CodepadLexerKind]::Json,[CodepadLexerKind]::Html,[CodepadLexerKind]::Xml,[CodepadLexerKind]::Svg)){return}
+    $low=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus)
+    $high=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
+    $document=$Tab.Document
+    $first=$document.LineOf($low)
+    $last=$document.LineOf([Math]::Max($low,$high-1))
+    $start=$document.LineStart($first)
+    $end=$document.LineEnd($last,$document.LineCount())
+    $lines=$document.GetText($start,$end-$start).Split([char]10)
+    $uncomment=$true
+    $changed=$false
+    foreach($line in $lines){
+        $trimmed=$line.TrimStart()
+        if(!$trimmed){continue}
+        $changed=$true
+        if(!$trimmed.StartsWith($prefix,[StringComparison]::Ordinal)){$uncomment=$false}
+    }
+    if(!$changed){return}
+    for($i=0;$i -lt $lines.Length;$i++){
+        $line=$lines[$i]
+        $trimmed=$line.TrimStart()
+        if(!$trimmed){continue}
+        $indent=$line.Length-$trimmed.Length
+        if($uncomment){
+            $remove=$prefix.Length
+            if($trimmed.Length -gt $remove -and $trimmed[$remove] -eq [char]32){$remove++}
+            $lines[$i]=$line.Remove($indent,$remove)
+        }else{$lines[$i]=$line.Insert($indent,$prefix+' ')}
+    }
+    $backward=$Tab.View.Anchor -gt $Tab.View.Focus
+    $replacement=[string]::Join([string][char]10,$lines,0,$lines.Length)
+    $model.Select($start,$end)
+    $model.Insert($replacement,$false)
+    if($backward){$model.Select($start+$replacement.Length,$start)}
+    else{$model.Select($start,$start+$replacement.Length)}
+}
+
+function Get-StructuralLine([CodepadTab]$Tab,[CodepadLexerProvider]$Provider,[string]$LexicalKey,[int]$Line){
+    $document=$Tab.Document
+    if($null -eq $document.LexicalCache){$document.LexicalCache=[CodepadLexicalCache]::new()}
+    $start=$document.LineStart($Line)
+    $source=$document.GetText($start,$document.LineEnd($Line,$document.LineCount())-$start)
+    $incoming=$document.LexicalCache.Entry($document,$Provider,0,$Line)
+    return $ui.SyntaxLines.Structure($Provider,$source,$incoming,$LexicalKey)
+}
+
+function Update-DelimiterPair([CodepadTab]$Tab,[CodepadViewport]$Viewport,[CodepadLexerProvider]$Provider,[string]$LexicalKey,[int]$ScanLimit=128){
+    $cacheKey="$($Tab.Document.Revision)|$($Viewport.Focus)|$LexicalKey"
+    if($Viewport.DelimiterKey -ceq $cacheKey){return}
+    $Viewport.DelimiterKey=$cacheKey
+    $Viewport.DelimiterPair=$null
+    $document=$Tab.Document
+    if($document.Length -eq 0){return}
+    $position=$Viewport.Focus
+    if($position -ge $document.Length -or '()[]{}'.IndexOf($document.At($position)) -lt 0){$position--}
+    if($position -lt 0 -or '()[]{}'.IndexOf($document.At($position)) -lt 0){return}
+    $line=$document.LineOf($position)
+    $start=$document.LineStart($line)
+    [CodepadStructuralLine]$structure=Get-StructuralLine $Tab $Provider $LexicalKey $line
+    $tokens=$structure.Tokens
+    $slot=0
+    while($slot -lt $tokens.Length -and $tokens[$slot].Offset -lt $position-$start){$slot++}
+    if($slot -ge $tokens.Length -or $tokens[$slot].Offset -ne $position-$start){return}
+    $step=1
+    $opening='([{'
+    $closing=')]}'
+    if($closing.IndexOf($tokens[$slot].Delimiter) -ge 0){$step=-1;$opening=')]}';$closing='([{'}
+    $stack=[Collections.Generic.Stack[int]]::new()
+    $count=$document.LineCount()
+    for($scanned=0;$scanned -lt $ScanLimit -and $line -ge 0 -and $line -lt $count;$scanned++){
+        while($slot -ge 0 -and $slot -lt $tokens.Length){
+            $token=$tokens[$slot]
+            $kind=$opening.IndexOf($token.Delimiter)
+            if($kind -ge 0){$stack.Push($kind)}
+            else{
+                if($stack.Count -eq 0 -or $stack.Pop() -ne $closing.IndexOf($token.Delimiter)){return}
+                if($stack.Count -eq 0){$Viewport.DelimiterPair=[int[]]@($position,($start+$token.Offset));return}
+            }
+            $slot+=$step
+        }
+        $line+=$step
+        if($line -lt 0 -or $line -ge $count){break}
+        $start=$document.LineStart($line)
+        $structure=Get-StructuralLine $Tab $Provider $LexicalKey $line
+        $tokens=$structure.Tokens
+        if($step -gt 0){$slot=0}else{$slot=$tokens.Length-1}
+    }
+}
+
+function GoTo-EditorDelimiter([CodepadTab]$Tab){
+    if($Tab.Document.Markdown -and $Tab.View.Formatted){return}
+    $provider=[CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
+    if($null -eq $provider -or $provider.Identity() -in @([CodepadLexerKind]::Html,[CodepadLexerKind]::Xml,[CodepadLexerKind]::Svg)){return}
+    $key="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
+    Update-DelimiterPair $Tab $Tab.View $provider $key
+    if($null -ne $Tab.View.DelimiterPair){
+        $position=$Tab.View.DelimiterPair[1]
+        $model.Select($position,$position)
+    }
+}
+
+function Toggle-EditorFold([int[]]$Target){
+    $tab=$model.Active()
+    $tab.FocusViewport($Target[0] -ne 0)
+    $view=$tab.View
+    $line=$Target[1]
+    $sourceTop=$view.SourceScroll()
+    for($i=0;$i -lt $view.Folds.Count;$i++){
+        if($view.Folds[$i].Start -eq $line){
+            $view.Folds.RemoveAt($i)
+            $view.SetSourceScroll($sourceTop)
+            $view.ScrollLimitKey=''
+            return
+        }
+    }
+    $provider=[CodepadLexerProvider]::ForViewport($tab.Document.Path,$view.LanguageId)
+    if($null -eq $provider){return}
+    $document=$tab.Document
+    $probe=[CodepadViewport]::new()
+    $probe.Focus=$document.LineStart($line)+$Target[2]
+    $key="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
+    Update-DelimiterPair $tab $probe $provider $key 2048
+    if($null -eq $probe.DelimiterPair){return}
+    $end=$document.LineOf($probe.DelimiterPair[1])
+    if($end -le $line){return}
+    $index=0
+    while($index -lt $view.Folds.Count -and $view.Folds[$index].Start -lt $line){$index++}
+    while($index -lt $view.Folds.Count -and $view.Folds[$index].Start -le $end){$view.Folds.RemoveAt($index)}
+    $fold=[CodepadFold]::new()
+    $fold.Start=$line
+    $fold.End=$end
+    $view.Folds.Insert($index,$fold)
+    if($document.LineOf($view.Focus) -gt $line -and $document.LineOf($view.Focus) -le $end){
+        $position=$document.LineEnd($line,$document.LineCount())
+        $model.Select($position,$position)
+    }
+    $view.SetSourceScroll($sourceTop)
+    $view.ScrollLimitKey=''
+}
+
 function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='',[CodepadLexerProvider]$Provider,[string]$LexicalKey='',[string[]]$AnsiColors,[CodepadViewport]$Viewport,[double]$Width=0){
     if($null -eq $ui.LineLayouts){$ui.LineLayouts=[Collections.Generic.Dictionary[string,IntPtr]]::new();$ui.LineLayoutsUsed=[Collections.Generic.HashSet[string]]::new()}
     if($null -eq $Viewport){$Viewport=$model.Active().View}
@@ -19484,10 +20034,13 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
     $viewportKey=$Viewport.LayoutId
     $fontSize=[int]$settings.fontSize*96/72*([int]$Viewport.Zoom/100)
     $weight=if($settings.fontStyle.Contains('Bold')){700}else{400};$italic=$settings.fontStyle.Contains('Italic')
-    $available=[Math]::Max(1,$Width-32-12)
-    $key="$viewportKey|$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$available|$LexicalKey|$SyntaxState|$PaletteKey|$($Viewport.Minimap)|$Text"
+    $available=[Math]::Max(1,$Width-32-12-$Viewport.GutterWidth)
+    $key="$viewportKey|$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$available|$LexicalKey|$SyntaxState|$PaletteKey|$($settings.tabWidth)|$($Viewport.Minimap)|$Text"
     if(-not $ui.LineLayouts.ContainsKey($key)){
         $layout=$graphics.Layout($Text,$settings.fontFamily,$fontSize,$available,[bool]$Viewport.Wrap,$weight,$italic,($fontSize*1.45))
+        if($Viewport.GutterWidth -gt 0 -or $null -ne [CodepadLexerProvider]::ForViewport($model.Active().Document.Path,$Viewport.LanguageId)){
+            $graphics.SetLayoutTabWidth($layout,[single]($fontSize*0.55*$settings.tabWidth))
+        }
         if($Viewport.RightToLeft){$graphics.ReadRightToLeft($layout)}
         if($SyntaxState -ge 0){
             $spans=$ui.SyntaxLines.Get($Provider,$Text,$SyntaxState,$LexicalKey)
@@ -19723,34 +20276,64 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $Viewport.Rect=@($X,80.0,$Width,$H)
     $nodeId=if($Right){'editor-area-right'}else{'editor-area'}
     $scrollId=if($Right){'editor-scrollbar-right'}else{'editor-scrollbar'}
-    $scheme=$tab.Scheme
-    if(-not $settings.gradientEnabled){
+    $scheme=$settings.EditorAppearance(($ui.Theme -eq 'light'),$Tab.Scheme)
+    if($null -ne $scheme -or -not $settings.gradientEnabled){
         $background=if($null -ne $scheme){Surface-Hex $scheme.Background}else{Surface-Color 'bg-editor'}
         $graphics.Fill($X,80,$Width,$h,$background,0)
+        if($settings.gradientEnabled){
+            $graphics.Clip($X,80,$Width,$h)
+            $graphics.FourCorner(0,0,$ui.Width,$ui.Height,[string[]]@($settings.colors.topLeft,$settings.colors.topRight,$settings.colors.bottomLeft,$settings.colors.bottomRight),[single]($settings.gradientStrength/100.0))
+            $graphics.Unclip()
+        }
     }
     Node $nodeId $X 80 $Width $h ([FluentAction]::Editor) $Right 'text'
     $showMap=$Viewport.Minimap -and $Width -ge 300
     [double]$mapWidth=if($showMap){$settings.MinimapWidthInDips()+8.0}else{0.0}
-    $available=[Math]::Max(1,$Width-$mapWidth-32-12);$view=$h-28
-    $formatted=$tab.Document.Markdown -and $Viewport.Formatted
+    $formatted=$Tab.Document.Markdown -and $Viewport.Formatted
+    $codeView=!$formatted -and ($null -ne [CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Viewport.LanguageId) -or $Tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal))
+    $Viewport.GutterWidth=0
+    if($codeView -and $settings.lineNumbers){
+        $digits=$Tab.Document.LineCount().ToString().Length
+        $Viewport.GutterWidth=[Math]::Ceiling((Measure-LabelWidth ('0'*$digits) 12)+13)
+    }
+    $provider=[CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Viewport.LanguageId)
+    $structural=$null -ne $provider -and !$formatted -and $provider.Identity() -notin @([CodepadLexerKind]::Html,[CodepadLexerKind]::Xml,[CodepadLexerKind]::Svg)
+    $folding=$structural -and $settings.folding
+    if($folding){$Viewport.GutterWidth+=18}
+    if($Viewport.FoldRevision -ne $Tab.Document.Revision -or $Viewport.FoldLanguage -cne $Viewport.LanguageId -or !$folding){
+        if($Viewport.Folds.Count){$Viewport.ScrollY=$Viewport.SourceScroll();$Viewport.Folds.Clear();$Viewport.ScrollLimitKey=''}
+        $Viewport.FoldRevision=$Tab.Document.Revision
+        $Viewport.FoldLanguage=$Viewport.LanguageId
+    }
+    $available=[Math]::Max(1,$Width-$mapWidth-32-12-$Viewport.GutterWidth);$view=$h-28
     $horizontalKey="$($Tab.Document.Revision)|$available|$($Viewport.Zoom)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$formatted|$($settings.fontSize)|$($settings.fontFamily)|$($settings.fontStyle)"
     if($Viewport.HorizontalLimitKey -cne $horizontalKey){$Viewport.HorizontalLimitKey=$horizontalKey;$Viewport.MaxScrollX=0}
     if($Viewport.Wrap){$Viewport.ScrollX=0}
     $Viewport.HorizontalTrack=$null
     $lineCount=$Tab.Document.LineCount()
     if($Viewport.ZoomAnchorLine -ge 0){
-        $zoomLine=[Math]::Min($Viewport.ZoomAnchorLine,$lineCount-1)
-        $zoomHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $zoomLine) $formatted $Viewport $Width)).Height
+        $zoomLine=$Viewport.VisibleRow([Math]::Min($Viewport.ZoomAnchorLine,$lineCount-1))
+        $zoomHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText ($Viewport.SourceLine($zoomLine))) $formatted $Viewport $Width)).Height
         $offset=$Viewport.ZoomAnchorFraction*$zoomHeight-($Viewport.ZoomAnchorY-94)
         while($offset -lt 0 -and $zoomLine -gt 0){
             $zoomLine--
-            $zoomHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $zoomLine) $formatted $Viewport $Width)).Height
+            $zoomHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText ($Viewport.SourceLine($zoomLine))) $formatted $Viewport $Width)).Height
             $offset+=$zoomHeight
         }
         $Viewport.ScrollY=$zoomLine+[Math]::Clamp($offset/[Math]::Max(1,$zoomHeight),0.0,0.999)
         $Viewport.ZoomAnchorLine=-1
     }
     $caretLine=Get-LineIndex $Viewport.Focus
+    for($foldIndex=$Viewport.Folds.Count-1;$foldIndex -ge 0;$foldIndex--){
+        $fold=$Viewport.Folds[$foldIndex]
+        if($caretLine -gt $fold.Start -and $caretLine -le $fold.End){
+            $sourceTop=$Viewport.SourceScroll()
+            $Viewport.Folds.RemoveAt($foldIndex)
+            $Viewport.SetSourceScroll($sourceTop)
+            $Viewport.ScrollLimitKey=''
+        }
+    }
+    $caretRow=$Viewport.VisibleRow($caretLine)
     if($active -and $ui.EnsureCaret){
         $caretText=Get-LineText $caretLine
         $caretPosition=$Viewport.Focus-$Tab.Document.LineStart($caretLine)
@@ -19764,16 +20347,16 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         $caretLineHeight=$graphics.Metrics($caretLayout).Height
         # Above the gate: the caret line becomes the top. Below it: the top moves down until the caret line ends
         # inside the gate.
-        if($caretLine -lt [Math]::Floor($Viewport.ScrollY)){$Viewport.ScrollY=$caretLine}
+        if($caretRow -lt [Math]::Floor($Viewport.ScrollY)){$Viewport.ScrollY=$caretRow}
         else{
-            $sum=0.0;$first=$caretLine
-            while($first -ge [Math]::Floor($Viewport.ScrollY)){$sum+=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $first) $formatted $Viewport $Width)).Height;if($sum -gt $view){break};$first--}
-            if($sum -gt $view){$Viewport.ScrollY=[Math]::Min($caretLine,$first+1)}
+            $sum=0.0;$first=$caretRow
+            while($first -ge [Math]::Floor($Viewport.ScrollY)){$sum+=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText ($Viewport.SourceLine($first))) $formatted $Viewport $Width)).Height;if($sum -gt $view){break};$first--}
+            if($sum -gt $view){$Viewport.ScrollY=[Math]::Min($caretRow,$first+1)}
         }
-        if($Viewport.Wrap -and [Math]::Floor($Viewport.ScrollY) -eq $caretLine){
-            $offset=($Viewport.ScrollY-$caretLine)*$caretLineHeight
+        if($Viewport.Wrap -and [Math]::Floor($Viewport.ScrollY) -eq $caretRow){
+            $offset=($Viewport.ScrollY-$caretRow)*$caretLineHeight
             $offset=[Math]::Clamp($offset,[Math]::Max(0,$caretAt.Y+$caretAt.Height-$view),$caretAt.Y)
-            $Viewport.ScrollY=$caretLine+$offset/[Math]::Max(1,$caretLineHeight)
+            $Viewport.ScrollY=$caretRow+$offset/[Math]::Max(1,$caretLineHeight)
         }
         if(-not $Viewport.Wrap){
             if($caretAt.X -lt $Viewport.ScrollX){$Viewport.ScrollX=$caretAt.X};if($caretAt.X -gt $Viewport.ScrollX+$available-2){$Viewport.ScrollX=$caretAt.X-$available+2}
@@ -19782,17 +20365,17 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     }
     # Reuse the tail measurement while layout inputs are stable. During a pinch the visible
     # lines are reflowed first; the exact end bound is refreshed when the gesture ends.
-    $limitKey="$($Tab.Document.Revision)|$Width|$H|$showMap|$($Viewport.Zoom)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$formatted|$($settings.fontSize)|$($settings.fontFamily)|$($settings.fontStyle)"
+    $limitKey="$($Tab.Document.Revision)|$Width|$H|$($Viewport.GutterWidth)|$($settings.tabWidth)|$showMap|$($Viewport.Zoom)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$formatted|$($settings.fontSize)|$($settings.fontFamily)|$($settings.fontStyle)"
     $pinching=!$settings.livePinchReflow -and $ui.PinchDistance -gt 0 -and [object]::ReferenceEquals($ui.GestureViewport,$Viewport)
     if($Viewport.ScrollLimitKey -cne $limitKey -and (!$pinching -or [string]::IsNullOrEmpty($Viewport.ScrollLimitKey))){
         # Find the earliest starting point that still fills the viewport with the end of the document.
-        $tailLine=$lineCount-1
+        $tailLine=$Viewport.VisibleRow($lineCount-1)
         $tailHeight=0.0
-        $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $tailLine) $formatted $Viewport $Width)).Height
+        $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText ($Viewport.SourceLine($tailLine))) $formatted $Viewport $Width)).Height
         while($tailLine -gt 0 -and $tailHeight+$lineHeight -lt $view){
             $tailHeight+=$lineHeight
             $tailLine--
-            $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText $tailLine) $formatted $Viewport $Width)).Height
+            $lineHeight=$graphics.Metrics((Get-EditorGeometryLayout (Get-LineText ($Viewport.SourceLine($tailLine))) $formatted $Viewport $Width)).Height
         }
         $maxTop=$tailLine+[Math]::Max(0,($tailHeight+$lineHeight-$view)/[Math]::Max(1,$lineHeight))
         $Viewport.MaxScrollY=$maxTop
@@ -19800,12 +20383,12 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     }
     $maxTop=$Viewport.MaxScrollY
     $Viewport.ScrollY=[Math]::Clamp([double]$Viewport.ScrollY,0,$maxTop);$top=[int][Math]::Floor($Viewport.ScrollY)
-    $topLayout=Get-EditorGeometryLayout (Get-LineText $top) $formatted $Viewport $Width
+    $topLayout=Get-EditorGeometryLayout (Get-LineText ($Viewport.SourceLine($top))) $formatted $Viewport $Width
     $topHeight=$graphics.Metrics($topLayout).Height
     $Viewport.PaintedLineHeight=[Math]::Max(1.0,[double]$topHeight)
     $rowHeight=$graphics.Caret($topLayout,0,$false).Height
     $Viewport.WheelStep=[Math]::Min(3,3*$rowHeight/[Math]::Max(1,$topHeight))
-    $ox=$X+16-$Viewport.ScrollX;$y=94.0-($Viewport.ScrollY-$top)*$topHeight;$Viewport.Origin=@($ox,$y)
+    $ox=$X+16+$Viewport.GutterWidth-$Viewport.ScrollX;$y=94.0-($Viewport.ScrollY-$top)*$topHeight;$Viewport.Origin=@($ox,$y)
     $paintBottom=80+$h
     if(!$Viewport.Wrap){$paintBottom-=14}
     $graphics.Clip($X,94,($Width-$(if($showMap){0}else{12})),[Math]::Max(1,$paintBottom-94))
@@ -19816,30 +20399,31 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         $paintTop=$ui.PinchY+(94-$ui.PinchY)/$ui.PinchScale
         while($y -gt $paintTop -and $top -gt 0){
             $top--
-            $above=Get-EditorGeometryLayout (Get-LineText $top) $formatted $Viewport $Width
+            $above=Get-EditorGeometryLayout (Get-LineText ($Viewport.SourceLine($top))) $formatted $Viewport $Width
             $y-=$graphics.Metrics($above).Height
         }
     }
     $selStart=[Math]::Min($Viewport.Anchor,$Viewport.Focus);$selEnd=[Math]::Max($Viewport.Anchor,$Viewport.Focus)
     $foreground=Role-Color 'foreground';$selectionBack=Role-Color 'selectionBackground';$selectionFore=Color 'selection-text'
     $cursorColor=Role-Color 'cursor'
-    $ansi=$null
+    [string[]]$ansi=$null
     if($null -ne $scheme){
-        $foreground=$scheme.Foreground
-        $cursorColor=$scheme.CursorColor
-        $selectionBack=$scheme.SelectionBackground
-        $selectionFore=$scheme.Foreground
-
+        if(-not $settings.colors.foreground){$foreground=$scheme.Foreground}
+        if(-not $settings.colors.cursor){$cursorColor=$scheme.CursorColor}
+        if(-not $settings.colors.selectionBackground){$selectionBack=$scheme.SelectionBackground}
+        $selectionFore=$foreground
     }
-    $provider=[CodepadLexerProvider]::ForViewport($tab.Document.Path,$Viewport.LanguageId)
     $syntaxPalette=''
     $lexicalKey=''
     if($provider -and !$formatted){
         if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[CodepadLexicalCache]::new()}
-        $ansi=$settings.ResolveSyntax(($ui.Theme -eq 'light'),$scheme)
-        $syntaxPalette=[string]::Join('|',$ansi)
+        $ansi=$settings.EditorSyntax(($ui.Theme -eq 'light'),$Tab.Scheme,$scheme)
+        $syntaxPalette=[string]::Join('|',$ansi,0,$ansi.Length)
         $lexicalKey="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
     }
+    if($structural -and $settings.matchingDelimiters){
+        Update-DelimiterPair $Tab $Viewport $provider $lexicalKey
+    }else{$Viewport.DelimiterPair=$null;$Viewport.DelimiterKey=''}
     $spell=Uses-Spelling $tab
     $gate=[Collections.Generic.List[CodepadGateLine]]::new()
     $tableView=$null
@@ -19848,14 +20432,16 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $matchSlot=0
     if($findState.Open -and !$findState.Stale -and $findState.Revision -eq $Tab.Document.Revision -and $findState.Matches.Length){
         $visibleMatches=$findState.Matches
-        $firstPosition=$Tab.Document.LineStart($top)
+        $firstPosition=$Tab.Document.LineStart($Viewport.SourceLine($top))
         $limit=$visibleMatches.Length
         while($matchSlot -lt $limit){
             $mid=$matchSlot+(($limit-$matchSlot) -shr 1)
             if($visibleMatches[$mid].End -le $firstPosition){$matchSlot=$mid+1}else{$limit=$mid}
         }
     }
-    for($line=$top;$line -lt $lineCount -and $y -lt $paintBottom;$line++){
+    $rows=$Viewport.VisibleRow($lineCount-1)+1
+    for($row=$top;$row -lt $rows -and $y -lt $paintBottom;$row++){
+        $line=$Viewport.SourceLine($row)
         $start=$Tab.Document.LineStart($line);$end=$Tab.Document.LineEnd($line,$lineCount)
         $lineText=$tab.Slice($start,$end-$start)
         $gateLine=[CodepadGateLine]::new();$gateLine.Line=$line;$gateLine.Start=$start;$gateLine.Length=$end-$start;$gateLine.Top=$y
@@ -19871,6 +20457,39 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
             $Viewport.MaxScrollX=[Math]::Max($Viewport.MaxScrollX,$textWidth-$available+2)
         }
         $gate.Add($gateLine)
+        if($codeView -and $settings.currentLineHighlight -and $line -eq $caretLine){
+            $graphics.Fill($X,$y,($Width-$mapWidth),$gateLine.Height,(Alpha-Color (Color 'accent-color') 0.12),0)
+        }
+        if($codeView -and $settings.lineNumbers){
+            $number=($line+1).ToString()
+            $numberWidth=Measure-LabelWidth $number 12
+            Label $number ($X+$Viewport.GutterWidth-$numberWidth-8-$(if($folding){18}else{0})) $y ($numberWidth+2) (Color 'text-secondary') 12
+        }
+        if($folding){
+            $collapsed=$false
+            foreach($fold in $Viewport.Folds){if($fold.Start -eq $line){$collapsed=$true;break}}
+            $opening=-1
+            if(!$collapsed){
+                [CodepadStructuralLine]$structure=Get-StructuralLine $Tab $provider $lexicalKey $line
+                $structuralLine=$structure.Tokens
+                $braceDepth=0
+                for($i=$structuralLine.Length-1;$i -ge 0;$i--){
+                    $token=$structuralLine[$i]
+                    if($token.Delimiter -eq [char]125){$braceDepth++}
+                    elseif($token.Delimiter -eq [char]123){
+                        if($braceDepth -eq 0){$opening=$token.Offset;break}
+                        $braceDepth--
+                    }
+                }
+            }
+            if($collapsed -or $opening -ge 0){
+                $foldX=$X+$Viewport.GutterWidth-16
+                $foldY=$y+2
+                Node ('fold-'+$nodeId+'-'+$line) $foldX $foldY 16 16 ([FluentAction]::ToggleFold) ([int[]]@([int]$Right,$line,$opening))
+                Icon $(if($collapsed){'chevronRight'}else{'chevronDown'}) $foldX $foldY 12 (Color 'text-secondary')
+            }
+        }
+        $graphics.Clip(($X+$Viewport.GutterWidth),94,([Math]::Max(1,$Width-$mapWidth-$Viewport.GutterWidth)),([Math]::Max(1,$paintBottom-94)))
         if($null -ne $visibleMatches){
             while($matchSlot -lt $visibleMatches.Length -and $visibleMatches[$matchSlot].End -le $start){$matchSlot++}
             for($slot=$matchSlot;$slot -lt $visibleMatches.Length -and $visibleMatches[$slot].Start -lt $end;$slot++){
@@ -19904,7 +20523,35 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
             $paintLayout=Get-LineLayout $lineText $incoming $syntaxPalette $provider $lexicalKey $ansi -Viewport $Viewport -Width $Width
         }
 
+        foreach($delimiter in $Viewport.DelimiterPair){
+            if($delimiter -lt $start -or $delimiter -ge $end){continue}
+            foreach($marker in $graphics.Selection($layout,$delimiter-$start,1)){
+                $graphics.Fill(($ox+$marker.X),($y+$marker.Y),([Math]::Max(1,$marker.Width)),$marker.Height,(Alpha-Color (Color 'accent-color') 0.32),0)
+            }
+        }
         $graphics.DrawLayout($paintLayout,$ox,$y,$foreground)
+        if($codeView -and $settings.visibleWhitespace){
+            for($column=0;$column -lt $lineText.Length;$column++){
+                $character=$lineText[$column]
+                if($character -ne [char]32 -and $character -ne [char]9){continue}
+                $spaceAt=$graphics.Caret($layout,[uint32]$column,$false)
+                $mark=if($character -eq [char]9){[string][char]0x2192}else{[string][char]0x00B7}
+                Label $mark ($ox+$spaceAt.X) ($y+$spaceAt.Y) 16 (Color 'text-secondary') 10
+            }
+        }
+        if($codeView -and $settings.indentGuides -and !$Viewport.RightToLeft){
+            $indentColumn=0
+            for($offset=0;$offset -lt $lineText.Length;$offset++){
+                $character=$lineText[$offset]
+                if($character -eq [char]9){$indentColumn+=$settings.tabWidth-($indentColumn % $settings.tabWidth)}
+                elseif($character -eq [char]32){$indentColumn++}
+                else{break}
+                if($indentColumn % $settings.tabWidth -eq 0){
+                    $guide=$graphics.Caret($layout,[uint32]($offset+1),$false)
+                    $graphics.Fill(($ox+$guide.X),($y+$guide.Y),1,$guide.Height,(Color 'border-subtle'),0)
+                }
+            }
+        }
         if($Viewport.ShowControls){
             $controls=[Text.RegularExpressions.Regex]::Matches($tab.Slice($start,$end-$start),'[\p{Cf}\u001E\u001F]')
             foreach($control in $controls){
@@ -19931,6 +20578,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
             if($inline){$position=$inline.VisibleAtSource[$position]}
             $caretAt=$graphics.Caret($layout,[uint32]$position,$false);$graphics.Fill(($ox+$caretAt.X),($y+$caretAt.Y),1,$caretAt.Height,$cursorColor,0)
         }
+        $graphics.Unclip()
         $y+=$gateLine.Height
     }
     if($preview){$graphics.ScaleAt(1,0,0)}
@@ -19949,7 +20597,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         $clampedX=[Math]::Min($Viewport.ScrollX,$Viewport.MaxScrollX)
         if($clampedX -ne $Viewport.ScrollX){$Viewport.ScrollX=$clampedX;Invalidate}
         if($Viewport.MaxScrollX -gt 0){
-            $trackX=$X+16
+            $trackX=$X+16+$Viewport.GutterWidth
             $trackWidth=$available
             $thumb=[Math]::Min($trackWidth,[Math]::Max(24.0,$trackWidth*$available/($available+$Viewport.MaxScrollX)))
             $thumbX=$trackX+($trackWidth-$thumb)*$Viewport.ScrollX/$Viewport.MaxScrollX
@@ -20096,7 +20744,9 @@ function Set-MinimapDrag([double]$Y){
     $target=$ui.MapDragView
     if($null -eq $target -or $tab.Id -ne $ui.MapDragTabId){return}
     $fraction=[Math]::Clamp(($Y-$ui.MapDragTop-$ui.MapDragGrab)/[Math]::Max(1.0,$ui.MapDragTravel),0.0,1.0)
-    $target.ScrollY=$fraction*$target.MaxScrollY
+    $maxRow=[int][Math]::Floor($target.MaxScrollY)
+    $maxSource=$target.SourceLine($maxRow)+($target.MaxScrollY-$maxRow)
+    $target.SetSourceScroll($fraction*$maxSource)
     $ui.EnsureCaret=$false
     Invalidate
 }
@@ -20111,7 +20761,7 @@ function Start-MinimapDrag([CodepadTab]$Tab,[CodepadHitNode]$Hit,[double]$Y){
     $ui.MapDragTop=$thumb[0]
     $ui.MapDragTravel=$thumb[1]
     $extra=[Math]::Max(0.0,(20.0-$thumb[3])/2.0)
-    $ui.MapDragGrab=if($Y -ge $thumb[2]-$extra -and $Y -lt $thumb[2]+$thumb[3]+$extra){$Y-$thumb[0]-$view.ScrollY/$view.MaxScrollY*$thumb[1]}else{$thumb[3]/2}
+    $ui.MapDragGrab=if($Y -ge $thumb[2]-$extra -and $Y -lt $thumb[2]+$thumb[3]+$extra){$Y-$thumb[2]}else{$thumb[3]/2}
     Set-MinimapDrag $Y
 }
 
@@ -20246,45 +20896,46 @@ function Paint-Chrome {
         $headingLine=$tab.Document.LineOf($tab.View.Focus)
         $headingStart=$tab.Document.LineStart($headingLine)
         $headingEnd=if($headingLine+1 -lt $tab.Document.LineCount()){$tab.Document.LineStart($headingLine+1)-1}else{$tab.Length()}
-        $headingLabel='P'
+        $headingLabel='H1'
         $headingMatch=[Text.RegularExpressions.Regex]::Match($tab.Slice($headingStart,[Math]::Min(11,$headingEnd-$headingStart)), '^ {0,3}(#{1,6})(?:[ \t]|$)')
         if($headingMatch.Success){$headingLabel='H'+$headingMatch.Groups[1].Length}
-        Button 'format-headings' $fx 45 42 30 ([FluentAction]::ToggleMenu) $headingLabel '' 'headings' $false $false 16 16
-        Icon 'chevronDown' ($fx+32) 56 8
-        Button 'format-lists' ($fx+44) 45 38 30 ([FluentAction]::ToggleMenu) '' '' 'lists';Label ([string][char]0xE8FD) ($fx+51) 52 22 (Color 'text-primary') 16 'Segoe Fluent Icons'
+        Button 'format-headings' $fx 46 42 28 ([FluentAction]::ToggleMenu) '' '' 'headings'
+        Label $headingLabel ($fx+8) 51 24 (Color 'text-primary') 13
+        Icon 'chevronDown' ($fx+31) 57 7
+        Button 'format-lists' ($fx+44) 45 38 30 ([FluentAction]::ToggleMenu) '' '' 'lists';Label ([string][char]0xE8FD) ($fx+51) 53 22 (Color 'text-primary') 14 'Segoe MDL2 Assets'
         $inlineColor=Color 'text-primary'
         $inlineState=Get-InlineToolbarState $tab
         Button 'format-bold' ($fx+84) 45 30 30 ([FluentAction]::FormatBold)
         if($inlineState -band 1){$graphics.Stroke(($fx+84),45,30,30,(Color 'accent-color'),4,1)}
-        Label ([string][char]0xE8DD) ($fx+91) 52 20 $inlineColor 16 'Segoe Fluent Icons'
+        Label ([string][char]0xE8DD) ($fx+91) 53 20 $inlineColor 14 'Segoe MDL2 Assets'
         Button 'format-italic' ($fx+116) 45 30 30 ([FluentAction]::FormatItalic)
         if($inlineState -band 2){$graphics.Stroke(($fx+116),45,30,30,(Color 'accent-color'),4,1)}
-        Label ([string][char]0xE8DB) ($fx+123) 52 20 $inlineColor 16 'Segoe Fluent Icons'
+        Label ([string][char]0xE8DB) ($fx+123) 53 20 $inlineColor 14 'Segoe MDL2 Assets'
         Button 'format-strike' ($fx+148) 45 30 30 ([FluentAction]::FormatStrike)
         if($inlineState -band 4){$graphics.Stroke(($fx+148),45,30,30,(Color 'accent-color'),4,1)}
-        Label ([string][char]0xEDE0) ($fx+155) 52 20 $inlineColor 16 'Segoe Fluent Icons'
-        Button 'format-link' ($fx+180) 45 30 30 ([FluentAction]::FormatLink);Label ([string][char]0xE71B) ($fx+187) 52 20 (Color 'text-primary') 16 'Segoe Fluent Icons'
-        Button 'format-more' ($fx+212) 45 30 30 ([FluentAction]::ToggleMenu) '' '' 'formatMore';Label ([string][char]0xE712) ($fx+219) 52 20 (Color 'text-primary') 16 'Segoe Fluent Icons'
+        Label ([string][char]0xEDE0) ($fx+155) 53 20 $inlineColor 14 'Segoe MDL2 Assets'
+        Button 'format-link' ($fx+180) 45 30 30 ([FluentAction]::FormatLink);Label ([string][char]0xE71B) ($fx+187) 53 20 (Color 'text-primary') 14 'Segoe MDL2 Assets'
+        Button 'format-more' ($fx+212) 45 30 30 ([FluentAction]::ToggleMenu) '' '' 'formatMore';Label ([string][char]0xE712) ($fx+219) 53 20 (Color 'text-primary') 14 'Segoe MDL2 Assets'
         Button 'format-table' ($fx+244) 45 34 30 ([FluentAction]::ToggleMenu) '' '' 'table'
-        Label '▦' ($fx+251) 50 22 (Color 'text-primary') 17
+        Label '▦' ($fx+251) 52 22 (Color 'text-primary') 15
         $clearAction=if($tab.View.Anchor -ne $tab.View.Focus){[FluentAction]::ClearFormatting}else{[FluentAction]::None}
         Button 'format-clear' ($fx+280) 45 30 30 $clearAction
-        Label ([string][char]0xE75C) ($fx+287) 52 20 $(if($clearAction -eq [FluentAction]::None){Color 'text-disabled'}else{$inlineColor}) 16 'Segoe Fluent Icons'
+        Label ([string][char]0xE75C) ($fx+287) 53 20 $(if($clearAction -eq [FluentAction]::None){Color 'text-disabled'}else{$inlineColor}) 14 'Segoe MDL2 Assets'
         Button 'format-view' ($fx+312) 45 34 30 ([FluentAction]::ToggleMarkdownSource)
-        Label '</>' ($fx+317) 51 25 $inlineColor 14 'Consolas'
+        Label '</>' ($fx+317) 52 25 $inlineColor 13 'Consolas'
         if($tab.View.Formatted){$graphics.Stroke(($fx+312),45,34,30,(Color 'accent-color'),4,1)}
     }
     # One copy button, in the centre ribbon after the formatting buttons, or alone in the centre when formatting is off.
     $copyX=if($settings.formatting){($w-386)/2+350}else{($w-32)/2}
     Button 'btn-copy-document' $copyX 45 32 30 ([FluentAction]::CopyDocument)
-    Label ([string][char]0xE8C8) ($copyX+8) 52 20 (Color 'text-primary') 16 'Segoe Fluent Icons'
+    Label ([string][char]0xE8C8) ($copyX+8) 53 20 (Color 'text-primary') 14 'Segoe MDL2 Assets'
     Paint-WorkspaceRibbon $tab ([Math]::Max($mx,($copyX+38)))
     Button 'btn-settings-toggle' ($w-40) 43 32 32 ([FluentAction]::OpenSettings) '' 'gear'
     if($settings.showStatusBar){
         $y=$ui.Height-37;if(-not $settings.gradientEnabled){$graphics.Fill(0,$y,$w,37,(Surface-Color 'bg-statusbar'),0)}
         $status=$model.Status();$cursor="Ln $($status.Line), Col $($status.Column)";$count=if($status.Selected){"$($status.Selected) selected"}else{"$($status.Characters) characters"}
 
-        [CodepadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=(Editor-DocumentType $tab);Width=100;Action=[FluentAction]::None},@{Id='sb-zoom-level';Text=([string]$model.Active().View.Zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.Document.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Document.Encoding;Width=74;Action=[FluentAction]::None})
+        [CodepadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=(Editor-DocumentType $tab);Width=100;Action=[FluentAction]::ChooseLanguage},@{Id='sb-zoom-level';Text=([string]$model.Active().View.Zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.Document.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Document.Encoding;Width=74;Action=[FluentAction]::None})
         # Each item is at least its base width and wide enough for its text at Windows' text size; the row ends 16 px
         # from the right edge.
         foreach($item in $items){$item.Width=[Math]::Max($item.Width,(Measure-LabelWidth $item.Text 12)+20)}
@@ -20339,15 +20990,23 @@ function Paint-MenuRows([CodepadMenuRow[]]$Rows,[double]$X,[double]$Y,[double]$W
         if($focused -and -not $row.Disabled){$graphics.Fill(($X+4),$ry,($W-8),$RowHeight,(Menu-SelectionColor),4)}
         $tx=$X+14
         if($null -ne $row.Checked){if($row.Checked){Icon 'check' $tx ($ry+8) 12};$tx+=22}
-        Label $row.Text $tx ($ry+[Math]::Max(3,($RowHeight-$row.FontSize*1.38)/2)) ($W-28) (Color $(if($row.Disabled){'text-disabled'}else{'text-primary'})) $row.FontSize
-        if($row.Shortcut){Label $row.Shortcut ($X+$W-113) ($ry+6) 96 (Color 'text-secondary') 12}
+        $labelSize=[Math]::Max(12,$row.FontSize)
+        $labelWidth=$X+$W-$tx-12
+        if($row.Shortcut){$labelWidth-=((Measure-LabelWidth $row.Shortcut 11)+12)}elseif($row.Submenu){$labelWidth-=16}
+        Label $row.Text $tx ($ry+[Math]::Max(1,($RowHeight-$labelSize*1.38)/2)) ([Math]::Max(1,$labelWidth)) (Color $(if($row.Disabled){'text-disabled'}else{'text-primary'})) $labelSize
+        if($row.Shortcut){
+            $shortcutWidth=(Measure-LabelWidth $row.Shortcut 11)+2
+            Label $row.Shortcut ($X+$W-$shortcutWidth-12) ($ry+[Math]::Max(1,($RowHeight-15)/2)) $shortcutWidth (Color 'text-secondary') 11
+        }
         if($row.Submenu){
             Icon 'chevronRight' ($X+$W-24) ($ry+9) 10 (Color 'text-secondary')
             if($ui.Submenu -eq $row.Submenu){
                 $submenuHeight=8.0
                 foreach($childRow in $row.Rows){$submenuHeight+=$(if($childRow.Separator){7}else{28})}
                 $submenuY=[Math]::Clamp(($ry-4),4,[Math]::Max(4,$ui.Height-$submenuHeight-4))
-                Paint-MenuRows $row.Rows ($X+$W-1) $submenuY 220 ($Prefix+'-sub')
+                $submenuX=$X+$W-1
+                if($submenuX+220 -gt $ui.Width-4){$submenuX=[Math]::Max(4,$X-219)}
+                Paint-MenuRows $row.Rows $submenuX $submenuY 220 ($Prefix+'-sub')
             }
         }
         $ry+=$RowHeight
@@ -20402,7 +21061,7 @@ function Paint-EditorMenu {
             }
         }
         $toolColor=Color $(if($tool.Disabled){'text-disabled'}else{'text-primary'})
-        Label $tool.Glyph ($toolX+($toolWidth-15*$ui.TextScale)/2) ($toolY+5) 24 $toolColor 15 'Segoe Fluent Icons'
+        Label $tool.Glyph ($toolX+($toolWidth-14*$ui.TextScale)/2) ($toolY+5) 24 $toolColor 14 'Segoe MDL2 Assets'
         $textWidth=Measure-LabelWidth $tool.Text 12
         Label $tool.Text ($toolX+[Math]::Max(3,($toolWidth-$textWidth)/2)) ($toolY+23) ($toolWidth-6) $toolColor 12
     }
@@ -20538,16 +21197,16 @@ function Paint-Menus {
             if(!$recentList.Count){$recentList.Add([CodepadMenuRow]@{Text='No recent files';Disabled=$true})}
             $recentRow=[CodepadMenuRow]@{Text='Recent';Action=[FluentAction]::Submenu;Data='recent';Submenu='recent';Disabled=!$settings.recentFilesEnabled}
             $recentRow.Rows=$recentList.ToArray()
-            [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Text='Exit';Action=[FluentAction]::Exit},@{Separator=$true},@{Text='Print preview';Action=[FluentAction]::Print;Shortcut='Ctrl+P'})}
-        'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.View.Anchor -eq $currentTab.View.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
+            [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Separator=$true},@{Text='Print preview';Action=[FluentAction]::Print;Shortcut='Ctrl+P'})}
+        'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.View.Anchor -eq $currentTab.View.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Text='Toggle line comments';Action=[FluentAction]::ToggleLineComment;Shortcut='Ctrl+/'},@{Text='Go to matching delimiter';Action=[FluentAction]::GoToDelimiter;Shortcut='Ctrl+]'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
         'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='Split view';Action=[FluentAction]::ToggleSplit;Shortcut='Ctrl+\';Checked=$null -ne $model.Active().OtherView},@{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$model.Active().View.Minimap},@{Text='Language';Action=[FluentAction]::ChooseLanguage;Data='document'},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Formatted Markdown';Action=[FluentAction]::ToggleMarkdownPreview;Checked=$model.Active().View.Formatted;Disabled=!$model.Active().Document.Markdown})}
         'headings'{[CodepadMenuRow[]]@(
-            @{Text='Title';Shortcut='H1';FontSize=24;Action=[FluentAction]::FormatHeading;Data='# '},
-            @{Text='Subtitle';Shortcut='H2';FontSize=21;Action=[FluentAction]::FormatHeading;Data='## '},
-            @{Text='Heading';Shortcut='H3';FontSize=19;Action=[FluentAction]::FormatHeading;Data='### '},
-            @{Text='Subheading';Shortcut='H4';FontSize=17;Action=[FluentAction]::FormatHeading;Data='#### '},
-            @{Text='Section';Shortcut='H5';FontSize=15;Action=[FluentAction]::FormatHeading;Data='##### '},
-            @{Text='Subsection';Shortcut='H6';FontSize=14;Action=[FluentAction]::FormatHeading;Data='###### '},
+            @{Text='Title';Shortcut='H1';FontSize=20;Action=[FluentAction]::FormatHeading;Data='# '},
+            @{Text='Subtitle';Shortcut='H2';FontSize=18;Action=[FluentAction]::FormatHeading;Data='## '},
+            @{Text='Heading';Shortcut='H3';FontSize=17;Action=[FluentAction]::FormatHeading;Data='### '},
+            @{Text='Subheading';Shortcut='H4';FontSize=15;Action=[FluentAction]::FormatHeading;Data='#### '},
+            @{Text='Section';Shortcut='H5';FontSize=14;Action=[FluentAction]::FormatHeading;Data='##### '},
+            @{Text='Subsection';Shortcut='H6';FontSize=13;Action=[FluentAction]::FormatHeading;Data='###### '},
             @{Text='Body';Action=[FluentAction]::FormatHeading;Data=''}
         )}
         'lists'{
@@ -20585,14 +21244,14 @@ function Paint-Menus {
     }
     $x=[Math]::Clamp($anchor.Rect[0],8.0,[Math]::Max(8.0,$ui.Width-268))
 
-    $preferredHeight=[double]$(if($ui.Menu -eq 'headings'){38}else{28})
+    $preferredHeight=[double]$(if($ui.Menu -eq 'headings'){32}else{26})
     $separatorHeight=0.0
     $optionCount=0
     foreach($menuRow in $rows){
         if($menuRow.Separator){$separatorHeight+=7}else{$optionCount++}
     }
     $availableHeight=$ui.Height-$menuTop-12-$separatorHeight
-    $menuRowHeight=[Math]::Max(22,[Math]::Min($preferredHeight,$availableHeight/[Math]::Max(1,$optionCount)))
+    $menuRowHeight=[Math]::Max(19,[Math]::Min($preferredHeight,$availableHeight/[Math]::Max(1,$optionCount)))
     Paint-MenuRows $rows $x $menuTop 260 ('flyout-'+$ui.Menu) $menuRowHeight
 }
 function Select-Control([string]$Id,[string]$Key,[CodepadOption[]]$Options,[double]$X,[double]$Y,[double]$W){
@@ -20628,10 +21287,17 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
     [string[]]$gradient=@($settings.colors.topLeft,$settings.colors.topRight,$settings.colors.bottomLeft,$settings.colors.bottomRight)
     $gradientAlpha=[single]($settings.gradientStrength/100.0)
     if($Domain -eq 'terminal'){
-        $schemePreview=[CodepadColorScheme]::ResolveTerminal($settings.terminalScheme,$settings.ansiColors)
-        Label 'Scheme' $X ($Y+7) 70 (Color 'text-primary') 14
-        Select-Control 'setting-terminalScheme' 'terminalScheme' ([CodepadColorScheme]::TerminalOptions()) ($X+80) $Y ([Math]::Min(320.0,$W-80))
-        $previewTop=$Y+48
+        $schemePreview=$settings.TerminalAppearance($settings.terminalScheme)
+        Label 'Terminal scheme' $X ($Y+7) 112 (Color 'text-primary') 14
+        Select-Control 'setting-terminalScheme' 'terminalScheme' ([CodepadColorScheme]::TerminalOptions()) ($X+120) $Y ([Math]::Min(320.0,$W-120))
+        $editorOptions=[Collections.Generic.List[CodepadOption]]::new()
+        $editorOptions.Add([CodepadOption]@{Text='Profile default';Value='profile'})
+        $editorOptions.AddRange([CodepadColorScheme]::TerminalOptions())
+        Label 'Dark editor scheme' $X ($Y+47) 142 (Color 'text-primary') 14
+        Select-Control 'setting-editorSchemeDark' 'editorSchemeDark' $editorOptions.ToArray() ($X+146) ($Y+40) ([Math]::Min(320.0,$W-146))
+        Label 'Light editor scheme' $X ($Y+87) 142 (Color 'text-primary') 14
+        Select-Control 'setting-editorSchemeLight' 'editorSchemeLight' $editorOptions.ToArray() ($X+146) ($Y+80) ([Math]::Min(320.0,$W-146))
+        $previewTop=$Y+128
         $previewWidth=[Math]::Min(354.0,$W)
         $graphics.Fill($X,$previewTop,$previewWidth,198,(Alpha-Color $schemePreview.Background (Get-BackgroundAlpha)),0)
         if($settings.gradientEnabled){$graphics.FourCorner($X,$previewTop,$previewWidth,198,$gradient,$gradientAlpha)}
@@ -20671,12 +21337,17 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
         $roleY=$cardY+49
         if($W -lt 470){$roleX=$X+18;$roleY=$cardY+325}
         [string[]]$roleLabels=@('Foreground','Background','Cursor color','Selection background')
+        [string[]]$terminalRoles=@('terminalForeground','terminalBackground','terminalCursor','terminalSelection')
         [string[]]$roleFills=@($schemePreview.Foreground,$schemePreview.Background,$schemePreview.CursorColor,$schemePreview.SelectionBackground)
         for($roleIndex=0;$roleIndex -lt $roleLabels.Length;$roleIndex++){
             $rowY=$roleY+33*$roleIndex
             Label $roleLabels[$roleIndex] $roleX ($rowY+6) 155 (Color 'text-primary') 13
-            $graphics.Fill(($roleX+172),$rowY,32,32,$roleFills[$roleIndex],4)
-            $graphics.Stroke(($roleX+172),$rowY,32,32,(Color 'border-control'),4,1)
+            if($editable){
+                Paint-ColorSwatch ('color-'+$terminalRoles[$roleIndex]) ($roleX+172) $rowY $roleFills[$roleIndex] ([FluentAction]::EditColor) $terminalRoles[$roleIndex]
+            }else{
+                $graphics.Fill(($roleX+172),$rowY,32,32,$roleFills[$roleIndex],4)
+                $graphics.Stroke(($roleX+172),$rowY,32,32,(Color 'border-control'),4,1)
+            }
         }
         for($cornerIndex=0;$cornerIndex -lt 4;$cornerIndex++){
             $rowY=$roleY+33*($cornerIndex+4)
@@ -20684,7 +21355,7 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
             Paint-ColorSwatch ('color-'+$corners[$cornerIndex]) ($roleX+172) $rowY (Role-Color $corners[$cornerIndex]) ([FluentAction]::EditColor) $corners[$cornerIndex]
         }
         if(!$editable){
-            Button 'terminal-copy-palette' $X ($cardY+$cardHeight+12) 164 32 ([FluentAction]::EditAnsi) 'Copy ANSI to custom' '' 'terminal-copy' $false $true
+            Button 'terminal-copy-palette' $X ($cardY+$cardHeight+12) 164 32 ([FluentAction]::EditAnsi) 'Copy scheme to custom' '' 'terminal-copy' $false $true
         }
         return
     }
@@ -20700,7 +21371,7 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
         $previewLanguage=[CodepadLexerProvider]::Language($settings.syntaxPreview)
         if($null -eq $previewLanguage){$previewLanguage=[CodepadLexerProvider]::Languages()[0]}
         Button 'setting-syntaxPreview' ($X+34+$themeWidth) $Y ($W-58-$themeWidth) 34 ([FluentAction]::ChooseLanguage) $previewLanguage.Name '' 'preview' $false $true
-        $activePalette=$settings.ResolveSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)
+        $activePalette=$settings.EditorSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)
         $sample=$previewLanguage.Preview
         $sampleProvider=$previewLanguage.Provider
         $sampleSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
@@ -20778,7 +21449,7 @@ function Paint-Settings {
     $y+=50
     if($category -eq 'colors'){
         Paint-ColorControls $left $y $col 'terminal'
-        $y+=630;if($col -lt 470){$y+=290}
+        $y+=710;if($col -lt 470){$y+=290}
     }elseif($category -eq 'syntax'){
         Paint-ColorControls $left $y $col 'syntax'
         $y+=356
@@ -20803,6 +21474,15 @@ function Paint-Settings {
         @{Title='Formatting';Icon='formatting';Key='formatting';Toggle=$true}
         @{Section='Minimap'}
         @{Title='Width';Icon='wordWrap';Key='minimapWidth';Select=@(@{Text='Compact';Value='compact'},@{Text='Standard';Value='standard'},@{Text='Wide';Value='wide'},@{Text='Custom width';Value=([string][int]$settings.MinimapWidthInDips())});SelectWidth=170}
+        @{Title='Line numbers';Subtitle='Show source line numbers in the gutter';Icon='wordWrap';Key='lineNumbers';Toggle=$true}
+        @{Title='Highlight current line';Subtitle='Mark the source line containing the caret';Icon='wordWrap';Key='currentLineHighlight';Toggle=$true}
+        @{Title='Tab width';Icon='wordWrap';Key='tabWidth';Select=@(@{Text='2';Value='2'},@{Text='4';Value='4'},@{Text='8';Value='8'});SelectWidth=100}
+        @{Title='Indent with spaces';Icon='wordWrap';Key='indentWithSpaces';Toggle=$true}
+        @{Title='Automatic indentation';Icon='wordWrap';Key='autoIndent';Toggle=$true}
+        @{Title='Indentation guides';Icon='wordWrap';Key='indentGuides';Toggle=$true}
+        @{Title='Code folding';Icon='wordWrap';Key='folding';Toggle=$true}
+        @{Title='Matching delimiters';Icon='wordWrap';Key='matchingDelimiters';Toggle=$true}
+        @{Title='Visible whitespace';Subtitle='Mark spaces and tabs in source documents';Icon='wordWrap';Key='visibleWhitespace';Toggle=$true}
         @{Title='Minimap blur';Subtitle='Soften the text and syntax marks in the minimap';Icon='theme';Key='minimapSoft';Toggle=$true}
         @{Title='Live zoom reflow';Subtitle='Rewrap text during pinch zoom';Icon='theme';Key='livePinchReflow';Toggle=$true}
         @{Section='Opening Codepad'}
@@ -20915,18 +21595,23 @@ function Paint-Settings {
 }
 function Paint-Dropdown {
     if(-not $ui.Dropdown){return}
-    $drop=$ui.Dropdown;$r=$drop.Rect;$twoColumns=$drop.Key -eq 'terminalScheme' -and $r[2] -ge 320;$rowCount=if($twoColumns){[int][Math]::Ceiling($drop.Options.Count/2.0)}else{$drop.Options.Count};$height=$rowCount*28+8;$y=$r[1]+$r[3]+2
+    $drop=$ui.Dropdown;$r=$drop.Rect
+    $twoColumns=$drop.Key -in @('terminalScheme','editorSchemeDark','editorSchemeLight')
+    $rowCount=if($twoColumns){[int][Math]::Ceiling($drop.Options.Count/2.0)}else{$drop.Options.Count}
+    $width=if($twoColumns){[Math]::Max(360,$r[2])}else{[Math]::Max(160,$r[2])}
+    $x=[Math]::Max(8,[Math]::Min($r[0],$ui.Width-$width-8))
+    $height=$rowCount*28+8;$y=$r[1]+$r[3]+2
     if($y+$height -gt $ui.Height-8){$y=[Math]::Max(42,$r[1]-$height-2)}
     [string]$current=if($drop.Key -eq 'pickerMode'){$ui.ColorPicker.Mode}else{$settings.Get($drop.Key)}
     $rows=[Collections.Generic.List[CodepadMenuRow]]::new()
     foreach($option in $drop.Options){$rows.Add([CodepadMenuRow]@{Text=$option.Text;Action=[FluentAction]::ChooseSetting;Data=[CodepadSettingChoice]@{Key=$drop.Key;Value=$option.Value};Checked=($current -eq $option.Value)})}
     if($twoColumns){
-        $half=$r[2]/2
-        Paint-MenuRows ($rows.GetRange(0,$rowCount).ToArray()) $r[0] $y $half ('dropdown-'+$drop.Key)
-        Paint-MenuRows ($rows.GetRange($rowCount,$rows.Count-$rowCount).ToArray()) ($r[0]+$half) $y $half ('dropdown-'+$drop.Key+'-second')
+        $half=$width/2
+        Paint-MenuRows ($rows.GetRange(0,$rowCount).ToArray()) $x $y $half ('dropdown-'+$drop.Key)
+        Paint-MenuRows ($rows.GetRange($rowCount,$rows.Count-$rowCount).ToArray()) ($x+$half) $y $half ('dropdown-'+$drop.Key+'-second')
         return
     }
-    Paint-MenuRows $rows.ToArray() $r[0] $y ([Math]::Max(160,$r[2])) ('dropdown-'+$drop.Key)
+    Paint-MenuRows $rows.ToArray() $x $y $width ('dropdown-'+$drop.Key)
 }
 function Paint-Modal {
     if(-not $ui.Modal){return}
@@ -21022,14 +21707,15 @@ function Paint-Modal {
         $by=$y+65.2
         if($m.Message){$graphics.DrawLayout($messageLayout,($x+24),$by,(Color 'text-secondary'));$by+=$messageHeight+16}
         if($m.PowerShell){
+            $terminalScheme=$settings.TerminalAppearance($settings.terminalScheme)
             $rowHeight=19*$ui.TextScale
             $consoleHeight=[Math]::Max($rowHeight,[Math]::Min(216,$height-193))
-            $graphics.Fill(($x+24),$by,$bodyWidth,$consoleHeight,(Color 'bg-editor'),4)
+            $graphics.Fill(($x+24),$by,$bodyWidth,$consoleHeight,$terminalScheme.Background,4)
             $graphics.Clip(($x+24),$by,$bodyWidth,$consoleHeight)
             $lines=$ui.PowerShell.Lines.ToArray()
             $first=[Math]::Max(0,$lines.Length-[int][Math]::Floor(($consoleHeight-12)/$rowHeight))
             for($i=$first;$i -lt $lines.Length;$i++){
-                Label $lines[$i] ($x+32) ($by+6+($i-$first)*$rowHeight) ($bodyWidth-16) (Color 'text-primary') 13 'Consolas'
+                Label $lines[$i] ($x+32) ($by+6+($i-$first)*$rowHeight) ($bodyWidth-16) $terminalScheme.Foreground 13 'Consolas'
             }
             $graphics.Unclip();$by+=$consoleHeight+8
         }
@@ -21497,7 +22183,7 @@ function Key-Input([CodepadWindowEvent]$Event){
         return
     }
     if($ui.Modal -and $ui.Focus -notin @('dialog-input','link-text-input')){
-        if($key -eq 13){$button=$null;foreach($candidate in $ui.Modal.Buttons){if($candidate.Primary){$button=$candidate;break}};if(-not $button){$button=$ui.Modal.Buttons[0]};$ui.Modal=$null;Command $button.Action $button.Data};return
+        if($key -eq 13){Invoke-ModalButton};return
     }
     if($ui.Focus -in @('find-query-input','replace-query-input')){
         if($key -eq 114){Command $(if($shift){[FluentAction]::FindPrevious}else{[FluentAction]::FindNext});return}
@@ -21513,12 +22199,16 @@ function Key-Input([CodepadWindowEvent]$Event){
             Input-Insert ''
         }elseif($key -in @(37,39,36,35)){
             $pos=switch($key){37{Input-Adjacent $value $ui.InputFocus $true};39{Input-Adjacent $value $ui.InputFocus $false};36{0};35{$value.Length}};$ui.InputFocus=$pos;if(-not $shift){$ui.InputAnchor=$pos}
-        }elseif($key -eq 13){if($ui.Modal -and $ui.Modal.Link){$ui.ContextEnter=$true;Command ([FluentAction]::InsertLink)}elseif($ui.ColorPicker){if(-not $ui.ColorPicker.Invalid){$ui.ColorPicker=$null;$ui.Focus='settings';Persist}}elseif($ui.Focus -eq 'dialog-input'){$m=$ui.Modal;$ui.Modal=$null;$button=$null;foreach($candidate in $m.Buttons){if($candidate.Primary){$button=$candidate;break}};Command $button.Action $m.Value}elseif($shift){$model.SelectMatch(-1)}else{$model.SelectMatch(1)}}
+        }elseif($key -eq 13){if($ui.Modal -and $ui.Modal.Link){$ui.ContextEnter=$true;Command ([FluentAction]::InsertLink)}elseif($ui.ColorPicker){if(-not $ui.ColorPicker.Invalid){$ui.ColorPicker=$null;$ui.Focus='settings';Persist}}elseif($ui.Focus -eq 'dialog-input'){Invoke-ModalButton}elseif($shift){$model.SelectMatch(-1)}else{$model.SelectMatch(1)}}
         elseif($key -eq 9){if($ui.Modal -and $ui.Modal.Link){Focus-Input $(if($ui.Focus -eq 'link-text-input'){'dialog-input'}else{'link-text-input'})}elseif($ui.Focus -eq 'find-query-input' -and $model.Active().View.ReplaceOpen){Focus-Input 'replace-query-input'}else{$ui.Focus='editor-area'}}
         Invalidate $true;return
     }
     if($ctrl){
         if($settings.formatting -and ((!$shift -and $key -in @(66,73,75)) -or ($shift -and $key -eq 88))){$action=switch($key){66{[FluentAction]::FormatBold};73{[FluentAction]::FormatItalic};75{[FluentAction]::FormatLink};88{[FluentAction]::FormatStrike}};Command $action;return}
+        if(!$shift -and !$Event.Alt -and $ui.Focus -eq 'editor-area' -and !$ui.Settings){
+            if($key -eq 191){Command ([FluentAction]::ToggleLineComment);return}
+            if($key -eq 221){Command ([FluentAction]::GoToDelimiter);return}
+        }
         $action=switch($key){78{if($shift){[FluentAction]::NewActivity}else{[FluentAction]::NewTab}};79{[FluentAction]::OpenFile};83{if($Event.Alt){[FluentAction]::SaveAll}elseif($shift){[FluentAction]::SaveAs}else{[FluentAction]::Save}};87{if($shift){[FluentAction]::CloseWindow}else{[FluentAction]::CloseTab}};70{[FluentAction]::Find};72{[FluentAction]::Replace};71{[FluentAction]::GoTo};65{[FluentAction]::SelectAll};67{[FluentAction]::Copy};88{[FluentAction]::Cut};86{[FluentAction]::Paste};90{if($shift){[FluentAction]::Redo}else{[FluentAction]::Undo}};89{[FluentAction]::Redo};187{[FluentAction]::ZoomIn};107{[FluentAction]::ZoomIn};189{[FluentAction]::ZoomOut};109{[FluentAction]::ZoomOut};48{[FluentAction]::ZoomReset}}
         if($action){Command $action;return}
     }
@@ -21535,6 +22225,7 @@ function Key-Input([CodepadWindowEvent]$Event){
             $view=$tab.View
             $revision=$tab.Document.Revision
             $line=Get-LineIndex $view.Focus
+            $row=$view.VisibleRow($line)
             $lines=$tab.Document.LineCount()
             $formatted=$tab.Document.Markdown -and $view.Formatted
             $navigationLine=[CodepadGateLine]::new()
@@ -21550,16 +22241,18 @@ function Key-Input([CodepadWindowEvent]$Event){
             $y=$caret.Y+$caret.Height/2.0
             if($key -eq 38 -or $key -eq 33){$y-=$distance}else{$y+=$distance}
             $height=$graphics.Metrics($layout).Height
-            while($y -lt 0 -and $line -gt 0){
-                $line--
+            while($y -lt 0 -and $row -gt 0){
+                $row--
+                $line=$view.SourceLine($row)
                 $navigationLine.Line=$line
                 $layout=Get-EditorGeometryLayout (Get-LineText $line) $formatted $view -Projection $navigationLine
                 $height=$graphics.Metrics($layout).Height
                 $y+=$height
             }
-            while($y -ge $height -and $line+1 -lt $lines){
+            while($y -ge $height -and $view.SourceLine($row+1) -lt $lines){
                 $y-=$height
-                $line++
+                $row++
+                $line=$view.SourceLine($row)
                 $navigationLine.Line=$line
                 $layout=Get-EditorGeometryLayout (Get-LineText $line) $formatted $view -Projection $navigationLine
                 $height=$graphics.Metrics($layout).Height
@@ -21865,11 +22558,41 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if([char]::IsLowSurrogate($char)){if(-not $high){return};$text=$high+$text}
         if($ui.Focus -eq 'editor-area' -and !$ui.Modal -and !$ui.Settings){
             $tab=$model.Active()
-            $code=$tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal)
-            if($Event.W -eq 9 -and $code -and $model.IndentCodeBlock($Event.Shift)){Invalidate $true;return}
+            $provider=[CodepadLexerProvider]::ForViewport($tab.Document.Path,$tab.View.LanguageId)
+            $code=(!$tab.Document.Markdown -or !$tab.View.Formatted) -and ($null -ne $provider -or $tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal))
+            if($Event.W -eq 9 -and $code){
+                if(!$model.IndentCodeBlock($Event.Shift,$settings.tabWidth,$settings.indentWithSpaces)){
+                    if($settings.indentWithSpaces){
+                        $position=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
+                        $column=$position-$tab.Document.LineStart($tab.Document.LineOf($position))
+                        $model.Insert(' '*($settings.tabWidth-($column % $settings.tabWidth)))
+                    }else{$model.Insert([string][char]9)}
+                }
+                Invalidate $true;return
+            }
             if($Event.W -eq 13){$text=[string][char]10}
             if(!(Edit-InlineText $tab $text 0)){
-                if($Event.W -eq 13 -and $code){$model.InsertIndentedLine()}
+                if($Event.W -eq 13 -and $code -and $settings.autoIndent){
+                    $extra=''
+                    if($null -ne $provider -and $provider.Identity() -notin @([CodepadLexerKind]::Html,[CodepadLexerKind]::Xml,[CodepadLexerKind]::Svg)){
+                        $position=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
+                        $line=$tab.Document.LineOf($position)
+                        $start=$tab.Document.LineStart($line)
+                        $source=Get-LineText $line
+                        if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[CodepadLexicalCache]::new()}
+                        $incoming=$tab.Document.LexicalCache.Entry($tab.Document,$provider,0,$line)
+                        $key="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
+                        $before=$source.Substring(0,$position-$start).TrimEnd()
+                        $tokens=$ui.SyntaxLines.Structure($provider,$source,$incoming,$key).Tokens
+                        foreach($token in $tokens){
+                            if($token.Offset -eq $before.Length-1 -and '([{'.IndexOf($token.Delimiter) -ge 0){
+                                if($settings.indentWithSpaces){$extra=' '*$settings.tabWidth}else{$extra=[string][char]9}
+                                break
+                            }
+                        }
+                    }
+                    $model.InsertIndentedLine($extra)
+                }
                 else{$model.Insert($text,($Event.W -ne 13 -and $Event.W -ne 9))}
             }
         }
@@ -22065,11 +22788,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if($ui.SliderDrag){Set-SliderFromPoint $x;$ui.SliderDrag=$false;$ui.Pressed='';$window.Capture($false);$ui.ClickSequence++;Persist;Invalidate;return}
         if($ui.Drag){$ui.Drag=$false;$window.Capture($false)}
         if($hit -and $id -eq $ui.Pressed -and $hit.Action -notin @([FluentAction]::Editor,[FluentAction]::Drag)){
-            if($hit.Action -eq [FluentAction]::ModalAction){
-                [CodepadModalButton]$button=$hit.Data
-                if($button.Action -eq [FluentAction]::InsertLink){Command $button.Action}
-                else{$value=$ui.Modal.Value;$ui.Modal=$null;Command $button.Action $(if($button.Action -in @([FluentAction]::GotoConfirm,[FluentAction]::RunPowerShell)){$value}else{$button.Data})}
-            }
+            if($hit.Action -eq [FluentAction]::ModalAction){Invoke-ModalButton ([CodepadModalButton]$hit.Data)}
             else{if($id.StartsWith('flyout-') -and $hit.Action -notin @([FluentAction]::Submenu,[FluentAction]::ContextPage,[FluentAction]::ShowControls)){$ui.Menu='';$ui.Submenu=''};Command $hit.Action $hit.Data}
         }
         $ui.Pressed='';$ui.ClickSequence++;Invalidate
