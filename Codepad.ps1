@@ -1520,6 +1520,11 @@ try{
     $null=$c.Scan($structureText,0,$structureSpans)
     $structureTokens=[CodepadStructuralToken]::FromLine($structureText,$structureSpans)
     Assert ($structureTokens.Length -eq 6 -and $structureTokens[2].Delimiter -eq '{' -and $structureTokens[5].Offset -eq $structureText.Length-1) 'Structural tokens included string or comment delimiters.'
+    $escaped='( `{ )'
+    $structureSpans.Clear()
+    $null=[CodepadPowerShellLexer]::Scan($escaped,0,$structureSpans)
+    $structureTokens=[CodepadStructuralToken]::FromLine($escaped,$structureSpans)
+    Assert ($structureTokens.Length -eq 2 -and $structureTokens[1].Offset -eq 5) 'An escaped PowerShell brace became structural.'
     $syntax=[CodepadSyntaxCache]::new()
     $oldest=$syntax.Get($c,'if (first)',0,'c')
     $retained=$syntax.Structure($c,$structureText,0,'c')
@@ -1606,7 +1611,7 @@ try{
     $json=[CodepadLexerProvider]::ForExtension('.json')
     $jsonSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
     $jsonEnd=$json.Scan('{"a":-1.2e-3,"b":true,"c":null}',0,$jsonSpans)
-    Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 6 -and $jsonSpans[1].Length -eq 7 -and $jsonSpans[3].Kind -eq [CodepadTokenKind]::Keyword) 'JSON did not classify strings, signed numbers and literals.'
+    Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 8 -and $jsonSpans[2].Length -eq 7 -and $jsonSpans[4].Kind -eq [CodepadTokenKind]::Keyword) 'JSON did not classify strings, signed numbers and literals.'
     $jsonSpans.Clear()
     $jsonEnd=$json.Scan('// /* #define',0,$jsonSpans)
     Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 0) 'JSON inherited C comment or directive rules.'
@@ -4359,7 +4364,7 @@ try{
     $tokens.Clear()
     $state=[CodepadPowerShellLexer]::Scan('<# opening comment',0,$null)
     $state=[CodepadPowerShellLexer]::Scan('comment #> if ($x -eq 42) {}',$state,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 5 -or $tokens[0].Kind -ne [CodepadTokenKind]::Comment -or $tokens[3].Kind -ne [CodepadTokenKind]::Operator){
+    if($state -ne 0 -or $tokens.Count -ne 9 -or $tokens[0].Kind -ne [CodepadTokenKind]::Comment -or $tokens[4].Kind -ne [CodepadTokenKind]::Operator){
         throw 'PowerShell lexer did not resume after a block comment.'
     }
     $tokens.Clear()
@@ -7905,6 +7910,7 @@ enum CodepadTokenKind {
     Keyword
     Type
     Operator
+    Delimiter
 }
 class CodepadSourceSpan {
     [int]$Start
@@ -8082,6 +8088,7 @@ class CodepadDelimitedLexer {
             }else{
                 $i++
                 if($directive -and ![char]::IsWhiteSpace($c)){$kind=[CodepadTokenKind]::Directive}
+                elseif($null -ne $Spans -and '()[]{}'.IndexOf($c) -ge 0){$kind=[CodepadTokenKind]::Delimiter}
             }
             if($null -ne $Spans -and $kind -ne [CodepadTokenKind]::Unknown){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$kind))}
         }
@@ -8198,7 +8205,10 @@ class CodepadPowerShellLexer {
                 if($null -ne $Spans){
                     $kind=[CodepadPowerShellLexer]::Words.Classify($Text,$start,$i-$start)
                 }
-            }else{$i++}
+            }else{
+                $i++
+                if($null -ne $Spans -and '()[]{}'.IndexOf($c) -ge 0){$kind=[CodepadTokenKind]::Delimiter}
+            }
             if($null -ne $Spans -and $kind -ne [CodepadTokenKind]::Unknown){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$kind))}
         }
         return $stateNow
@@ -8439,15 +8449,11 @@ class CodepadStructuralToken {
 
     static [CodepadStructuralToken[]] FromLine([string]$Text,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
         $tokens=[Collections.Generic.List[CodepadStructuralToken]]::new()
-        $spanIndex=0
-        for($i=0;$i -lt $Text.Length;$i++){
-            $character=$Text[$i]
-            if('()[]{}'.IndexOf($character) -lt 0){continue}
-            while($spanIndex -lt $Spans.Count -and $Spans[$spanIndex].Start+$Spans[$spanIndex].Length -le $i){$spanIndex++}
-            if($spanIndex -lt $Spans.Count -and $Spans[$spanIndex].Start -le $i){continue}
+        foreach($span in $Spans){
+            if($span.Kind -ne [CodepadTokenKind]::Delimiter){continue}
             $token=[CodepadStructuralToken]::new()
-            $token.Offset=$i
-            $token.Delimiter=$character
+            $token.Offset=$span.Start
+            $token.Delimiter=$Text[$span.Start]
             $tokens.Add($token)
         }
         return $tokens.ToArray()
@@ -10404,7 +10410,7 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
         if($Viewport.RightToLeft){$graphics.ReadRightToLeft($layout)}
         if($SyntaxState -ge 0){
             $spans=$ui.SyntaxLines.Get($Provider,$Text,$SyntaxState,$LexicalKey)
-            foreach($span in $spans){$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$AnsiColors[[CodepadSyntaxColors]::Index($span.Kind)])}
+            foreach($span in $spans){if($span.Kind -eq [CodepadTokenKind]::Delimiter){continue};$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$AnsiColors[[CodepadSyntaxColors]::Index($span.Kind)])}
 
         }
         $ui.LineLayouts[$key]=$layout
@@ -11018,6 +11024,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
         $graphics.Fill(($X+2),$rowY,$length,$markHeight,$ink,0.4)
         if($null -ne $map -and $sample -lt $map.Samples.Count){
             foreach($span in $map.Samples[$sample]){
+                if($span.Kind -eq [CodepadTokenKind]::Delimiter){continue}
                 $spanX=$span.Start*0.6
                 if($spanX -ge $width-4){break}
                 $markWidth=[Math]::Max(1.0,$span.Length*0.6)
@@ -11738,7 +11745,7 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
         $null=$sampleProvider.Scan($sample,0,$sampleSpans)
         $sampleLayout=$graphics.Layout($sample,'Consolas',16,($W-76),$true,400,$false,0)
         try{
-            foreach($sampleSpan in $sampleSpans){$graphics.SetLayoutColor($sampleLayout,[uint]$sampleSpan.Start,[uint]$sampleSpan.Length,$activePalette[[CodepadSyntaxColors]::Index($sampleSpan.Kind)])}
+            foreach($sampleSpan in $sampleSpans){if($sampleSpan.Kind -eq [CodepadTokenKind]::Delimiter){continue};$graphics.SetLayoutColor($sampleLayout,[uint]$sampleSpan.Start,[uint]$sampleSpan.Length,$activePalette[[CodepadSyntaxColors]::Index($sampleSpan.Kind)])}
             $graphics.Fill(($X+24),($Y+47),($W-48),47,(Alpha-Color (Color 'bg-editor') (Get-BackgroundAlpha)),0)
             if($settings.gradientEnabled){$graphics.FourCorner(($X+24),($Y+47),($W-48),47,$gradient,$gradientAlpha)}
             $graphics.DrawLayout($sampleLayout,($X+38),($Y+60),(Role-Color 'foreground'))

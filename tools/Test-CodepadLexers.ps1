@@ -17,6 +17,16 @@ if (-not $Baseline -and $null -ne $ast.Find({
 }, $false)) {
     $types += 'CodepadTokenKind'
 }
+$typedColors = !$Baseline -and $null -ne $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.TypeDefinitionAst] -and $node.Name -eq 'CodepadSyntaxColors'
+}, $false)
+$delimiterTokens = $typedColors -and $null -ne $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.PropertyMemberAst] -and
+        $node.Name -eq 'Delimiter' -and $node.Parent.Name -eq 'CodepadTokenKind'
+}, $false)
+if($typedColors){$types += 'CodepadSyntaxColors'}
 $declarations = $ast.FindAll({
     param($node)
     $node -is [System.Management.Automation.Language.TypeDefinitionAst] -and $node.Name -in $types
@@ -32,6 +42,10 @@ FIXTURE_FIELDS
         SCAN_BODY
     }
 
+    static [int] Role([CodepadSourceSpan]$Span){
+        ROLE_BODY
+    }
+
     static [void] Check([bool]$PowerShell,[string]$Line,[int]$Incoming,[int]$Outgoing,[string]$Expected){
         $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
         $state=[CodepadLexerFixture]::Scan($PowerShell,$Line,$Incoming,$spans)
@@ -40,7 +54,7 @@ FIXTURE_FIELDS
         }
         $actual=[Text.StringBuilder]::new()
         foreach($span in $spans){
-            $null=$actual.Append($span.Start).Append(':').Append($span.Length).Append(':').Append($span.Palette).Append(';')
+            $null=$actual.Append($span.Start).Append(':').Append($span.Length).Append(':').Append([CodepadLexerFixture]::Role($span)).Append(';')
         }
         if($actual.ToString() -cne $Expected){throw ('Span mismatch: '+$actual.ToString()+' for '+$Line)}
     }
@@ -70,7 +84,7 @@ FIXTURE_FIELDS
                 $spans.Clear()
                 $state=[CodepadLexerFixture]::Scan($PowerShell,$line,$state,$sink)
                 $count+=$spans.Count
-                foreach($span in $spans){$checksum+=$span.Start+$span.Length+$span.Palette}
+                foreach($span in $spans){$checksum+=$span.Start+$span.Length+[CodepadLexerFixture]::Role($span)}
             }
         }
         $clock.Stop()
@@ -119,6 +133,7 @@ $fields=@'
     hidden static [CodepadLexerProvider]$PowerShellProvider = [CodepadLexerProvider]::ForExtension('.ps1')
 '@
 $family=@'
+        DELIMITER_CHECK
         $cpp=[CodepadLexerProvider]::ForExtension('.cpp')
         $cs=[CodepadLexerProvider]::ForExtension('.cs')
         $js=[CodepadLexerProvider]::ForExtension('.js')
@@ -129,14 +144,14 @@ $family=@'
         }
         $state=$cpp.Scan('/* comment',0,$null)
         $state=$cpp.Scan('*/ constexpr int x = 9;',$state,$spans)
-        if($state -ne 0 -or $spans.Count -ne 4 -or $spans[1].Palette -ne 13 -or $spans[2].Palette -ne 14){
+        if($state -ne 0 -or $spans.Count -ne 4 -or [CodepadLexerFixture]::Role($spans[1]) -ne 13 -or [CodepadLexerFixture]::Role($spans[2]) -ne 14){
             throw 'C++ did not resume after its block comment.'
         }
         $spans.Clear()
         $state=$cs.Scan('@"starting',0,$null)
         if($state -eq 0){throw 'C# lost its verbatim-string state.'}
         $state=$cs.Scan('literal "" // text"; int',$state,$spans)
-        if($state -ne 0 -or $spans.Count -ne 2 -or $spans[0].Palette -ne 10 -or $spans[1].Palette -ne 14){
+        if($state -ne 0 -or $spans.Count -ne 2 -or [CodepadLexerFixture]::Role($spans[0]) -ne 10 -or [CodepadLexerFixture]::Role($spans[1]) -ne 14){
             throw 'C# did not resume after its verbatim string.'
         }
         $spans.Clear()
@@ -144,14 +159,14 @@ $family=@'
         $state=$js.Scan($open,0,$null)
         if($state -eq 0){throw 'JavaScript lost its template-string state.'}
         $state=$js.Scan(('second'+[char]96+'; return'),$state,$spans)
-        if($state -ne 0 -or $spans.Count -ne 2 -or $spans[0].Palette -ne 10 -or $spans[1].Palette -ne 13){
+        if($state -ne 0 -or $spans.Count -ne 2 -or [CodepadLexerFixture]::Role($spans[0]) -ne 10 -or [CodepadLexerFixture]::Role($spans[1]) -ne 13){
             throw 'JavaScript did not resume after its template string.'
         }
         $spans.Clear()
         $null=$js.Scan('interface number',0,$spans)
         if($spans.Count -ne 0){throw 'JavaScript colored TypeScript-only words.'}
         $null=$ts.Scan('interface number',0,$spans)
-        if($spans.Count -ne 2 -or $spans[0].Palette -ne 13 -or $spans[1].Palette -ne 14){
+        if($spans.Count -ne 2 -or [CodepadLexerFixture]::Role($spans[0]) -ne 13 -or [CodepadLexerFixture]::Role($spans[1]) -ne 14){
             throw 'TypeScript did not apply its keyword and type table.'
         }
         [string[]]$extensions=@('.JAVA','.kt','.go','.dart','.hlsli','.frag')
@@ -166,14 +181,14 @@ $family=@'
             $spans.Clear()
             $opening='/* '+$keywords[$i]
             $state=$provider.Scan($opening,0,$spans)
-            if($state -ne 1 -or $spans.Count -ne 1 -or $spans[0].Palette -ne 8 -or $provider.Scan($opening,0,$null) -ne 1){
+            if($state -ne 1 -or $spans.Count -ne 1 -or [CodepadLexerFixture]::Role($spans[0]) -ne 8 -or $provider.Scan($opening,0,$null) -ne 1){
                 throw ('Block comment state failed for '+$names[$i])
             }
             $spans.Clear()
             $closing='*/ '+$keywords[$i]+' '+$types[$i]+' "text" 42'
             $state=$provider.Scan($closing,$state,$spans)
-            if($state -ne 0 -or $spans.Count -ne 5 -or $spans[0].Palette -ne 8 -or $spans[1].Palette -ne 13 -or
-                $spans[2].Palette -ne 14 -or $spans[3].Palette -ne 10 -or $spans[4].Palette -ne 11){
+            if($state -ne 0 -or $spans.Count -ne 5 -or [CodepadLexerFixture]::Role($spans[0]) -ne 8 -or [CodepadLexerFixture]::Role($spans[1]) -ne 13 -or
+                [CodepadLexerFixture]::Role($spans[2]) -ne 14 -or [CodepadLexerFixture]::Role($spans[3]) -ne 10 -or [CodepadLexerFixture]::Role($spans[4]) -ne 11){
                 throw ('Token classifications failed for '+$names[$i])
             }
         }
@@ -185,22 +200,27 @@ $family=@'
         }
         $spans.Clear()
         $state=$html.Scan('<a href="first',0,$spans)
-        if($state -ne 34 -or $spans.Count -ne 3 -or $spans[0].Palette -ne 13 -or $spans[1].Palette -ne 14 -or $spans[2].Palette -ne 10){
+        if($state -ne 34 -or $spans.Count -ne 3 -or [CodepadLexerFixture]::Role($spans[0]) -ne 13 -or [CodepadLexerFixture]::Role($spans[1]) -ne 14 -or [CodepadLexerFixture]::Role($spans[2]) -ne 10){
             throw 'HTML tag, attribute or multiline quoted value classification failed.'
         }
         $spans.Clear()
         $state=$html.Scan('second">&amp;</a>',$state,$spans)
-        if($state -ne 0 -or $spans.Count -ne 5 -or $spans[2].Palette -ne 12){
+        if($state -ne 0 -or $spans.Count -ne 5 -or [CodepadLexerFixture]::Role($spans[2]) -ne 12){
             throw 'HTML quote continuation or entity classification failed.'
         }
         $state=$xml.Scan('<!-- <ignore>',0,$null)
         $spans.Clear()
         if($state -ne 2 -or $xml.Scan(' --> <item/>',$state,$spans) -ne 0 -or
-            $spans.Count -ne 3 -or $spans[0].Palette -ne 8 -or $spans[1].Palette -ne 13){
+            $spans.Count -ne 3 -or [CodepadLexerFixture]::Role($spans[0]) -ne 8 -or [CodepadLexerFixture]::Role($spans[1]) -ne 13){
             throw 'XML multiline comment continuation failed.'
         }
 '@
-$program = ($declarations.Extent.Text -join [Environment]::NewLine) + [Environment]::NewLine + $runner.Replace('FAMILY_CHECKS',$(if($Baseline){''}else{$family})).Replace('SCAN_BODY',$body).Replace('FIXTURE_FIELDS',$(if($Baseline){''}else{$fields}))
+$role = if($typedColors){
+    $index='return [CodepadSyntaxColors]::Index($Span.Kind)'
+    if($delimiterTokens){'if($Span.Kind -eq [CodepadTokenKind]::Delimiter){return 0}; '+$index}else{$index}
+}else{'return $Span.Palette'}
+$delimiterCheck=if($delimiterTokens){'[CodepadLexerFixture]::Check($true,''( `{ )'',0,0,''0:1:0;5:1:0;'')'}else{''}
+$program = ($declarations.Extent.Text -join [Environment]::NewLine) + [Environment]::NewLine + $runner.Replace('FAMILY_CHECKS',$(if($Baseline){''}else{$family})).Replace('DELIMITER_CHECK',$delimiterCheck).Replace('ROLE_BODY',$role).Replace('SCAN_BODY',$body).Replace('FIXTURE_FIELDS',$(if($Baseline){''}else{$fields}))
 if ($Emit) {
     [IO.File]::WriteAllText([IO.Path]::GetFullPath($Emit),$program)
 } else {
