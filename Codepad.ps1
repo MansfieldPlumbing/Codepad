@@ -1520,6 +1520,15 @@ try{
     $null=$c.Scan($structureText,0,$structureSpans)
     $structureTokens=[CodepadStructuralToken]::FromLine($structureText,$structureSpans)
     Assert ($structureTokens.Length -eq 6 -and $structureTokens[2].Delimiter -eq '{' -and $structureTokens[5].Offset -eq $structureText.Length-1) 'Structural tokens included string or comment delimiters.'
+    $syntax=[CodepadSyntaxCache]::new()
+    $oldest=$syntax.Get($c,'if (first)',0,'c')
+    $retained=$syntax.Structure($c,$structureText,0,'c')
+    for($index=0;$index -lt 255;$index++){
+        $null=$syntax.Get($c,('line '+$index),0,'c')
+    }
+    Assert ([object]::ReferenceEquals($retained,$syntax.Structure($c,$structureText,0,'c'))) 'Syntax cache flushed a retained structural line at capacity.'
+    Assert (![object]::ReferenceEquals($oldest,$syntax.Get($c,'if (first)',0,'c'))) 'Syntax cache retained the oldest entry past capacity.'
+    Assert ($syntax.Structure($c,$structureText,1,'c').Tokens.Length -eq 1) 'Syntax cache mixed incoming lexical states.'
     Assert ($cache.Entry($document,$c,0,2) -eq 1) 'Lexical cache did not propagate incoming line state.'
     $revision=$document.Revision
     $replacement=[CodepadLexerProvider]::new([CodepadLexerKind]::C,1,2)
@@ -8448,34 +8457,43 @@ class CodepadStructuralToken {
 class CodepadStructuralLine {
     [CodepadStructuralToken[]]$Tokens
 }
+class CodepadSyntaxLine {
+    [Collections.Generic.List[CodepadSourceSpan]]$Spans = [Collections.Generic.List[CodepadSourceSpan]]::new()
+    [CodepadStructuralLine]$Structure
+}
+
 class CodepadSyntaxCache {
-    hidden [Collections.Generic.Dictionary[string,CodepadStructuralLine]]$StructureLines =
-        [Collections.Generic.Dictionary[string,CodepadStructuralLine]]::new([StringComparer]::Ordinal)
+    hidden [Collections.Generic.Dictionary[string,CodepadSyntaxLine]]$Lines =
+        [Collections.Generic.Dictionary[string,CodepadSyntaxLine]]::new([StringComparer]::Ordinal)
+    hidden [Collections.Generic.Queue[string]]$InsertionOrder = [Collections.Generic.Queue[string]]::new()
+
+    hidden [CodepadSyntaxLine] Line([CodepadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
+        $key="$LexicalKey|$State|$Text"
+        [CodepadSyntaxLine]$line=$null
+        if($this.Lines.TryGetValue($key,[ref]$line)){return $line}
+        $line=[CodepadSyntaxLine]::new()
+        $null=$Provider.Scan($Text,$State,$line.Spans)
+        if($this.Lines.Count -ge 256){
+            $oldest=$this.InsertionOrder.Dequeue()
+            $null=$this.Lines.Remove($oldest)
+        }
+        $this.Lines.Add($key,$line)
+        $this.InsertionOrder.Enqueue($key)
+        return $line
+    }
 
     [CodepadStructuralLine] Structure([CodepadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
-        $key="$LexicalKey|$State|$Text"
-        if(!$this.StructureLines.ContainsKey($key)){
-            if($this.StructureLines.Count -ge 256){$this.StructureLines.Clear()}
-            $line=[CodepadStructuralLine]::new()
-            $line.Tokens=[CodepadStructuralToken]::FromLine($Text,$this.Get($Provider,$Text,$State,$LexicalKey))
-            $this.StructureLines[$key]=$line
+        $line=$this.Line($Provider,$Text,$State,$LexicalKey)
+        if($null -eq $line.Structure){
+            $structure=[CodepadStructuralLine]::new()
+            $structure.Tokens=[CodepadStructuralToken]::FromLine($Text,$line.Spans)
+            $line.Structure=$structure
         }
-        return $this.StructureLines[$key]
+        return $line.Structure
     }
-    hidden [Collections.Generic.Dictionary[string,Collections.Generic.List[CodepadSourceSpan]]]$Lines
 
     [Collections.Generic.List[CodepadSourceSpan]] Get([CodepadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
-        if($null -eq $this.Lines){
-            $this.Lines=[Collections.Generic.Dictionary[string,Collections.Generic.List[CodepadSourceSpan]]]::new([StringComparer]::Ordinal)
-        }
-        $key="$LexicalKey|$State|$Text"
-        if(!$this.Lines.ContainsKey($key)){
-            if($this.Lines.Count -ge 256){$this.Lines.Clear()}
-            $list=[Collections.Generic.List[CodepadSourceSpan]]::new()
-            $null=$Provider.Scan($Text,$State,$list)
-            $this.Lines[$key]=$list
-        }
-        return $this.Lines[$key]
+        return $this.Line($Provider,$Text,$State,$LexicalKey).Spans
     }
 }
 
