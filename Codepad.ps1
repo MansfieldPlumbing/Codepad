@@ -966,7 +966,8 @@ class CodepadModel {
         if($null -ne $Tab.View.ZoomOverride){$Writer.Write([int]$Tab.View.ZoomOverride)}
         $Writer.Write($null -ne $Tab.View.WrapOverride)
         if($null -ne $Tab.View.WrapOverride){$Writer.Write([bool]$Tab.View.WrapOverride)}
-        $Writer.Write([string]$Tab.View.LanguageId)
+        if($null -eq $Tab.View.LanguageId){$Writer.Write([string]::Empty)}
+        else{$Writer.Write($Tab.View.LanguageId)}
     }
 
     hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[CodepadTab]$Tab) {
