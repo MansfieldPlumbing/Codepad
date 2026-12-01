@@ -1023,7 +1023,21 @@ class CodepadModel {
     # The session in binary: a version, the next and active tab ids, then each tab's fields. Text is
     # written as BinaryWriter writes strings (UTF-8, length first); a string that may be $null is preceded by whether
     # it is present. Without tabs, only the header is written.
+    [string] SessionKey([bool]$WithTabs){
+        $buffer=[IO.MemoryStream]::new()
+        $writer=[IO.BinaryWriter]::new($buffer)
+        try{
+            $this.WriteSessionData($writer,$WithTabs,$false)
+            $writer.Flush()
+            return [Convert]::ToBase64String($buffer.ToArray())
+        }finally{$writer.Dispose()}
+    }
+
     [void] WriteSession([IO.BinaryWriter]$Writer, [bool]$WithTabs) {
+        $this.WriteSessionData($Writer,$WithTabs,$true)
+    }
+
+    hidden [void] WriteSessionData([IO.BinaryWriter]$Writer,[bool]$WithTabs,[bool]$WithContent) {
         $Writer.Write([int]6)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($this.modelState.ActiveId)
@@ -1037,7 +1051,7 @@ class CodepadModel {
             }else{
                 $Writer.Write([int]0)
                 $owners.Add($tab.Document,$tab.Id)
-                [CodepadModel]::WriteDocument($Writer,$tab)
+                [CodepadModel]::WriteDocument($Writer,$tab,$WithContent)
             }
             [CodepadModel]::WriteWorkspaceView($Writer,$tab)
         }
@@ -1053,7 +1067,7 @@ class CodepadModel {
         $Writer.Write([int]1)
         $Writer.Write($tab.Id)
         $Writer.Write([int]0)
-        [CodepadModel]::WriteDocument($Writer,$tab)
+        [CodepadModel]::WriteDocument($Writer,$tab,$true)
         [CodepadModel]::WriteWorkspaceView($Writer,$tab)
     }
 
@@ -1116,10 +1130,11 @@ class CodepadModel {
         $View.SetSourceScroll($top)
     }
 
-    hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[CodepadTab]$Tab) {
+    hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[CodepadTab]$Tab,[bool]$WithContent) {
         $doc=$Tab.Document
         [CodepadModel]::WriteText($Writer,$doc.Title)
-        [CodepadModel]::WriteText($Writer,$Tab.Content())
+        if($WithContent){[CodepadModel]::WriteText($Writer,$Tab.Content())}
+        else{$Writer.Write($doc.Revision)}
         [CodepadModel]::WriteText($Writer,$doc.Path)
         $Writer.Write($doc.Markdown)
         [CodepadModel]::WriteText($Writer,$doc.LineEnding)
@@ -1360,7 +1375,11 @@ try{
     Assert ([IO.File]::ReadAllText($secondPath) -ceq "α`r`nβ") 'CRLF output mismatch.'
     $savedStateModel=Invoke-Model
     $savedTab=$savedStateModel.NewTab()
+    $emptyKey=$savedStateModel.SessionKey($true)
     $savedStateModel.Insert('first',$true)
+    Assert ($savedStateModel.SessionKey($true) -cne $emptyKey) 'Session key missed a document edit.'
+    $newKey=$savedStateModel.SessionKey($true)
+    Assert ($savedStateModel.SessionKey($true) -ceq $newKey) 'An unchanged session has an unstable key.'
     $savedStatePath=Join-Path $testDirectory 'saved-state.txt'
     $null=$savedStateModel.Save($savedTab.Id,$savedStatePath)
     $savedStateModel.Insert(' second',$true)
@@ -1849,6 +1868,7 @@ class CodepadWindow {
     # thread keeps handling events and painting from the queue meanwhile, so resizing repaints live.
     hidden [Runtime.InteropServices.GCHandle]$callbackOwner
     hidden [Collections.Concurrent.ConcurrentQueue[CodepadWindowEvent]]$events = [Collections.Concurrent.ConcurrentQueue[CodepadWindowEvent]]::new()
+    hidden [Threading.AutoResetEvent]$eventReady=[Threading.AutoResetEvent]::new($false)
     hidden [Exception]$callbackError
     # Set by the window thread once the window exists (or creating it failed), and when the thread ends.
     hidden [Threading.ManualResetEventSlim]$ready = [Threading.ManualResetEventSlim]::new($false)
@@ -1990,6 +2010,8 @@ class CodepadWindow {
     static [void] SHChangeNotify([int]$eventId, [uint]$flags, [IntPtr]$item, [IntPtr]$other) { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('user32.dll')]
     static [int] PeekMessageW([IntPtr]$message, [IntPtr]$hwnd, [uint]$first, [uint]$last, [uint]$remove) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('user32.dll')]
+    static [uint] MsgWaitForMultipleObjectsEx([uint]$count,[IntPtr]$handles,[uint]$timeout,[uint]$wakeMask,[uint]$flags) { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('user32.dll')]
     static [int] GetMessageW([IntPtr]$message, [IntPtr]$hwnd, [uint]$first, [uint]$last) { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('user32.dll')]
@@ -2202,14 +2224,14 @@ class CodepadWindow {
             }
         }
         catch { $this.callbackError = $_.Exception; $this.alive = $false }
-        finally { $this.ready.Set(); $this.exited.Set() }
+        finally { $this.ready.Set(); $null=$this.eventReady.Set(); $this.exited.Set() }
         return [uint]0
     }
 
     hidden [void] Enqueue([string]$Kind) {
         $event = [CodepadWindowEvent]::new()
         $event.Kind = $Kind
-        $this.events.Enqueue($event)
+        $this.QueueEvent($event)
     }
 
     hidden [IntPtr] Procedure([IntPtr]$Handle, [uint]$Message, [IntPtr]$WParam, [IntPtr]$LParam) {
@@ -2222,7 +2244,7 @@ class CodepadWindow {
                 $event = [CodepadWindowEvent]::new()
                 $event.Kind = 'tabTransfer'
                 $event.W = $WParam.ToInt64(); $event.L = $LParam.ToInt64()
-                $this.events.Enqueue($event)
+                $this.QueueEvent($event)
                 return [IntPtr]::Zero
             }
             if($Message -eq 0x0233){
@@ -2241,7 +2263,7 @@ class CodepadWindow {
                     }
                     $event=[CodepadWindowEvent]::new()
                     $event.Kind='dropFiles';$event.Paths=$files.ToArray()
-                    $this.events.Enqueue($event)
+                    $this.QueueEvent($event)
                 }finally{[CodepadWindow]::DragFinish($WParam)}
                 return [IntPtr]::Zero
             }
@@ -2359,7 +2381,7 @@ class CodepadWindow {
                         $touch.GestureX=[Runtime.InteropServices.Marshal]::ReadInt32($info)
                         $touch.GestureY=[Runtime.InteropServices.Marshal]::ReadInt32($info,4)
                         $touch.InputTick=[Diagnostics.Stopwatch]::GetTimestamp()
-                        $this.events.Enqueue($touch)
+                        $this.QueueEvent($touch)
                     }
                 }
             }
@@ -2368,7 +2390,7 @@ class CodepadWindow {
                 $touch.Kind='touchContact'
                 $touch.W=$WParam.ToInt64() -band 0xffff
                 $touch.Message=$Message
-                $this.events.Enqueue($touch)
+                $this.QueueEvent($touch)
             }
             if($Message -eq 0x0119){ # WM_GESTURE
                 $info=$this.procedureScratch
@@ -2388,7 +2410,7 @@ class CodepadWindow {
                                 $event.GestureX=[Runtime.InteropServices.Marshal]::ReadInt32($point)
                                 $event.GestureY=[Runtime.InteropServices.Marshal]::ReadInt32($point,4)
                                 $event.GestureDistance=[double]([Runtime.InteropServices.Marshal]::ReadInt64($info,40) -band 0xffffffffL)
-                                $this.events.Enqueue($event)
+                                $this.QueueEvent($event)
                             }
                         }finally{$null=[CodepadWindow]::CloseGestureInfoHandle($LParam)}
                         return [IntPtr]::Zero
@@ -2416,7 +2438,7 @@ class CodepadWindow {
                 $event.Ctrl = ([CodepadWindow]::GetKeyState(0x11) -band 0x8000) -ne 0
                 $event.Shift = ([CodepadWindow]::GetKeyState(0x10) -band 0x8000) -ne 0
                 $event.Alt = ([CodepadWindow]::GetKeyState(0x12) -band 0x8000) -ne 0
-                $this.events.Enqueue($event)
+                $this.QueueEvent($event)
                 return [IntPtr]::Zero
             }
         }
@@ -2775,6 +2797,21 @@ class CodepadWindow {
         return $icon
     }
     # The events the window thread queued since the last call; the window thread pumps messages on its own.
+    hidden [void] QueueEvent([CodepadWindowEvent]$Event) {
+        $this.events.Enqueue($Event)
+        if(!$this.sourceMode){$null=$this.eventReady.Set()}
+    }
+
+    [void] WaitForEvents([int]$Milliseconds) {
+        if(!$this.events.IsEmpty -or !$this.alive){return}
+        if($this.sourceMode){
+            # In the source host, Win32 messages are pumped on the application thread.
+            $null=[CodepadWindow]::MsgWaitForMultipleObjectsEx(0,[IntPtr]::Zero,[uint]$Milliseconds,0x04FF,4)
+        }else{
+            $null=$this.eventReady.WaitOne($Milliseconds)
+        }
+    }
+
     [CodepadWindowEvent[]] Drain() {
         if ($this.sourceMode) {
             while ([CodepadWindow]::PeekMessageW($this.pumpMessage,[IntPtr]::Zero,0,0,1) -ne 0) {
@@ -2817,6 +2854,7 @@ class CodepadWindow {
             if ($this.alive) { $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8002, [IntPtr]::Zero, [IntPtr]::Zero) }
             if (!$this.exited.Wait(5000)) { throw 'Window thread did not exit.' }
         }
+        $this.eventReady.Dispose()
         if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyIcon($this.windowIcon) }
         $null = [CodepadWindow]::UnregisterClassW($this.classPtr, $this.hmodule)
         if ($this.callbackOwner.IsAllocated) { $this.callbackOwner.Free() }
@@ -9016,6 +9054,9 @@ class CodepadUi {
     [string]$AppearanceError
     # Why config.ini could not be written, shown on the Settings page; '' when it was.
     [string]$PersistError
+    [string]$PersistedSession
+    [string]$PersistedConfig
+    [string]$PersistedPlacement
     [CodepadEntrance]$Entrance
     [CodepadEntranceRestore]$EntranceRestore
     [Nullable[bool]]$BackdropActive
@@ -9305,37 +9346,47 @@ function Step-WindowIcon([int]$Step){
     }
     Persist;Invalidate
 }
-function Write-CodepadConfig([string]$Destination){
-    $temporary=$Destination+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
-    try{
-        $writer=[IO.StreamWriter]::new($temporary,$false,[Text.UTF8Encoding]::new($false))
-        try{$settings.WriteIni($writer,$defaultSettings)}finally{$writer.Dispose()}
-        [IO.File]::Move($temporary,$Destination,$true)
-    }finally{
-        if([IO.File]::Exists($temporary)){[IO.File]::Delete($temporary)}
-    }
-}
 function Persist {
     if($NoSession -or $SeparateWindow -or $DetachedSession){return}
-    # Each file is written beside its destination and moved over it, so a reader never sees half a file.
     $errorMessage=''
     $suffix='.'+[Environment]::ProcessId+'.tmp'
     $temporary=$sessionPath+$suffix
     try{
-        $null=[IO.Directory]::CreateDirectory($store)
-        $sessionWriter=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
-        try{$model.WriteSession($sessionWriter,($settings.startupOption -eq 'continueSession'))}finally{$sessionWriter.Dispose()}
-        [IO.File]::Move($temporary,$sessionPath,$true)
+        $withTabs=$settings.startupOption -eq 'continueSession'
+        $sessionKey=$model.SessionKey($withTabs)
+        if($ui.PersistedSession -cne $sessionKey){
+            $null=[IO.Directory]::CreateDirectory($store)
+            $writer=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
+            try{$model.WriteSession($writer,$withTabs)}finally{$writer.Dispose()}
+            [IO.File]::Move($temporary,$sessionPath,$true)
+            $ui.PersistedSession=$sessionKey
+        }
     }catch{$errorMessage='Session could not be saved: '+$_.Exception.Message}
     try{
-        Write-CodepadConfig $userConfigPath
-        if($window -and $window.Info().Alive){
-            $temporary=$placementPath+$suffix
-            $placementWriter=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
-            try{$window.Placement().Write($placementWriter)}finally{$placementWriter.Dispose()}
-            [IO.File]::Move($temporary,$placementPath,$true)
+        $settingsWriter=[IO.StringWriter]::new([Globalization.CultureInfo]::InvariantCulture)
+        try{$settings.WriteIni($settingsWriter,$defaultSettings);$config=$settingsWriter.ToString()}finally{$settingsWriter.Dispose()}
+        if($ui.PersistedConfig -cne $config){
+            $null=[IO.Directory]::CreateDirectory($store)
+            $temporary=$userConfigPath+$suffix
+            [IO.File]::WriteAllText($temporary,$config,[Text.UTF8Encoding]::new($false))
+            [IO.File]::Move($temporary,$userConfigPath,$true)
+            $ui.PersistedConfig=$config
         }
     }catch{if(-not $errorMessage){$errorMessage='Preferences could not be saved: '+$_.Exception.Message}}
+    try{
+        if($window -and $window.Info().Alive){
+            $placement=$window.Placement()
+            $placementKey="$($placement.Left)|$($placement.Top)|$($placement.Right)|$($placement.Bottom)|$($placement.Maximized)"
+            if($ui.PersistedPlacement -cne $placementKey){
+                $null=[IO.Directory]::CreateDirectory($store)
+                $temporary=$placementPath+$suffix
+                $placementWriter=[IO.BinaryWriter]::new([IO.File]::Create($temporary))
+                try{$placement.Write($placementWriter)}finally{$placementWriter.Dispose()}
+                [IO.File]::Move($temporary,$placementPath,$true)
+                $ui.PersistedPlacement=$placementKey
+            }
+        }
+    }catch{if(-not $errorMessage){$errorMessage='Window placement could not be saved: '+$_.Exception.Message}}
     if($ui.PersistError -cne $errorMessage){$ui.PersistError=$errorMessage;$ui.Dirty=$true}
 }
 function Invalidate([bool]$Caret=$false){$ui.Dirty=$true;if($Caret){$ui.EnsureCaret=$true;$ui.Blink=$true;$ui.LastBlink=[DateTime]::UtcNow}}
@@ -13112,14 +13163,39 @@ try{
             }
         }
         if($ui.CopyNoticeUntil -ne [DateTime]::MinValue -and $now -ge $ui.CopyNoticeUntil){$ui.CopyNoticeUntil=[DateTime]::MinValue;Invalidate}
-        if(($now-$ui.LastBlink).TotalMilliseconds -ge 530){$ui.Blink=-not $ui.Blink;$ui.LastBlink=$now;if($ui.Focus -in @('editor-area','find-query-input','replace-query-input','dialog-input','link-text-input')){Invalidate}}
+        $blinking=$ui.Focused -and !$ui.Minimized -and $ui.Focus -in @('editor-area','find-query-input','replace-query-input','dialog-input','link-text-input')
+        if($blinking -and ($now-$ui.LastBlink).TotalMilliseconds -ge 530){$ui.Blink=-not $ui.Blink;$ui.LastBlink=$now;Invalidate}
         if($ui.Dirty -and -not $ui.Minimized -and $ui.Width -gt 0 -and $ui.Height -gt 0 -and $ui.EntranceStatus -ne 'Animating'){Paint}
         if($ui.ClipboardError -and $now -ge $ui.ClipboardErrorUntil){$ui.ClipboardError='';Invalidate}
         Check-VisibleSpelling
         Step-DocumentMinimap
         if(($now-$ui.LastSession).TotalSeconds -ge 2 -and $ui.TouchId -eq 0 -and $ui.PinchDistance -le 0){Persist;$ui.LastSession=$now}
         if($RunSeconds -gt 0 -and ($now-$start).TotalSeconds -ge $RunSeconds){$ui.Running=$false}
-        [Threading.Thread]::Sleep(8)
+        if(!$ui.Running){break}
+        $deadline=$ui.LastSession.AddSeconds(2)
+        if($ui.TouchId -ne 0 -or $ui.PinchDistance -gt 0){$deadline=$now.AddSeconds(2)}
+        if($blinking){$blinkAt=$ui.LastBlink.AddMilliseconds(530);if($blinkAt -lt $deadline){$deadline=$blinkAt}}
+        if($RunSeconds -gt 0){$runUntil=$start.AddSeconds($RunSeconds);if($runUntil -lt $deadline){$deadline=$runUntil}}
+        if($ui.CopyNoticeUntil -ne [DateTime]::MinValue -and $ui.CopyNoticeUntil -lt $deadline){$deadline=$ui.CopyNoticeUntil}
+        if($ui.ClipboardError -and $ui.ClipboardErrorUntil -lt $deadline){$deadline=$ui.ClipboardErrorUntil}
+        if(!$ui.TooltipShown -and ($ui.Hover.StartsWith('workspace-') -or $ui.Hover -in @('btn-copy-document','format-clear','format-table','format-view'))){
+            $tooltipAt=$ui.HoverSince.AddMilliseconds(450)
+            if($tooltipAt -lt $deadline){$deadline=$tooltipAt}
+        }
+        $activeTab=$model.Active()
+        $map=$activeTab.Document.Map
+        $pendingMap=!$ui.Settings -and !$ui.Minimized -and $null -ne $map -and $map.Ready -lt $map.SampleCount -and
+            (($activeTab.View.Minimap -and $null -ne $activeTab.View.Rect -and $activeTab.View.Rect[2] -ge 300) -or
+             ($null -ne $activeTab.OtherView -and $activeTab.OtherView.Minimap -and $null -ne $activeTab.OtherView.Rect -and $activeTab.OtherView.Rect[2] -ge 300))
+        $pendingSpelling=!$ui.Settings -and !$ui.Minimized -and !$ui.SpellingUnavailable -and $null -ne $ui.SpellingGate -and $ui.SpellingLine -lt $ui.SpellingGate.Count -and (Uses-Spelling $activeTab)
+        $animate=$ui.EntranceStatus -eq 'Animating' -or $ui.Drag -or $ui.TouchId -ne 0 -or $null -ne $ui.CoastView -or $ui.CoastSettings
+        $wait=[int][Math]::Clamp([Math]::Ceiling(($deadline-[DateTime]::UtcNow).TotalMilliseconds),1,2000)
+        if($animate -or $pendingMap -or $pendingSpelling -or ($ui.Dirty -and !$ui.Minimized -and $ui.Width -gt 0 -and $ui.Height -gt 0)){
+            $wait=[Math]::Min(8,$wait)
+        }elseif($ui.TransferPath -or $null -ne $ui.PowerShell.Process){
+            $wait=[Math]::Min(32,$wait)
+        }
+        $window.WaitForEvents($wait)
     }
     Persist
 }catch{
