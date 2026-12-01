@@ -812,35 +812,52 @@ class CodepadModel {
     [CodepadSaved] Save([int]$Id, [string]$Path) {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw ('Unknown document ' + $Id) }
-        $text = $tab.Content()
-        if ($tab.Document.LineEnding -eq 'Windows (CRLF)') { $text = $text.Replace("`n", "`r`n") }
         $fullPath = [IO.Path]::GetFullPath($Path)
         foreach($open in $this.modelState.Tabs){
             if(![object]::ReferenceEquals($open.Document,$tab.Document) -and [string]::Equals($open.Document.Path,$fullPath,[StringComparison]::OrdinalIgnoreCase)){
                 throw 'This file is already open in another document.'
             }
         }
+        if($tab.Document.LineEnding -eq 'Mixed endings'){
+            throw 'Choose a line ending in the status bar before saving this mixed-ending file.'
+        }
+        $samePath=[string]::Equals($tab.Document.Path,$fullPath,[StringComparison]::OrdinalIgnoreCase)
+        $lineBreak=[string][char]10
+        if($tab.Document.LineEnding -eq 'Windows (CRLF)'){$lineBreak=[string][char]13+[char]10}
+        elseif($tab.Document.LineEnding -eq 'Classic Mac (CR)'){$lineBreak=[string][char]13}
         # Write a sibling temporary file first, then replace the destination. A
         # failed write cannot mark a document clean or truncate the old contents.
         $temporary = [IO.Path]::Combine([IO.Path]::GetDirectoryName($fullPath), '.notepad-' + [Guid]::NewGuid().ToString('N') + '.tmp')
         try {
             if($tab.Document.Encoding.StartsWith('Windows CP ')){
+                $text = $tab.Content()
+                if($lineBreak -cne [string][char]10){$text=$text.Replace([string][char]10,$lineBreak)}
                 $codePage=[uint]::Parse($tab.Document.Encoding.Substring(11))
                 $data=[CodepadModel]::EncodeWindows($text,$codePage)
                 if([CodepadModel]::DecodeWindows($data,$codePage) -cne $text){throw 'The document contains text that cannot be saved in its Windows code page.'}
                 [IO.File]::WriteAllBytes($temporary,$data)
             }else{
-                [IO.File]::WriteAllText($temporary,$text,[CodepadModel]::FileEncoding($tab.Document.Encoding,$tab.Document.Bom))
+                $codec=[CodepadModel]::FileEncoding($tab.Document.Encoding,$tab.Document.Bom)
+                $writer=[IO.StreamWriter]::new($temporary,$false,$codec)
+                try{$tab.Document.WriteText($writer,$lineBreak)}
+                finally{$writer.Dispose()}
+            }
+            $savedDigest=[CodepadModel]::ReadFileDigest($temporary)
+            if($samePath){
+                if(!$tab.Document.FileDigest){
+                    throw 'The original file version could not be verified. Save to a different path to keep your changes.'
+                }
+                if(![IO.File]::Exists($fullPath) -or [CodepadModel]::ReadFileDigest($fullPath) -cne $tab.Document.FileDigest){
+                    throw 'The file changed or disappeared outside Codepad. Save to a different path to keep your changes.'
+                }
             }
             [IO.File]::Move($temporary,$fullPath,$true)
+            $tab.Document.FileDigest=$savedDigest
         }
         finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
         $tab.Document.Path = $fullPath
         $tab.Document.Title = [IO.Path]::GetFileName($fullPath)
-        $tab.Document.SavedJournalPosition = $tab.Document.JournalPosition
-        $tab.Document.SavedLineEnding = $tab.Document.LineEnding
-        $tab.Document.SavedKnown = $true
-        $tab.Document.RefreshModified()
+        $tab.Document.MarkSaved()
         $saved = [CodepadSaved]::new()
         $saved.Outcome = 'Saved'
         $saved.Id = $tab.Id
@@ -905,9 +922,36 @@ class CodepadModel {
         switch ($Name) {
             'UTF-16 LE' { return [Text.UnicodeEncoding]::new($false, $Bom, $true) }
             'UTF-16 BE' { return [Text.UnicodeEncoding]::new($true, $Bom, $true) }
+            'UTF-32 LE' { return [Text.UTF32Encoding]::new($false, $Bom, $true) }
+            'UTF-32 BE' { return [Text.UTF32Encoding]::new($true, $Bom, $true) }
             default { return [Text.UTF8Encoding]::new($Bom, $true) }
         }
         return $null
+    }
+
+    hidden static [string] ReadFileDigest([string]$Path){
+        $file=[IO.File]::OpenRead($Path)
+        try{return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($file))}
+        finally{$file.Dispose()}
+    }
+
+    hidden static [string] DetectLineEnding([string]$Text){
+        $crlf=$false
+        [char[]]$delimiters=@([char]13,[char]10)
+        $lf=$false
+        $cr=$false
+        $i=$Text.IndexOfAny($delimiters)
+        while($i -ge 0){
+            if($Text[$i] -eq [char]13){
+                if($i+1 -lt $Text.Length -and $Text[$i+1] -eq [char]10){$crlf=$true;$i++}
+                else{$cr=$true}
+            }elseif($Text[$i] -eq [char]10){$lf=$true}
+            if(($crlf -and ($cr -or $lf)) -or ($cr -and $lf)){return 'Mixed endings'}
+            $i=$Text.IndexOfAny($delimiters,$i+1)
+        }
+        if($cr){return 'Classic Mac (CR)'}
+        if($lf){return 'Unix (LF)'}
+        return 'Windows (CRLF)'
     }
 
     [CodepadTab] Open([string]$Path) {
@@ -922,9 +966,12 @@ class CodepadModel {
         $name = 'UTF-8'
         $offset = 0
         if ($bytes.Length -ge 4 -and $bytes[0] -eq 255 -and $bytes[1] -eq 254 -and $bytes[2] -eq 0 -and $bytes[3] -eq 0) {
-            throw 'UTF-32 LE files are unsupported.'
+            $name = 'UTF-32 LE'; $offset = 4
         }
-        if ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) {
+        elseif ($bytes.Length -ge 4 -and $bytes[0] -eq 0 -and $bytes[1] -eq 0 -and $bytes[2] -eq 254 -and $bytes[3] -eq 255) {
+            $name = 'UTF-32 BE'; $offset = 4
+        }
+        elseif ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) {
             $offset = 3
         }
         elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 255 -and $bytes[1] -eq 254) {
@@ -951,6 +998,9 @@ class CodepadModel {
         $tab = $this.NewTab([IO.Path]::GetFileName($Path), $text, [IO.Path]::GetFullPath($Path), $Path.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
         $tab.Document.Bom = $offset -ne 0
         $tab.Document.Encoding = $name
+        $tab.Document.LineEnding=[CodepadModel]::DetectLineEnding($text)
+        $tab.Document.SavedLineEnding=$tab.Document.LineEnding
+        $tab.Document.FileDigest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
         if($null -ne [CodepadLexerProvider]::ForPath($Path)){
             $profileId='code-dark'
             if($null -ne $this.modelState.Settings){
@@ -974,7 +1024,7 @@ class CodepadModel {
     # written as BinaryWriter writes strings (UTF-8, length first); a string that may be $null is preceded by whether
     # it is present. Without tabs, only the header is written.
     [void] WriteSession([IO.BinaryWriter]$Writer, [bool]$WithTabs) {
-        $Writer.Write([int]5)
+        $Writer.Write([int]6)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($this.modelState.ActiveId)
         if(!$WithTabs){$Writer.Write([int]0);return}
@@ -997,7 +1047,7 @@ class CodepadModel {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw 'The tab is no longer open.' }
         if($tab.Document.Views.Count -ne 1){throw 'The document has another open view.'}
-        $Writer.Write([int]5)
+        $Writer.Write([int]6)
         $Writer.Write($this.modelState.NextId)
         $Writer.Write($Id)
         $Writer.Write([int]1)
@@ -1076,6 +1126,7 @@ class CodepadModel {
         [CodepadModel]::WriteText($Writer,$doc.Encoding)
         $Writer.Write($doc.Bom)
         $Writer.Write($doc.Dirty)
+        [CodepadModel]::WriteText($Writer,$doc.FileDigest)
     }
 
     hidden static [void] WriteView([IO.BinaryWriter]$Writer,[CodepadViewport]$View) {
@@ -1112,7 +1163,7 @@ class CodepadModel {
 
     hidden [void] DecodeSession([IO.BinaryReader]$Reader) {
         $version=$Reader.ReadInt32()
-        if($version -lt 1 -or $version -gt 5){throw 'Invalid session document'}
+        if($version -lt 1 -or $version -gt 6){throw 'Invalid session document'}
         $nextId=$Reader.ReadInt32()
         $activeId=$Reader.ReadInt32()
         $count=$Reader.ReadInt32()
@@ -1138,6 +1189,7 @@ class CodepadModel {
                 $doc.Encoding=[CodepadModel]::ReadText($Reader)
                 $doc.Bom=$Reader.ReadBoolean()
                 $dirty=$Reader.ReadBoolean()
+                if($version -ge 6){$doc.FileDigest=[CodepadModel]::ReadText($Reader)}
                 $doc.SavedLineEnding=$doc.LineEnding
                 if($path -and $dirty){$doc.SavedKnown=$false}
                 $doc.RefreshModified()
@@ -1306,6 +1358,33 @@ try{
     $bytes=[IO.File]::ReadAllBytes($secondPath)
     Assert (($bytes[0..2] -join ',') -eq '239,187,191') 'UTF-8 BOM missing.'
     Assert ([IO.File]::ReadAllText($secondPath) -ceq "α`r`nβ") 'CRLF output mismatch.'
+    $savedStateModel=Invoke-Model
+    $savedTab=$savedStateModel.NewTab()
+    $savedStateModel.Insert('first',$true)
+    $savedStatePath=Join-Path $testDirectory 'saved-state.txt'
+    $null=$savedStateModel.Save($savedTab.Id,$savedStatePath)
+    $savedStateModel.Insert(' second',$true)
+    $savedStateModel.Undo($false)
+    Assert (!$savedTab.Document.Dirty -and $savedTab.Content() -ceq 'first') 'Typing after save coalesced through the saved state.'
+    $savedStateModel.Undo($false)
+    $savedStateModel.Insert('different',$true)
+    Assert ($savedTab.Document.Dirty -and $savedTab.Content() -ceq 'different') 'A divergent undo branch reused the saved state.'
+    Assert ([IO.File]::ReadAllText($savedStatePath) -ceq 'first') 'An unsaved branch changed the file.'
+    [IO.File]::WriteAllText($savedStatePath,'external')
+    $blocked=$false
+    try{$null=$savedStateModel.Save($savedTab.Id,$savedStatePath)}catch{$blocked=$true}
+    Assert ($blocked -and $savedTab.Document.Dirty -and [IO.File]::ReadAllText($savedStatePath) -ceq 'external') 'An external edit was overwritten or the unsaved branch lost its dirty state.'
+    $mixedPath=Join-Path $testDirectory 'mixed.txt'
+    $mixed=[string]::Concat('a',[char]13,[char]10,'b',[char]10,'c')
+    [IO.File]::WriteAllText($mixedPath,$mixed)
+    $mixedModel=Invoke-Model
+    $mixedTab=$mixedModel.Open($mixedPath)
+    $blocked=$false
+    try{$null=$mixedModel.Save($mixedTab.Id,$mixedPath)}catch{$blocked=$true}
+    Assert ($blocked -and $mixedTab.Document.LineEnding -eq 'Mixed endings' -and [IO.File]::ReadAllText($mixedPath) -ceq $mixed) 'A mixed-ending file was normalized without an explicit choice.'
+    $mixedTab.Document.LineEnding='Unix (LF)'
+    $null=$mixedModel.Save($mixedTab.Id,$mixedPath)
+    Assert ([IO.File]::ReadAllText($mixedPath) -ceq $mixedTab.Content()) 'Explicit line-ending normalization did not save.'
     $reopenModel=Invoke-Model
     Assert ([object]::ReferenceEquals($model.Open($secondPath),$second)) 'Opening an existing path created a second writer.'
     $third=$reopenModel.Open($secondPath);Assert ($third.Content() -ceq "α`nβ" -and $third.Document.Bom) 'UTF-8 reopen mismatch.'
@@ -1326,17 +1405,17 @@ try{
     Assert ($targetModel.State().Tabs[0].Content() -ceq $second.Content() -and $targetModel.Active().Id -ne $originalTarget.Id) 'Docking failed to insert and select a unique tab.'
     $targetModel.MoveTab($targetModel.Active().Id,2)
     Assert ($targetModel.State().Tabs[0].Id -eq $originalTarget.Id -and $targetModel.State().Tabs[1].Document.Path -ceq $second.Document.Path) 'Reordering changed the wrong tab.'
-    foreach($name in 'UTF-16 LE','UTF-16 BE'){
+    foreach($name in 'UTF-16 LE','UTF-16 BE','UTF-32 LE','UTF-32 BE'){
         $utf16Path=Join-Path $testDirectory ($name+'.txt')
-        $codec=[Text.UnicodeEncoding]::new(($name -eq 'UTF-16 BE'),$true,$true)
+        $codec=if($name.StartsWith('UTF-32')){[Text.UTF32Encoding]::new(($name -eq 'UTF-32 BE'),$true,$true)}else{[Text.UnicodeEncoding]::new(($name -eq 'UTF-16 BE'),$true,$true)}
         $original=([string][char]0xFEFF)+"A😀`nβ"
         [IO.File]::WriteAllText($utf16Path,$original,$codec)
         $unicodeModel=Invoke-Model
         $unicodeTab=$unicodeModel.Open($utf16Path)
-        Assert ($unicodeTab.Content() -ceq $original -and $unicodeTab.Document.Encoding -ceq $name -and $unicodeTab.Document.Bom) 'UTF-16 open lost text or encoding.'
+        Assert ($unicodeTab.Content() -ceq $original -and $unicodeTab.Document.Encoding -ceq $name -and $unicodeTab.Document.Bom) 'Unicode open lost text or encoding.'
         $null=$unicodeModel.Save($unicodeTab.Id,$utf16Path)
         $expected=[Convert]::ToHexString([byte[]]($codec.GetPreamble()+$codec.GetBytes($original)))
-        Assert ([Convert]::ToHexString([IO.File]::ReadAllBytes($utf16Path)) -ceq $expected) 'UTF-16 save changed the bytes.'
+        Assert ([Convert]::ToHexString([IO.File]::ReadAllBytes($utf16Path)) -ceq $expected) 'Unicode save changed the bytes.'
     }
     $model.SwitchTab($second.Id)
     $buffer=[IO.MemoryStream]::new();$sessionWriter=[IO.BinaryWriter]::new($buffer);$model.WriteSession($sessionWriter,$true);$sessionWriter.Flush();$buffer.Position=0
@@ -1511,10 +1590,10 @@ try{
     Assert ($workspace.IsLastView($clone.Id) -and $clone.Content() -ceq 'XYZcdef' -and $clone.Document.Dirty) 'Closing one view lost the dirty document.'
     $workspace.Undo()
     Assert ($clone.Content() -ceq 'abcdef') 'Closing one view lost the shared journal.'
-    'PASS: inactive saves, Unicode editing, undo/redo, find/replace, UTF-8 and UTF-16 BOMs, CRLF and session restoration.'
+    'PASS: inactive saves, Unicode editing, undo/redo, find/replace, UTF-8, UTF-16 and UTF-32 BOMs, CRLF and session restoration.'
 }finally{
     # Only exact known temporary files are removed; no recursive directory deletion.
-    foreach($name in @('first.txt','second.txt','new-default.txt','lf-preserved.txt','UTF-16 LE.txt','UTF-16 BE.txt')){ $file=Join-Path $testDirectory $name;if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file} }
+    foreach($name in @('first.txt','second.txt','new-default.txt','lf-preserved.txt','UTF-16 LE.txt','UTF-16 BE.txt','UTF-32 LE.txt','UTF-32 BE.txt','saved-state.txt','mixed.txt')){ $file=Join-Path $testDirectory $name;if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file} }
     Remove-Item -LiteralPath $testDirectory
 }
 }
@@ -2888,7 +2967,7 @@ class Win32FileDialog {
         [int]$index = 4
         foreach ($language in [CodepadLexerProvider]::Languages()) {
             $patterns = [Collections.Generic.List[string]]::new()
-            foreach ($suffix in $language.Extensions) { $patterns.Add('*' + $suffix) }
+            foreach ($languageSuffix in $language.Extensions) { $patterns.Add('*' + $languageSuffix) }
             foreach ($name in $language.Filenames) { $patterns.Add($name) }
             if ($patterns.Count -eq 0) { continue }
             $sourcePatterns.AddRange($patterns)
@@ -4466,6 +4545,7 @@ class CodepadDocument {
     [bool]$Dirty
     [string]$SavedLineEnding = 'Windows (CRLF)'
     [bool]$SavedKnown = $true
+    [string]$FileDigest
     [Collections.Generic.List[CodepadViewport]]$Views = [Collections.Generic.List[CodepadViewport]]::new()
 
     # Buffer 0 is the original text, buffer 1 the append-only add buffer.
@@ -4477,7 +4557,7 @@ class CodepadDocument {
     [System.Collections.Generic.List[CodepadPiece]] $Pieces
     [System.Collections.Generic.List[CodepadEdit]] $Journal
     [int] $JournalPosition
-    [int] $SavedJournalPosition
+    hidden [CodepadEdit] $SavedEdit
     [int] $Length
     [int] $Revision
     [CodepadLexicalCache]$LexicalCache
@@ -4493,7 +4573,6 @@ class CodepadDocument {
         $this.Pieces = [System.Collections.Generic.List[CodepadPiece]]::new()
         $this.Journal = [System.Collections.Generic.List[CodepadEdit]]::new()
         $this.JournalPosition = 0
-        $this.SavedJournalPosition = 0
         $this.Revision = 0
         $this.Group = 0
         [int] $total = $this.Original.Length
@@ -4767,7 +4846,20 @@ class CodepadDocument {
         $this.Dirty = -not $this.SavedKnown -or $this.Modified() -or $this.LineEnding -cne $this.SavedLineEnding
     }
 
-    [bool] Modified() { return $this.JournalPosition -ne $this.SavedJournalPosition }
+    hidden [CodepadEdit] CurrentEdit() {
+        if($this.JournalPosition -eq 0){return $null}
+        return $this.Journal[$this.JournalPosition-1]
+    }
+
+    [bool] Modified() { return ![object]::ReferenceEquals($this.CurrentEdit(),$this.SavedEdit) }
+
+    [void] MarkSaved() {
+        $this.SavedEdit=$this.CurrentEdit()
+        $this.SavedLineEnding=$this.LineEnding
+        $this.SavedKnown=$true
+        $this.RefreshModified()
+        foreach($view in $this.Views){$view.LastEditEnd=-1}
+    }
 
     [int] LineCount() {
         [int] $breaks = 0
@@ -4831,21 +4923,29 @@ class CodepadDocument {
         return [string]::new($result)
     }
 
-    # Streams the pieces to a temporary file beside the target, then moves it over the target.
-    [void] Save([string] $path) {
-        [string] $temporary = $path + '.saving'
-        [System.IO.StreamWriter] $writer = [System.IO.StreamWriter]::new($temporary, $false, [System.Text.UTF8Encoding]::new($false))
-        try {
-            for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-                [CodepadPiece] $piece = $this.Pieces[$index]
-                if ($piece.Buffer -eq 0) { $writer.Write($this.Original, $piece.Start, $piece.Length) }
-                else { $writer.Write($this.Added, $piece.Start, $piece.Length) }
+    [void] WriteText([IO.TextWriter]$Writer,[string]$LineBreak) {
+        foreach($piece in $this.Pieces){
+            [char[]]$buffer=$this.Added
+            [Collections.Generic.List[int]]$breaks=$this.AddedBreaks
+            if($piece.Buffer -eq 0){$buffer=$this.Original;$breaks=$this.OriginalBreaks}
+            $start=$piece.Start
+            $end=$start+$piece.Length
+            if($LineBreak -cne [string][char]10 -and $piece.LineBreaks -gt 0){
+                $index=$breaks.BinarySearch($start)
+                if($index -lt 0){$index=-bnot $index}
+                while($index -lt $breaks.Count -and $breaks[$index] -lt $end){
+                    $newline=$breaks[$index]
+                    $Writer.Write($buffer,$start,$newline-$start)
+                    $Writer.Write($LineBreak)
+                    $start=$newline+1
+                    $index++
+                }
             }
+            $Writer.Write($buffer,$start,$end-$start)
         }
-        finally { $writer.Dispose() }
-        [System.IO.File]::Move($temporary, $path, $true)
-        $this.SavedJournalPosition = $this.JournalPosition
     }
+
+
 }
 
 function Invoke-CodepadComparison {
@@ -6902,6 +7002,7 @@ enum FluentAction {
     ToggleStatusBar
     ToggleWordWrap
     LineEnding
+    SetLineEnding
     OpenSettings
     OpenFontSettings
     Back
@@ -9642,7 +9743,15 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::ZoomReset){$model.ResetZoom()}
         ([FluentAction]::ToggleStatusBar){$settings.showStatusBar=-not $settings.showStatusBar}
         ([FluentAction]::ToggleWordWrap){$model.ToggleWrap()}
-        ([FluentAction]::LineEnding){$tab.Document.LineEnding=if($tab.Document.LineEnding -eq 'Unix (LF)'){'Windows (CRLF)'}else{'Unix (LF)'};$tab.Document.RefreshModified()}
+        ([FluentAction]::LineEnding){
+            Open-Modal 'Line endings' 'Select the line endings to use when saving this document.' @(
+                @{Text='CRLF';Action=[FluentAction]::SetLineEnding;Data='Windows (CRLF)'},
+                @{Text='LF';Action=[FluentAction]::SetLineEnding;Data='Unix (LF)'},
+                @{Text='CR';Action=[FluentAction]::SetLineEnding;Data='Classic Mac (CR)'},
+                @{Text='Cancel';Action=[FluentAction]::Dismiss;Primary=$true}
+            )
+        }
+        ([FluentAction]::SetLineEnding){$tab.Document.LineEnding=[string]$Data;$tab.Document.RefreshModified()}
         ([FluentAction]::OpenSettings){$ui.Settings=$true;$ui.SettingsDomain='';$ui.SettingsScroll=0;$ui.Menu='';$ui.Focus='settings'}
         ([FluentAction]::OpenFontSettings){$ui.Settings=$true;$ui.SettingsDomain='editor';$null=$ui.Expanded.Add('card-font-setting');$ui.SettingsScroll=0;$ui.Focus='settings'}
         ([FluentAction]::Back){$ui.Settings=$false;$ui.Dropdown=$null;$ui.Focus='editor-area'}
