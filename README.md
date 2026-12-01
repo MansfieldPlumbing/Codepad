@@ -14,9 +14,8 @@ development. A verified executable release for this revision is still pending.
    SHA-256 `3f0981401c086bc4eb9d1bb0c8716ac57797c59b1b30e3078c07f820044236e7`.
 2. **Extraction.** `-ExtractTypeScript` drives a browser over the DevTools protocol and pulls the page's
    script out as `reference/notepad.ts`; `-BuildTypeScript` and `-BuildDesign` compile it with `tsc`
-   under Node (`notepad.compiled.js`, `notepad.design.ts`/`.js`, a trace build). What came out is the
-   design data inline in `Codepad.ps1`: a PSD1-compatible `data` block holding the original CSS, the
-   generated HTML tree and the SVGs. Node and TypeScript were needed to port, not to run.
+   under Node. Git revision `db84f7b` preserves the extracted design contract, including the original
+   CSS, generated HTML tree, and SVGs. The current editor uses its retained native presentation code.
 3. **The native port.** A direct Win32 window and input loop, Direct2D drawing and DirectWrite text, a
    source-verification native delegate binder, retained application state with stable view IDs and hit
    regions, and a piece-table document. Layout is mapped into explicit drawing routines; there is no CSS
@@ -88,7 +87,7 @@ $tree = './build/codepad-edit'
 PSC puts types such as `CodepadDocument`, `CodepadGraphics`, and
 `CodepadLexerProvider` in `Source/Types`. Named commands and render functions
 are in `Source/Functions`, alongside distinct verification and historical comparison
-units such as `Invoke-Model.Verify.ps1`, `Invoke-Design.ps1`, and
+units such as `Invoke-Model.Verify.ps1` and
 `Invoke-CodepadComparison.ps1`. `Layout` retains ordered fragments between
 declarations. `PSC.tree` records unit identity, order, and the base digest.
 Keep notes and generated output outside the tree.
