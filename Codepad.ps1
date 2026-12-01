@@ -1597,7 +1597,7 @@ try{
     $json=[CodepadLexerProvider]::ForExtension('.json')
     $jsonSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
     $jsonEnd=$json.Scan('{"a":-1.2e-3,"b":true,"c":null}',0,$jsonSpans)
-    Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 6 -and $jsonSpans[1].Length -eq 7 -and $jsonSpans[3].Palette -eq 13) 'JSON did not classify strings, signed numbers and literals.'
+    Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 6 -and $jsonSpans[1].Length -eq 7 -and $jsonSpans[3].Kind -eq [CodepadTokenKind]::Keyword) 'JSON did not classify strings, signed numbers and literals.'
     $jsonSpans.Clear()
     $jsonEnd=$json.Scan('// /* #define',0,$jsonSpans)
     Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 0) 'JSON inherited C comment or directive rules.'
@@ -4321,37 +4321,45 @@ try{
     $tokens=[Collections.Generic.List[CodepadSourceSpan]]::new()
     $state=[CodepadCLexer]::Scan('/* a comment',0,$null)
     $state=[CodepadCLexer]::Scan('continued */ int value = 42;',$state,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[0].Palette -ne 8 -or $tokens[1].Palette -ne 14 -or $tokens[2].Palette -ne 11){
+    if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[0].Kind -ne [CodepadTokenKind]::Comment -or $tokens[1].Kind -ne [CodepadTokenKind]::Type -or $tokens[2].Kind -ne [CodepadTokenKind]::Number){
         throw 'C lexer did not resume after a multiline comment.'
     }
     $tokens.Clear()
     $state=[CodepadCLexer]::Scan('#define VALUE \',0,$null)
     $state=[CodepadCLexer]::Scan('identifier',$state,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 1 -or $tokens[0].Palette -ne 9){throw 'C lexer lost continued directive state.'}
+    if($state -ne 0 -or $tokens.Count -ne 1 -or $tokens[0].Kind -ne [CodepadTokenKind]::Directive){throw 'C lexer lost continued directive state.'}
     $tokens.Clear()
     $state=[CodepadCLexer]::Scan('"/* string, not comment */" // comment',0,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 2 -or $tokens[0].Palette -ne 10 -or $tokens[1].Palette -ne 8){
+    if($state -ne 0 -or $tokens.Count -ne 2 -or $tokens[0].Kind -ne [CodepadTokenKind]::String -or $tokens[1].Kind -ne [CodepadTokenKind]::Comment){
         throw 'C lexer misclassified a quoted comment delimiter.'
     }
     foreach($opening in @('@"',"@'")){
         $tokens.Clear()
         $state=[CodepadPowerShellLexer]::Scan(('$value = '+$opening),0,$null)
         $bodyState=[CodepadPowerShellLexer]::Scan('<# stays inside the here-string',$state,$tokens)
-        if($state -lt 2 -or $state -gt 3 -or $bodyState -ne $state -or $tokens.Count -ne 1 -or $tokens[0].Palette -ne 10){
+        if($state -lt 2 -or $state -gt 3 -or $bodyState -ne $state -or $tokens.Count -ne 1 -or $tokens[0].Kind -ne [CodepadTokenKind]::String){
             throw 'PowerShell lexer lost here-string state.'
         }
         $closing=[string]$opening[1]+'@'
         $tokens.Clear()
         $state=[CodepadPowerShellLexer]::Scan(($closing+'; return $script:value'),$bodyState,$tokens)
-        if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[1].Palette -ne 13 -or $tokens[2].Palette -ne 12){
+        if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[1].Kind -ne [CodepadTokenKind]::Keyword -or $tokens[2].Kind -ne [CodepadTokenKind]::Variable){
             throw 'PowerShell lexer did not resume after a here-string.'
         }
     }
     $tokens.Clear()
     $state=[CodepadPowerShellLexer]::Scan('<# opening comment',0,$null)
     $state=[CodepadPowerShellLexer]::Scan('comment #> if ($x -eq 42) {}',$state,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 5 -or $tokens[0].Palette -ne 8 -or $tokens[3].Palette -ne 14){
+    if($state -ne 0 -or $tokens.Count -ne 5 -or $tokens[0].Kind -ne [CodepadTokenKind]::Comment -or $tokens[3].Kind -ne [CodepadTokenKind]::Operator){
         throw 'PowerShell lexer did not resume after a block comment.'
+    }
+    $tokens.Clear()
+    $null=[CodepadPowerShellLexer]::Scan('-CLT -icontains -cnotmatch -isplit',0,$tokens)
+    if($tokens.Count -ne 4){throw 'PowerShell lexer missed a case-specific operator.'}
+    foreach($token in $tokens){
+        if($token.Kind -ne [CodepadTokenKind]::Operator -or $token.Length -lt 4){
+            throw 'PowerShell operator identity or extent is incorrect.'
+        }
     }
     $null=[IO.Directory]::CreateDirectory([IO.Path]::Join($root,'artifacts'))
     @{Metrics=$metrics;Caret=$caret;Hit=$hit;Selection=$selection;IconCount=$i;Spelling=$spelling;DrawingEffect=@{Start=6;Length=28;WrappedLines=$coloredMetrics.Lines;SelectionFragments=$wrappedSelection.Count}}|ConvertTo-Json -Depth 8|Set-Content "$root\artifacts\graphics-smoke.json"
@@ -7887,22 +7895,21 @@ enum CodepadTokenKind {
     Variable
     Keyword
     Type
+    Operator
 }
 class CodepadSourceSpan {
     [int]$Start
     [int]$Length
-    [int]$Palette
     [CodepadTokenKind]$Kind
-    CodepadSourceSpan([int]$Start,[int]$Length,[int]$Palette){
-        $this.Start=$Start;$this.Length=$Length;$this.Palette=$Palette
-        if($Palette -ge 8 -and $Palette -le 14){$this.Kind=[CodepadTokenKind]($Palette-7)}
+    CodepadSourceSpan([int]$Start,[int]$Length,[CodepadTokenKind]$Kind){
+        $this.Start=$Start;$this.Length=$Length;$this.Kind=$Kind
     }
 }
 
 class CodepadLexerWord {
     [string]$Text
-    [int]$Palette
-    CodepadLexerWord([string]$Text,[int]$Palette){$this.Text=$Text;$this.Palette=$Palette}
+    [CodepadTokenKind]$Kind
+    CodepadLexerWord([string]$Text,[CodepadTokenKind]$Kind){$this.Text=$Text;$this.Kind=$Kind}
 }
 
 class CodepadLexerWords {
@@ -7911,11 +7918,11 @@ class CodepadLexerWords {
     hidden [bool]$IgnoreCase
     hidden [StringComparison]$Comparison = [StringComparison]::Ordinal
 
-    CodepadLexerWords([string[]]$Keywords,[string[]]$Secondary,[bool]$IgnoreCase){
+    CodepadLexerWords([string[]]$Keywords,[string[]]$Secondary,[CodepadTokenKind]$SecondaryKind,[bool]$IgnoreCase){
         $this.IgnoreCase=$IgnoreCase
         if($IgnoreCase){$this.Comparison=[StringComparison]::OrdinalIgnoreCase}
-        $this.Add($Keywords,13)
-        $this.Add($Secondary,14)
+        $this.Add($Keywords,[CodepadTokenKind]::Keyword)
+        $this.Add($Secondary,$SecondaryKind)
     }
 
     hidden [int] Key([char]$First,[int]$Length){
@@ -7923,23 +7930,23 @@ class CodepadLexerWords {
         return ($Length -shl 16) -bor [int]$First
     }
 
-    hidden [void] Add([string[]]$Words,[int]$Palette){
+    hidden [void] Add([string[]]$Words,[CodepadTokenKind]$Kind){
         foreach($word in $Words){
             $key=$this.Key($word[0],$word.Length)
             if(!$this.Buckets.ContainsKey($key)){$this.Buckets[$key]=[Collections.Generic.List[CodepadLexerWord]]::new()}
-            $this.Buckets[$key].Add([CodepadLexerWord]::new($word,$Palette))
+            $this.Buckets[$key].Add([CodepadLexerWord]::new($word,$Kind))
         }
     }
 
-    [int] Classify([string]$Text,[int]$Start,[int]$Length){
+    [CodepadTokenKind] Classify([string]$Text,[int]$Start,[int]$Length){
         $key=$this.Key($Text[$Start],$Length)
-        if(!$this.Buckets.ContainsKey($key)){return -1}
+        if(!$this.Buckets.ContainsKey($key)){return [CodepadTokenKind]::Unknown}
         $bucket=$this.Buckets[$key]
         for($i=0;$i -lt $bucket.Count;$i++){
             $word=$bucket[$i]
-            if([string]::Compare($Text,$Start,$word.Text,0,$Length,$this.Comparison) -eq 0){return $word.Palette}
+            if([string]::Compare($Text,$Start,$word.Text,0,$Length,$this.Comparison) -eq 0){return $word.Kind}
         }
-        return -1
+        return [CodepadTokenKind]::Unknown
     }
 }
 
@@ -7965,41 +7972,41 @@ class CodepadDelimitedLexer {
         [int]$length=$Text.Length
         while($i -lt $length){
             [int]$start=$i
-            [int]$role=-1
+            [CodepadTokenKind]$kind=[CodepadTokenKind]::Unknown
             [char]$character=$Text[$i]
             if($State -eq 2 -or ($State -eq 0 -and $character -eq '<' -and $i+4 -le $length -and [string]::CompareOrdinal($Text,$i,'<!--',0,4) -eq 0)){
                 if($State -ne 2){$i+=4;$State=2}
                 [int]$close=$Text.IndexOf('-->',$i,[StringComparison]::Ordinal)
                 if($close -lt 0){$i=$length}else{$i=$close+3;$State=0}
-                $role=8
+                $kind=[CodepadTokenKind]::Comment
             }elseif($State -eq 34 -or $State -eq 39 -or ($State -eq 1 -and ($character -eq [char]34 -or $character -eq [char]39))){
                 if($State -eq 1){$State=[int]$character;$i++}
                 [int]$end=$Text.IndexOf([char]$State,$i)
                 if($end -lt 0){$i=$length}else{$i=$end+1;$State=1}
-                $role=10
+                $kind=[CodepadTokenKind]::String
             }elseif($State -eq 0 -and $character -eq '<' -and $i+1 -lt $length){
                 [char]$next=$Text[$i+1]
                 $i++
                 if([char]::IsLetter($next) -or $next -eq '/' -or $next -eq '!' -or $next -eq '?'){
                     if(![char]::IsLetter($next)){$i++}
                     while($i -lt $length -and [CodepadDelimitedLexer]::IsMarkupName($Text[$i])){$i++}
-                    $State=1;$role=13
+                    $State=1;$kind=[CodepadTokenKind]::Keyword
                 }
             }elseif($State -eq 1 -and $character -eq '>'){
-                $i++;$State=0;$role=13
+                $i++;$State=0;$kind=[CodepadTokenKind]::Keyword
             }elseif($State -eq 1 -and [CodepadDelimitedLexer]::IsMarkupName($character)){
                 $i++
                 while($i -lt $length -and [CodepadDelimitedLexer]::IsMarkupName($Text[$i])){$i++}
-                $role=14
+                $kind=[CodepadTokenKind]::Type
             }elseif($State -eq 0 -and $character -eq '&'){
                 $i++
                 [int]$limit=[Math]::Min($length,$i+32)
                 if($i -lt $limit -and $Text[$i] -eq '#'){$i++}
                 [int]$name=$i
                 while($i -lt $limit -and [char]::IsLetterOrDigit($Text[$i])){$i++}
-                if($i -gt $name -and $i -lt $length -and $Text[$i] -eq ';'){$i++;$role=12}
+                if($i -gt $name -and $i -lt $length -and $Text[$i] -eq ';'){$i++;$kind=[CodepadTokenKind]::Variable}
             }else{$i++}
-            if($null -ne $Spans -and $role -ge 0){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$role))}
+            if($null -ne $Spans -and $kind -ne [CodepadTokenKind]::Unknown){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$kind))}
         }
         return $State
     }
@@ -8025,14 +8032,14 @@ class CodepadDelimitedLexer {
             $c=$Text[$i]
             $next=[char]0
             if($i+1 -lt $length){$next=$Text[$i+1]}
-            $color=-1
+            $kind=[CodepadTokenKind]::Unknown
             if($block -or ($quote -eq 0 -and $c -eq $Grammar.CommentStart -and $next -eq $Grammar.BlockComment -and $Grammar.Comments)){
                 if(!$block){$i+=2;$block=$true}
                 $close=$Text.IndexOf($Grammar.BlockEnd,$i,[StringComparison]::Ordinal)
                 if($close -lt 0){$i=$length}else{$i=$close+2;$block=$false}
-                $color=8
+                $kind=[CodepadTokenKind]::Comment
             }elseif($quote -eq 0 -and $c -eq $Grammar.CommentStart -and $next -eq $Grammar.LineComment -and $Grammar.Comments){
-                $i=$length;$color=8
+                $i=$length;$kind=[CodepadTokenKind]::Comment
             }elseif($quote -ne 0 -or $c -eq '"' -or ($c -eq "'" -and $Grammar.SingleQuotes) -or
                     ($c -eq [char]96 -and $Grammar.TemplateQuotes) -or ($c -eq '@' -and $next -eq '"' -and $Grammar.VerbatimQuotes)){
                 if($quote -eq 0){
@@ -8046,13 +8053,13 @@ class CodepadDelimitedLexer {
                     if($verbatim -and $i -lt $length -and $Text[$i] -eq '"'){$i++;continue}
                     $quote=0;$verbatim=$false;break
                 }
-                $color=10
+                $kind=[CodepadTokenKind]::String
             }elseif([char]::IsLetter($c) -or $c -eq '_'){
                 $i++
                 while($i -lt $length -and ([char]::IsLetterOrDigit($Text[$i]) -or $Text[$i] -eq '_')){$i++}
-                if($directive){$color=9}
+                if($directive){$kind=[CodepadTokenKind]::Directive}
                 elseif($null -ne $Spans){
-                    $color=$Grammar.Words.Classify($Text,$start,$i-$start)
+                    $kind=$Grammar.Words.Classify($Text,$start,$i-$start)
                 }
             }elseif([char]::IsDigit($c) -or (($c -eq '.' -or ($c -eq '-' -and $Grammar.SignedNumbers)) -and [char]::IsDigit($next))){
                 $i++
@@ -8062,12 +8069,12 @@ class CodepadDelimitedLexer {
                     if(($ch -eq '+' -or $ch -eq '-') -and ($Text[$i-1] -eq 'e' -or $Text[$i-1] -eq 'E' -or $Text[$i-1] -eq 'p' -or $Text[$i-1] -eq 'P')){$i++;continue}
                     break
                 }
-                $color=11
+                $kind=[CodepadTokenKind]::Number
             }else{
                 $i++
-                if($directive -and ![char]::IsWhiteSpace($c)){$color=9}
+                if($directive -and ![char]::IsWhiteSpace($c)){$kind=[CodepadTokenKind]::Directive}
             }
-            if($null -ne $Spans -and $color -ge 0){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$color))}
+            if($null -ne $Spans -and $kind -ne [CodepadTokenKind]::Unknown){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$kind))}
         }
         $continued=$Grammar.ContinuedLines -and $Text.EndsWith('\',[StringComparison]::Ordinal)
         $exit=0
@@ -8085,7 +8092,7 @@ class CodepadCLexer {
         LineComment=[char]47
         BlockComment=[char]42
         BlockEnd='*/'
-        Words=[CodepadLexerWords]::new([string[]]@('if','else','for','while','do','switch','case','default','break','continue','goto','return','struct','union','enum','typedef','static','extern','const','volatile','restrict','inline','sizeof','auto','register'),[string[]]@('void','char','short','int','long','float','double','signed','unsigned','bool','_Bool','size_t','intptr_t','uintptr_t','int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t'),$false)
+        Words=[CodepadLexerWords]::new([string[]]@('if','else','for','while','do','switch','case','default','break','continue','goto','return','struct','union','enum','typedef','static','extern','const','volatile','restrict','inline','sizeof','auto','register'),[string[]]@('void','char','short','int','long','float','double','signed','unsigned','bool','_Bool','size_t','intptr_t','uintptr_t','int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t'),[CodepadTokenKind]::Type,$false)
     }
 
     static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
@@ -8100,7 +8107,7 @@ class CodepadJsonLexer {
         SingleQuotes=$false
         ContinuedLines=$false
         SignedNumbers=$true
-        Words=[CodepadLexerWords]::new([string[]]@('true','false','null'),[string[]]::new(0),$false)
+        Words=[CodepadLexerWords]::new([string[]]@('true','false','null'),[string[]]::new(0),[CodepadTokenKind]::Type,$false)
     }
 
     static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
@@ -8111,7 +8118,7 @@ class CodepadJsonLexer {
 class CodepadPowerShellLexer {
     hidden static [CodepadLexerWords]$Words = [CodepadLexerWords]::new(
         [string[]]@('begin','process','end','clean','param','function','filter','class','enum','using','if','elseif','else','switch','for','foreach','while','do','until','return','break','continue','throw','try','catch','finally','trap','exit','in','hidden','static','dynamicparam','workflow'),
-        [string[]]@('-eq','-ne','-lt','-le','-gt','-ge','-ceq','-cne','-like','-notlike','-match','-notmatch','-replace','-contains','-notcontains','-in','-notin','-is','-isnot','-as','-and','-or','-xor','-not','-band','-bor','-bxor','-bnot','-shl','-shr','-split','-join','-f'),$true)
+        [string[]]@('-eq','-ne','-lt','-le','-gt','-ge','-ceq','-cne','-clt','-cle','-cgt','-cge','-ieq','-ine','-ilt','-ile','-igt','-ige','-clike','-cnotlike','-ilike','-inotlike','-cmatch','-cnotmatch','-imatch','-inotmatch','-creplace','-ireplace','-ccontains','-cnotcontains','-icontains','-inotcontains','-cin','-cnotin','-iin','-inotin','-csplit','-isplit','-like','-notlike','-match','-notmatch','-replace','-contains','-notcontains','-in','-notin','-is','-isnot','-as','-and','-or','-xor','-not','-band','-bor','-bxor','-bnot','-shl','-shr','-split','-join','-f'),[CodepadTokenKind]::Operator,$true)
 
     hidden static [bool] WhiteSpaceToEnd([string]$Text,[int]$Start){
         for($i=$Start;$i -lt $Text.Length;$i++){
@@ -8126,26 +8133,26 @@ class CodepadPowerShellLexer {
         if($stateNow -eq 2 -or $stateNow -eq 3){
             $closing=if($stateNow -eq 2){'"@'}else{"'@"}
             if(!$Text.StartsWith($closing,[StringComparison]::Ordinal)){
-                if($null -ne $Spans -and $end -gt 0){$Spans.Add([CodepadSourceSpan]::new(0,$end,10))}
+                if($null -ne $Spans -and $end -gt 0){$Spans.Add([CodepadSourceSpan]::new(0,$end,[CodepadTokenKind]::String))}
                 return $stateNow
             }
-            if($null -ne $Spans){$Spans.Add([CodepadSourceSpan]::new(0,2,10))}
+            if($null -ne $Spans){$Spans.Add([CodepadSourceSpan]::new(0,2,[CodepadTokenKind]::String))}
             $i=2;$stateNow=0
         }
         while($i -lt $end){
-            $start=$i;$c=$Text[$i];$color=-1
+            $start=$i;$c=$Text[$i];$kind=[CodepadTokenKind]::Unknown
             $next=[char]0
             if($i+1 -lt $end){$next=$Text[$i+1]}
             if($stateNow -eq 1 -or ($stateNow -eq 0 -and $c -eq '<' -and $next -eq '#')){
                 if($stateNow -eq 0){$i+=2;$stateNow=1}
                 $close=$Text.IndexOf('#>',$i,[StringComparison]::Ordinal)
                 if($close -lt 0){$i=$end}else{$i=$close+2;$stateNow=0}
-                $color=8
+                $kind=[CodepadTokenKind]::Comment
             }elseif($stateNow -eq 0 -and $c -eq '#'){
-                $i=$end;$color=8
+                $i=$end;$kind=[CodepadTokenKind]::Comment
             }elseif($stateNow -eq 0 -and $c -eq '@' -and ($next -eq '"' -or $next -eq "'") -and [CodepadPowerShellLexer]::WhiteSpaceToEnd($Text,$i+2)){
                 $stateNow=if($next -eq '"'){2}else{3}
-                $i=$end;$color=10
+                $i=$end;$kind=[CodepadTokenKind]::String
             }elseif($stateNow -ge 4 -or $c -eq '"' -or $c -eq "'"){
                 if($stateNow -eq 0){$stateNow=[int]$c;$i++}
                 while($i -lt $end){
@@ -8155,7 +8162,7 @@ class CodepadPowerShellLexer {
                     if($i -lt $end -and $Text[$i] -eq $ch){$i++;continue}
                     $stateNow=0;break
                 }
-                $color=10
+                $kind=[CodepadTokenKind]::String
             }elseif($c -eq [char]96){
                 $i=[Math]::Min($end,$i+2)
             }elseif(($c -eq '$' -or $c -eq '@') -and ([char]::IsLetterOrDigit($next) -or ($next -eq '_' -or $next -eq '{' -or $next -eq '?' -or $next -eq '^' -or $next -eq '$'))){
@@ -8171,19 +8178,19 @@ class CodepadPowerShellLexer {
                     $i++
                     while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '_' -or $Text[$i] -eq ':'))){$i++}
                 }
-                $color=12
+                $kind=[CodepadTokenKind]::Variable
             }elseif([char]::IsDigit($c)){
                 $i++
                 while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '.' -or $Text[$i] -eq '_'))){$i++}
-                $color=11
+                $kind=[CodepadTokenKind]::Number
             }elseif([char]::IsLetter($c) -or ($c -eq '-' -and [char]::IsLetter($next))){
                 $i++
                 while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '_' -or $Text[$i] -eq '-'))){$i++}
                 if($null -ne $Spans){
-                    $color=[CodepadPowerShellLexer]::Words.Classify($Text,$start,$i-$start)
+                    $kind=[CodepadPowerShellLexer]::Words.Classify($Text,$start,$i-$start)
                 }
             }else{$i++}
-            if($null -ne $Spans -and $color -ge 0){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$color))}
+            if($null -ne $Spans -and $kind -ne [CodepadTokenKind]::Unknown){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$kind))}
         }
         return $stateNow
     }
@@ -8296,7 +8303,7 @@ class CodepadLexerProvider {
             ContinuedLines=$Continue
             TemplateQuotes=$Template
             VerbatimQuotes=$Verbatim
-            Words=[CodepadLexerWords]::new($Keywords,$Types,$false)
+            Words=[CodepadLexerWords]::new($Keywords,$Types,[CodepadTokenKind]::Type,$false)
         }
         return $provider
     }
@@ -8405,6 +8412,18 @@ class CodepadLexerProvider {
 }
 
 # Each entry after the initial one is the preceding line's outgoing state.
+class CodepadSyntaxColors {
+    static [int] Index([CodepadTokenKind]$Kind){
+        if($Kind -eq [CodepadTokenKind]::Comment){return 8}
+        if($Kind -eq [CodepadTokenKind]::Directive){return 9}
+        if($Kind -eq [CodepadTokenKind]::String){return 10}
+        if($Kind -eq [CodepadTokenKind]::Number){return 11}
+        if($Kind -eq [CodepadTokenKind]::Variable){return 12}
+        if($Kind -eq [CodepadTokenKind]::Keyword){return 13}
+        return 14
+    }
+}
+
 class CodepadStructuralToken {
     [int]$Offset
     [char]$Delimiter
@@ -8992,7 +9011,7 @@ class CodepadUi {
     [Nullable[int]]$ScrollSequence
     [string]$EntranceStatus
     [Collections.Generic.List[CodepadEntranceSample]]$EntranceSamples
-    [Nullable[datetime]]$HoverSince
+    [datetime]$HoverSince
     [Nullable[bool]]$TooltipShown
     [Nullable[bool]]$Minimized
     [Nullable[bool]]$SliderDrag
@@ -10367,7 +10386,7 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
         if($Viewport.RightToLeft){$graphics.ReadRightToLeft($layout)}
         if($SyntaxState -ge 0){
             $spans=$ui.SyntaxLines.Get($Provider,$Text,$SyntaxState,$LexicalKey)
-            foreach($span in $spans){$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$AnsiColors[$span.Palette])}
+            foreach($span in $spans){$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$AnsiColors[[CodepadSyntaxColors]::Index($span.Kind)])}
 
         }
         $ui.LineLayouts[$key]=$layout
@@ -10984,8 +11003,8 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
                 $spanX=$span.Start*0.6
                 if($spanX -ge $width-4){break}
                 $markWidth=[Math]::Max(1.0,$span.Length*0.6)
-                if($soft){$graphics.Fill(($X+2+$spanX),($rowY-0.6),$markWidth,($markHeight+1.2),$haloAnsi[$span.Palette],0.7)}
-                $graphics.Fill(($X+2+$spanX),$rowY,$markWidth,$markHeight,$Ansi[$span.Palette],0.4)
+                if($soft){$graphics.Fill(($X+2+$spanX),($rowY-0.6),$markWidth,($markHeight+1.2),$haloAnsi[[CodepadSyntaxColors]::Index($span.Kind)],0.7)}
+                $graphics.Fill(($X+2+$spanX),$rowY,$markWidth,$markHeight,$Ansi[[CodepadSyntaxColors]::Index($span.Kind)],0.4)
             }
         }
     }
@@ -11170,7 +11189,7 @@ function Paint-Chrome {
         }
     }
     $visible=[Math]::Min($state.Tabs.Count,$capacity)
-    $tw=[Math]::Min(240,[Math]::Floor($tabSpace/[Math]::Max(1,$visible))-2)
+    $tw=[Math]::Min(216,[Math]::Floor($tabSpace/[Math]::Max(1,$visible))-2)
     for($tabIndex=$ui.TabOffset;$tabIndex -lt $ui.TabOffset+$visible;$tabIndex++){
         $document=$state.Tabs[$tabIndex]
         $id='tab-'+$document.Id;$active=$document.Id -eq $state.ActiveId;$hover=$ui.Hover -eq $id -or $ui.Hover -eq ($id+'-close')
@@ -11183,12 +11202,12 @@ function Paint-Chrome {
         }elseif($hover){Surface-Color 'bg-tab-hover'}else{'rgba(0,0,0,0.22)'}
         # Extend the active tab to the menu bar. Clip the rounded shape and its outline above their bottom edge.
         $tabHeight=if($active){36.8}else{34.0}
-        $graphics.Clip(($x-0.5),4.7,($tw+1),($tabHeight+0.5))
-        $graphics.Fill($x,5.2,$tw,45,$bg,7)
-        if($active){$graphics.Stroke($x,5.2,$tw,45,(Color 'border-subtle'),7,0.8)}
+        $graphics.Clip(($x-0.5),7.7,($tw+1),($tabHeight-2.5))
+        $graphics.Fill($x,8.2,$tw,42,$bg,7)
+        if($active){$graphics.Stroke($x,8.2,$tw,42,(Color 'border-subtle'),7,0.8)}
         $graphics.Unclip()
-        Node $id $x 5.2 $tw 34 ([FluentAction]::SwitchTab) $document.Id
-        $graphics.Clip(($x+12),8,($tw-62),28);Label $document.Caption() ($x+12) 14 ($tw-62) (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'})) 12;$graphics.Unclip()
+        Node $id $x 8.2 $tw 31 ([FluentAction]::SwitchTab) $document.Id
+        $graphics.Clip(($x+12),8,($tw-62),28);Label $document.Caption() ($x+12) 15 ($tw-62) (Color $(if($active -or $hover){'text-primary'}else{'text-secondary'})) 12;$graphics.Unclip()
         $cx=$x+$tw-28
         if($active -or $hover){
             if($document.Document.Dirty){$graphics.Fill(($cx-9),19.2,6,6,(Color 'accent-color'),3)}
@@ -11701,7 +11720,7 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
         $null=$sampleProvider.Scan($sample,0,$sampleSpans)
         $sampleLayout=$graphics.Layout($sample,'Consolas',16,($W-76),$true,400,$false,0)
         try{
-            foreach($sampleSpan in $sampleSpans){$graphics.SetLayoutColor($sampleLayout,[uint]$sampleSpan.Start,[uint]$sampleSpan.Length,$activePalette[$sampleSpan.Palette])}
+            foreach($sampleSpan in $sampleSpans){$graphics.SetLayoutColor($sampleLayout,[uint]$sampleSpan.Start,[uint]$sampleSpan.Length,$activePalette[[CodepadSyntaxColors]::Index($sampleSpan.Kind)])}
             $graphics.Fill(($X+24),($Y+47),($W-48),47,(Alpha-Color (Color 'bg-editor') (Get-BackgroundAlpha)),0)
             if($settings.gradientEnabled){$graphics.FourCorner(($X+24),($Y+47),($W-48),47,$gradient,$gradientAlpha)}
             $graphics.DrawLayout($sampleLayout,($X+38),($Y+60),(Role-Color 'foreground'))
