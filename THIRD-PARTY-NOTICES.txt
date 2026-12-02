@@ -1,4 +1,4 @@
-Notepad bundles Microsoft .NET NativeAOT runtime components. Redistribution notices from dotnet/runtime commit 9f065143243c1aa014e9a56efdf86f9260acc5b2.
+PowerPad bundles Microsoft .NET NativeAOT runtime components. Redistribution notices from dotnet/runtime commit 9f065143243c1aa014e9a56efdf86f9260acc5b2.
 
 The MIT License (MIT)
 

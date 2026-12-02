@@ -1,4 +1,4 @@
-# PDF text extraction adapted from the Pdf.psm1 source supplied for Codepad.
+# PDF text extraction adapted from the Pdf.psm1 source supplied for PowerPad.
 class PdfName {
     [string]$Value
     PdfName([string]$v) { $this.Value = $v }
@@ -578,7 +578,7 @@ function Get-PdfPageText {
     return [string]::Join("`n", $lines).Trim()
 }
 
-function Read-CodepadPdfText([string]$Path) {
+function Read-PowerPadPdfText([string]$Path) {
     $file = [IO.FileInfo]::new($Path)
     if ($file.Length -gt 64MB) { throw 'PDF text import supports files up to 64 MiB.' }
     $doc = [PdfDocument]::new($file.FullName)
@@ -595,4 +595,4 @@ function Read-CodepadPdfText([string]$Path) {
     if (!$hasText) { throw 'This PDF has no extractable text.' }
     return $text.ToString()
 }
-Export-ModuleMember -Function Read-CodepadPdfText
+Export-ModuleMember -Function Read-PowerPadPdfText

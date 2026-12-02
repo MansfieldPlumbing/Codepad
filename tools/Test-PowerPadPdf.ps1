@@ -36,7 +36,7 @@ $null = $pdf.Append("trailer`n<< /Size 7 /Root 1 0 R >>`nstartxref`n$xref`n%%EOF
 $testPath = [IO.Path]::Combine([IO.Path]::GetTempPath(), [Guid]::NewGuid().ToString('N') + '.pdf')
 try {
     [IO.File]::WriteAllText($testPath, $pdf.ToString(), [Text.Encoding]::ASCII)
-    if ((Read-CodepadPdfText $testPath) -cne $expected) { throw 'PDF text import or ToUnicode range mapping failed.' }
+    if ((Read-PowerPadPdfText $testPath) -cne $expected) { throw 'PDF text import or ToUnicode range mapping failed.' }
     $data = [Collections.Generic.List[byte]]::new()
     $data.AddRange([byte[]]@(0, 0, 0, 0, 0, 255, 255))
     foreach ($offset in ($offsets.ToArray() + $xref)) {
@@ -55,7 +55,7 @@ try {
         "7 0 obj`n<< /Type /XRef /Size 8 /Root 1 0 R /W [1 4 2] /Filter /FlateDecode /Length $($compressed.Length) >>`nstream`n" +
         [Text.Encoding]::Latin1.GetString($compressed) + "`nendstream`nendobj`nstartxref`n$xref`n%%EOF`n"
     [IO.File]::WriteAllText($testPath, $stream, [Text.Encoding]::Latin1)
-    if ((Read-CodepadPdfText $testPath) -cne $expected) { throw 'PDF cross-reference stream import failed.' }
+    if ((Read-PowerPadPdfText $testPath) -cne $expected) { throw 'PDF cross-reference stream import failed.' }
     $malformed = @(
         @{ Text = $pdf.ToString().Replace('00000 n ', '00000 7 '); Error = 'Invalid PDF cross-reference entry marker.' },
         @{ Text = $pdf.ToString().Replace('<< /Size 7 /Root 1 0 R >>', '(bad trailer)'); Error = 'Expected a PDF dictionary for the cross-reference trailer.' },
@@ -64,7 +64,7 @@ try {
     foreach ($case in $malformed) {
         [IO.File]::WriteAllText($testPath, $case.Text, [Text.Encoding]::Latin1)
         try {
-            $null = Read-CodepadPdfText $testPath
+            $null = Read-PowerPadPdfText $testPath
             throw 'PDF import accepted an invalid cross-reference structure.'
         } catch {
             if ($_.Exception.Message -ne $case.Error) { throw }

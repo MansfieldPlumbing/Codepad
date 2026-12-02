@@ -12,12 +12,12 @@ if ($PSVersionTable.PSVersion.ToString() -ne '7.7.0' -or [Environment]::Version.
 }
 
 $compiler = (Resolve-Path -LiteralPath $ProjectionCompiler).ProviderPath
-$expectedHash = '5AEAFC3E399429E8A5AD792892A0E267307A8A32D955B05C793314E8DFA2A576'
+$expectedHash = '13EF65CEA00A4F9F6E702E1E004B1A54D232E9EED3D0F24C87A8C8B20227F97B'
 if ((Get-FileHash -LiteralPath $compiler -Algorithm SHA256).Hash -cne $expectedHash) {
-    throw 'Use the qualified PSC projection script from commit 68a3953.'
+    throw 'Use the qualified PSC projection script from commit 0167b64.'
 }
 
-$canonical = Join-Path (Split-Path $PSScriptRoot -Parent) 'Codepad.ps1'
+$canonical = Join-Path (Split-Path $PSScriptRoot -Parent) 'PowerPad.ps1'
 $tree = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TreeDirectory)
 $inputs = @{ SourcePath = $canonical; TreeDirectory = $tree }
 switch ($Operation) {

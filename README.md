@@ -1,19 +1,19 @@
-# Codepad
+# PowerPad
 
-Notepad when you need Notepad. A source-code editor when you need more.
+A lightweight text editor with source editing tools.
 
-Codepad is a native Windows editor authored in PowerShell and compiled with PSC.
+PowerPad is a native Windows editor authored in PowerShell and compiled with PSC. Its source is hosted in the [PowerPad repository](https://github.com/MansfieldPlumbing/PowerPad).
 It embeds no browser, JavaScript runtime, compiled bridge, WPF or Windows Forms. The native executable
 is built with [PSC](https://github.com/MansfieldPlumbing/PSC). Native builds have been verified during
 development. A verified executable release for this revision is still pending.
 
 ## How it was made
 
-1. **The simulacrum.** `reference/notepad.html` is an HTML/CSS/JS imitation of Windows 11 Notepad,
-   written in a web container: MansfieldPlumbing/JS2PS `experiments/notepad.html`, 101,175 bytes,
-   SHA-256 `3f0981401c086bc4eb9d1bb0c8716ac57797c59b1b30e3078c07f820044236e7`.
+1. **The simulacrum.** `reference/powerpad.html` is an HTML/CSS/JS imitation of Windows 11 Notepad,
+   adapted from MansfieldPlumbing/JS2PS `experiments/notepad.html`. The original upstream input
+   was 101,175 bytes with SHA-256 `3f0981401c086bc4eb9d1bb0c8716ac57797c59b1b30e3078c07f820044236e7`.
 2. **Extraction.** `-ExtractTypeScript` drives a browser over the DevTools protocol and pulls the page's
-   script out as `reference/notepad.ts`; `-BuildTypeScript` and `-BuildDesign` compile it with `tsc`
+   script out as `reference/powerpad.ts`; `-BuildTypeScript` and `-BuildDesign` compile it with `tsc`
    under Node. Git revision `db84f7b` preserves the extracted design contract, including the original
    CSS, generated HTML tree, and SVGs. The current editor uses its retained native presentation code.
 3. **The native port.** A direct Win32 window and input loop, Direct2D drawing and DirectWrite text, a
@@ -22,8 +22,8 @@ development. A verified executable release for this revision is still pending.
    cascade engine.
 4. **Measured against its sources.** `-Compare` runs real Windows Notepad, the reference page and this
    port, and judges each property in a Windows/reference/PowerShell verdict table.
-5. **One script.** The port began as `Codepad.ps1` running six scripts from `src` and two tests. PSC
-   (`Invoke-PSC.ps1 -Mode Consolidate`) folded each into `Codepad.ps1` as a function; the checks the
+5. **One script.** The port began with six scripts under `src` and two tests. PSC
+   (`Invoke-PSC.ps1 -Mode Consolidate`) folded each into `PowerPad.ps1` as a function; the checks the
    tests held are its `-VerifyModel` and `-VerifyGraphics` switches.
 6. **Native realization.** PSC lowers typed PowerShell to IL and links a NativeAOT executable.
    Verify the application and native artifact against the corresponding PSC revision.
@@ -33,20 +33,22 @@ layers with a JNI canvas rather than rewriting the application.
 
 ## Run
 
-Double-click **Start Codepad.cmd** to launch the Windows x64 NativeAOT build at `build\Codepad.exe`.
+Double-click **Start PowerPad.cmd** to launch the Windows x64 NativeAOT build at `build\PowerPad.exe`.
 If the executable is absent, the launcher runs the source in PowerShell 7.
-Double-click **Start Codepad from Source.cmd** to use PowerShell 7 even when a build is present.
+Double-click **Start PowerPad from Source.cmd** to use PowerShell 7 even when a build is present.
 You can also start that executable directly:
 
 ```powershell
-.\build\Codepad.exe
-.\build\Codepad.exe -Path C:\example\notes.txt
+.\build\PowerPad.exe
+.\build\PowerPad.exe -Path C:\example\notes.txt
 ```
 
 `-NoSession` neither loads nor writes preferences and session data (normally in
-`%LOCALAPPDATA%\MansfieldPlumbing\Codepad`). `-NoAnimation` skips the entrance animation.
+`%LOCALAPPDATA%\MansfieldPlumbing\PowerPad`). `-NoAnimation` skips the entrance animation.
+On startup, PowerPad imports compatible preferences and session data from earlier releases
+when the corresponding PowerPad files are missing.
 
-When you customize the icon, Codepad maintains **Codepad (custom icon).lnk** in its per-user data directory.
+When you customize the icon, PowerPad maintains **PowerPad (custom icon).lnk** in its per-user data directory.
 The shortcut follows the icon selected in the title bar and can be pinned separately.
 
 ### Print preview
@@ -67,34 +69,34 @@ qualification gates.
 
 ### Import PDF text
 
-Launch Codepad through **Start Codepad from Source.cmd** and choose **PDF documents** in the Open dialog. Codepad opens the extracted text in a new, separate tab with page labels. Use Find or Copy as you would in an ordinary text document. Saving the imported text writes a separate text file.
+Launch PowerPad through **Start PowerPad from Source.cmd** and choose **PDF documents** in the Open dialog. PowerPad opens the extracted text in a new, separate tab with page labels. Use Find or Copy as you would in an ordinary text document. Saving the imported text writes a separate text file.
 
 This workflow requires a searchable, unencrypted PDF and the PowerShell source launcher. The native executable currently reports this requirement when opening a PDF. Page rendering, OCR, outlines, and PDF annotation and signing are outside this workflow.
 
 ## Edit through a PSC projection
 
-`Codepad.ps1` is the canonical source. PSC projects its declarations into disposable
+`PowerPad.ps1` is the canonical source. PSC projects its declarations into disposable
 worktrees under `build/`. Keep each tree tied to the canonical revision from which it
 was created. Review a collated candidate before replacing the canonical file.
 
-Use PowerShell 7.7.0 on .NET 11 and the projection-enabled PSC script from
-`68a3953cf4559702c98d35337e639fce630ff1ef`. The native release build still uses
-`bb28789d2f4ddd6d73bcaeaad59354a597e66c5d` and its matching runtime.
+Use PowerShell 7.7.0 on .NET 11 with PSC `0167b64`. The native build uses
+`tools/Build-PowerPad.ps1 -Compiler <PSC.ps1>` with PSC's pinned NativeAOT
+toolchain. Pass `-Runtime` if using a matching PSC runtime directory.
 
 ```powershell
 $psc = 'C:/Dev/PSC/PSC.ps1'
-$tree = './build/codepad-edit'
-./tools/Edit-CodepadSource.ps1 Project -ProjectionCompiler $psc -TreeDirectory $tree
-./tools/Edit-CodepadSource.ps1 Status -ProjectionCompiler $psc -TreeDirectory $tree
-./tools/Edit-CodepadSource.ps1 Diff -ProjectionCompiler $psc -TreeDirectory $tree
-./tools/Edit-CodepadSource.ps1 Collate -ProjectionCompiler $psc -TreeDirectory $tree -OutputPath ./build/Codepad.candidate.ps1
+$tree = './build/powerpad-edit'
+./tools/Edit-PowerPadSource.ps1 Project -ProjectionCompiler $psc -TreeDirectory $tree
+./tools/Edit-PowerPadSource.ps1 Status -ProjectionCompiler $psc -TreeDirectory $tree
+./tools/Edit-PowerPadSource.ps1 Diff -ProjectionCompiler $psc -TreeDirectory $tree
+./tools/Edit-PowerPadSource.ps1 Collate -ProjectionCompiler $psc -TreeDirectory $tree -OutputPath ./build/PowerPad.candidate.ps1
 ```
 
-PSC puts types such as `CodepadDocument`, `CodepadGraphics`, and
-`CodepadLexerProvider` in `Source/Types`. Named commands and render functions
+PSC puts types such as `PowerPadDocument`, `PowerPadGraphics`, and
+`PowerPadLexerProvider` in `Source/Types`. Named commands and render functions
 are in `Source/Functions`, alongside distinct verification and historical comparison
 units such as `Invoke-Model.Verify.ps1` and
-`Invoke-CodepadComparison.ps1`. `Layout` retains ordered fragments between
+`Invoke-PowerPadComparison.ps1`. `Layout` retains ordered fragments between
 declarations. `PSC.tree` records unit identity, order, and the base digest.
 Keep notes and generated output outside the tree.
 
@@ -124,22 +126,22 @@ declarations in other units or across layout fragments. The graph's reported
 edges are advisory and the native build and regression gates remain required.
 
 ```powershell
-New-Item -ItemType Directory ./build/codepad-graph
-Copy-Item ./Codepad.ps1 ./build/codepad-graph/
-$graph = & $psc -Mode Graph -ProjectPath ./build/codepad-graph
+New-Item -ItemType Directory ./build/powerpad-graph
+Copy-Item ./PowerPad.ps1 ./build/powerpad-graph/
+$graph = & $psc -Mode Graph -ProjectPath ./build/powerpad-graph
 ```
 
 ## Checks
 
 The comparison harness discovers Edge on PATH or in its Windows install locations. TypeScript rebuilds use Node on PATH and look for TypeScript in the checkout, next to `tsc.cmd`, or in Visual Studio. The optional stock-icon labels use an installed Windows SDK header.
 
-Set `CODEPAD_EDGE_EXE`, `CODEPAD_NODE_EXE`, `CODEPAD_TSC_JS`, or `CODEPAD_SHELLAPI_H` to a full file path to override discovery. The TypeScript compiler file needs its companion `typescript.js` in the same directory. Browser comparisons that reuse the generated JavaScript run without Node or TypeScript.
+Set `POWERPAD_EDGE_EXE`, `POWERPAD_NODE_EXE`, `POWERPAD_TSC_JS`, or `POWERPAD_SHELLAPI_H` to a full file path to override discovery. The TypeScript compiler file needs its companion `typescript.js` in the same directory. Browser comparisons that reuse the generated JavaScript run without Node or TypeScript.
 
 ```powershell
-pwsh -NoProfile -STA -File '.\Start Codepad from Source.ps1' -VerifyModel
-pwsh -NoProfile -STA -File '.\Start Codepad from Source.ps1' -VerifyGraphics
-pwsh -NoProfile -STA -File '.\Start Codepad from Source.ps1' -NoSession -RunSeconds 2
-pwsh -NoProfile -STA -File '.\Start Codepad from Source.ps1' -VerifyNativeFeatures
+pwsh -NoProfile -STA -File '.\Start PowerPad from Source.ps1' -VerifyModel
+pwsh -NoProfile -STA -File '.\Start PowerPad from Source.ps1' -VerifyGraphics
+pwsh -NoProfile -STA -File '.\Start PowerPad from Source.ps1' -NoSession -RunSeconds 2
+pwsh -NoProfile -STA -File '.\Start PowerPad from Source.ps1' -VerifyNativeFeatures
 ```
 
 `-VerifyWindow` checks caption hit tests, window bounds, and maximize and restore without moving the
@@ -161,7 +163,7 @@ Direct2D, DirectWrite, text metrics, caret/hit-test round trips and selection re
   editor without changing the file.
 - Tabs, menus, settings, theme and font choices, find/replace, Go To, status bar, close prompts, UTF-8
   and BOM-marked UTF-16 LE/BE file opening and saving, and session persistence.
-- Drag a tab along its strip to reorder it. Drop it on another Codepad tab strip to dock it there,
+- Drag a tab along its strip to reorder it. Drop it on another PowerPad tab strip to dock it there,
   or release it outside the windows to open it in a new window. A move between windows preserves
   the text, file association, encoding, and selection. Use Ctrl+Tab or Ctrl+Shift+Tab to switch
   tabs, or use the arrows when the tab strip fills up.
@@ -179,7 +181,7 @@ Direct2D, DirectWrite, text metrics, caret/hit-test round trips and selection re
   providers can mark misspellings in text and Markdown when the current UI language is available.
 - Saves target each document's own buffer; a cancelled or failed save neither closes a document nor
   marks it saved.
-- Click the title-bar notepad icon to cycle through 21 colors. Right-click to step back. Hold for
+- Click the title-bar powerpad icon to cycle through 21 colors. Right-click to step back. Hold for
   about two-thirds of a second and release over the icon to switch to the Windows icon catalog.
   Repeat the hold to return to the color palette.
 - **View → PowerShell** runs commands in a persistent installed `pwsh.exe` session found on PATH.
@@ -199,22 +201,22 @@ render target; the final presentation path is not chosen.
 
 ## Upstream PSC integration
 
-The [PSC integration roadmap](https://github.com/MansfieldPlumbing/PSC#integration-roadmap) uses Codepad as an application-level verification target (A1) and identifies reusable presentation and document mechanisms (H2/F4).
+The [PSC integration roadmap](https://github.com/MansfieldPlumbing/PSC#integration-roadmap) uses PowerPad as an application-level verification target (A1) and identifies reusable presentation and document mechanisms (H2/F4).
 
-- `CodepadDocument`, `CodepadPiece` and the grouped edit journal supplied the prior art for PSC's revision-checked document editing. Application-specific selection and view state remain here.
+- `PowerPadDocument`, `PowerPadPiece` and the grouped edit journal supplied the prior art for PSC's revision-checked document editing. Application-specific selection and view state remain here.
 - The current single-replace path can use cached match offsets without checking the active document revision; creating a new tab also changes active identity without refreshing matches. Treat this as an open defect, not a behavior to preserve when acquiring mechanisms.
 - Window, graphics, hit testing and input remain concrete application proofs for shared presentation and native interop. Verify current Windows model, graphics and native realization before replacing local implementations.
 
 ## Files
 
-- `Codepad.ps1`: the whole application, its design data and its checks.
-- `Start Codepad.cmd`: starts it.
-- `Start Codepad from Source.cmd` and its PowerShell launcher: start the app from source.
-- `reference/notepad.html`: the original simulacrum.
-- `reference/notepad.design.html`: the corrected reference page `-BuildDesign` generates, loading
-  `notepad.design.js`.
-- `reference/notepad.ts`, `reference/notepad.design.ts`: the TypeScript extracted from it, with their
+- `PowerPad.ps1`: the whole application, its design data and its checks.
+- `Start PowerPad.cmd`: starts it.
+- `Start PowerPad from Source.cmd` and its PowerShell launcher: start the app from source.
+- `reference/powerpad.html`: the original simulacrum.
+- `reference/powerpad.design.html`: the corrected reference page `-BuildDesign` generates, loading
+  `powerpad.design.js`.
+- `reference/powerpad.ts`, `reference/powerpad.design.ts`: the TypeScript extracted from it, with their
   compiled JavaScript, source maps, trace build and `design-intent.clixml`.
 - `reference/PORT-STUDY.md`: the initial study of the source.
-- `LICENSE`: Codepad MIT license.
+- `LICENSE`: PowerPad MIT license.
 - `THIRD-PARTY-NOTICES.txt`: .NET NativeAOT redistribution notices.

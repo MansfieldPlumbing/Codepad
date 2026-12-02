@@ -1,6 +1,6 @@
 [CmdletBinding()]
 [SingleThreadedApartment()]
-[ApplicationIcon('Codepad.ico')]
+[ApplicationIcon('PowerPad.ico')]
 param(
     [string]$Path,[int]$Width=1280,[int]$Height=720,[switch]$NoSession,[int]$RunSeconds=0,[string]$DiagnosticPath,
     [switch]$SeparateWindow,[string]$DetachedSession,
@@ -13,16 +13,16 @@ param(
     [switch]$VerifyModel,[switch]$VerifyGraphics,[switch]$VerifyWindow,[switch]$InteractiveWindowVerification
 )
 
-class CodepadIdentity {
-    static [string] Name() { return 'Codepad' }
-    static [string] AppId() { return 'MansfieldPlumbing.Codepad' }
-    static [string] WindowClassPrefix() { return 'MansfieldPlumbing_Codepad_' }
+class PowerPadIdentity {
+    static [string] Name() { return 'PowerPad' }
+    static [string] AppId() { return 'MansfieldPlumbing.PowerPad' }
+    static [string] WindowClassPrefix() { return 'MansfieldPlumbing_PowerPad_' }
     static [string] DefaultIconColor() { return '#0090F1' }
     static [string] Storage() {
-        return [IO.Path]::Join([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData),'MansfieldPlumbing','Codepad')
+        return [IO.Path]::Join([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData),'MansfieldPlumbing','PowerPad')
     }
     static [string] Shortcut() {
-        return [IO.Path]::Join([CodepadIdentity]::Storage(),'Codepad (custom icon).lnk')
+        return [IO.Path]::Join([PowerPadIdentity]::Storage(),'PowerPad (custom icon).lnk')
     }
     static [void] Migrate([string]$Legacy,[string]$Destination) {
         if(![IO.Directory]::Exists($Legacy)){return}
@@ -39,13 +39,13 @@ class CodepadIdentity {
                         $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($temporary))
                         try{
                             if($name -eq 'session.bin'){
-                                $probe=[CodepadModel]::new([CodepadSettings]::new())
+                                $probe=[PowerPadModel]::new([PowerPadSettings]::new())
                                 $probe.ReadSession($reader)
-                            }else{$null=[CodepadPlacement]::Read($reader)}
+                            }else{$null=[PowerPadPlacement]::Read($reader)}
                             if($reader.BaseStream.Position -ne $reader.BaseStream.Length){throw 'Unexpected trailing data.'}
                         }finally{$reader.Dispose()}
                     }catch{
-                        [Console]::Error.WriteLine(('Skipped invalid legacy Notepad '+$name+': '+$_.Exception.Message))
+                        [Console]::Error.WriteLine(('Skipped invalid legacy PowerPad '+$name+': '+$_.Exception.Message))
                         continue
                     }
                 }
@@ -62,7 +62,7 @@ class CodepadIdentity {
     static [string] UserLocale() {
         $buffer=[Runtime.InteropServices.Marshal]::AllocHGlobal(170)
         try{
-            $length=[CodepadIdentity]::GetUserDefaultLocaleName($buffer,85)
+            $length=[PowerPadIdentity]::GetUserDefaultLocaleName($buffer,85)
             if($length -le 1){return ''}
             return [Runtime.InteropServices.Marshal]::PtrToStringUni($buffer,$length-1)
         }finally{[Runtime.InteropServices.Marshal]::FreeHGlobal($buffer)}
@@ -72,14 +72,14 @@ class CodepadIdentity {
 # Folded from src\Model.ps1
 # The editor model. A document's text, selection and history; the find state; the open documents.
 # A named scheme has the 16 ANSI slots and four color roles used by Windows Terminal.
-class CodepadColorScheme {
+class PowerPadColorScheme {
     [string]$Name
     [string]$Foreground
     [string]$Background
     [string]$CursorColor
     [string]$SelectionBackground
     [string[]]$Ansi
-    # Windows Terminal defaults, retained in ANSI index order. See reference/CODEPAD-APPEARANCE.md.
+    # Windows Terminal defaults, retained in ANSI index order. See reference/POWERPAD-APPEARANCE.md.
     hidden static [string[]]$TerminalDefaults=@(
         'Dimidium|#BAB7B6|#141414|#37E57B|#8DB8E5|#000000|#CF494C|#60B442|#DB9C11|#0575D8|#AF5ED2|#1DB6BB|#BAB7B6|#817E7E|#FF643B|#37E57B|#FCCD1A|#688DFD|#ED6FE9|#32E0FB|#DEE3E4'
         'Ottosson|#bebebe|#000000|#ffffff|#92a4fd|#000000|#be2c21|#3fae3a|#be9a4a|#204dbe|#bb54be|#00a7b2|#bebebe|#808080|#ff3e30|#58ea51|#ffc944|#2f6aff|#fc74ff|#00e1f0|#ffffff'
@@ -99,39 +99,39 @@ class CodepadColorScheme {
         'IBM 5153|#AAAAAA|#000000|#00AA00|#FFFFFF|#000000|#AA0000|#00AA00|#C47E00|#0000AA|#AA00AA|#00AAAA|#AAAAAA|#555555|#FF5555|#55FF55|#FFFF55|#5555FF|#FF55FF|#55FFFF|#FFFFFF'
     )
 
-    static [CodepadOption[]] TerminalOptions(){
-        $choices=[Collections.Generic.List[CodepadOption]]::new()
-        foreach($preset in [CodepadColorScheme]::TerminalDefaults){
+    static [PowerPadOption[]] TerminalOptions(){
+        $choices=[Collections.Generic.List[PowerPadOption]]::new()
+        foreach($preset in [PowerPadColorScheme]::TerminalDefaults){
             $presetName=$preset.Substring(0,$preset.IndexOf('|'))
-            $choices.Add([CodepadOption]@{Text=$presetName;Value=$presetName})
+            $choices.Add([PowerPadOption]@{Text=$presetName;Value=$presetName})
         }
-        $choices.Add([CodepadOption]@{Text='Custom ANSI colors';Value='custom'})
+        $choices.Add([PowerPadOption]@{Text='Custom ANSI colors';Value='custom'})
         return $choices.ToArray()
     }
 
-    static [CodepadColorScheme] ResolveTerminal([string]$RequestedName,[string[]]$Custom){
+    static [PowerPadColorScheme] ResolveTerminal([string]$RequestedName,[string[]]$Custom){
         if($RequestedName -eq 'custom'){
-            return [CodepadColorScheme]@{Name='Custom ANSI colors';Foreground='#CCCCCC';Background='#0C0C0C';CursorColor='#FFFFFF';SelectionBackground='#FFFFFF';Ansi=([string[]]$Custom.Clone())}
+            return [PowerPadColorScheme]@{Name='Custom ANSI colors';Foreground='#CCCCCC';Background='#0C0C0C';CursorColor='#FFFFFF';SelectionBackground='#FFFFFF';Ansi=([string[]]$Custom.Clone())}
         }
-        [string]$row=[CodepadColorScheme]::TerminalDefaults[2]
-        foreach($preset in [CodepadColorScheme]::TerminalDefaults){
+        [string]$row=[PowerPadColorScheme]::TerminalDefaults[2]
+        foreach($preset in [PowerPadColorScheme]::TerminalDefaults){
             if($preset.StartsWith($RequestedName+'|',[StringComparison]::OrdinalIgnoreCase)){$row=$preset;break}
         }
         $values=$row.Split([char]'|')
         $indexedColors=[string[]]::new(16)
         [Array]::Copy($values,5,$indexedColors,0,16)
-        return [CodepadColorScheme]@{Name=$values[0];Foreground=$values[1];Background=$values[2];CursorColor=$values[3];SelectionBackground=$values[4];Ansi=$indexedColors}
+        return [PowerPadColorScheme]@{Name=$values[0];Foreground=$values[1];Background=$values[2];CursorColor=$values[3];SelectionBackground=$values[4];Ansi=$indexedColors}
     }
 }
 
-class CodepadProfile {
-    [CodepadColorScheme]$Scheme
+class PowerPadProfile {
+    [PowerPadColorScheme]$Scheme
     [string]$Id
     [string]$Name
     [Nullable[int]]$Zoom
     [Nullable[bool]]$Wrap
 
-    CodepadProfile([string]$Id,[string]$Name,[Nullable[int]]$Zoom,[Nullable[bool]]$Wrap) {
+    PowerPadProfile([string]$Id,[string]$Name,[Nullable[int]]$Zoom,[Nullable[bool]]$Wrap) {
         $this.Id=$Id
         $this.Name=$Name
         $this.Zoom=$Zoom
@@ -139,18 +139,18 @@ class CodepadProfile {
     }
 }
 
-class CodepadFold {
+class PowerPadFold {
     [int]$Start
     [int]$End
 }
-class CodepadViewport {
+class PowerPadViewport {
     [string]$LanguageId
     [double]$GutterWidth
     [string]$DelimiterKey
     [int[]]$DelimiterPair
     [int]$FoldRevision=-1
     [string]$FoldLanguage
-    [Collections.Generic.List[CodepadFold]]$Folds=[Collections.Generic.List[CodepadFold]]::new()
+    [Collections.Generic.List[PowerPadFold]]$Folds=[Collections.Generic.List[PowerPadFold]]::new()
 
     [int] SourceLine([int]$Row){
         $line=$Row
@@ -206,14 +206,14 @@ class CodepadViewport {
     [bool]$RightToLeft
     [bool]$ShowControls
     [bool]$ReplaceOpen
-    [CodepadFind]$Find = [CodepadFind]::new()
+    [PowerPadFind]$Find = [PowerPadFind]::new()
     [guid]$LayoutId = [guid]::NewGuid()
     [bool]$Minimap
     [double[]]$MapThumb
     [double[]]$Rect
     [double[]]$Origin
     [double[]]$ScrollTrack
-    [Collections.Generic.List[CodepadGateLine]]$Gate
+    [Collections.Generic.List[PowerPadGateLine]]$Gate
 
     [bool] Contains([double]$X,[double]$Y){
         $bounds=$this.Rect
@@ -221,8 +221,8 @@ class CodepadViewport {
             $X -lt $bounds[0]+$bounds[2] -and $Y -lt $bounds[1]+$bounds[3]
     }
 
-    [CodepadViewport] Copy(){
-        $view=[CodepadViewport]::new()
+    [PowerPadViewport] Copy(){
+        $view=[PowerPadViewport]::new()
         $view.Anchor=$this.Anchor
         $view.Focus=$this.Focus
         $view.ScrollX=$this.ScrollX
@@ -239,7 +239,7 @@ class CodepadViewport {
         $view.FoldRevision=$this.FoldRevision
         $view.FoldLanguage=$this.FoldLanguage
         foreach($fold in $this.Folds){
-            $copy=[CodepadFold]::new()
+            $copy=[PowerPadFold]::new()
             $copy.Start=$fold.Start
             $copy.End=$fold.End
             $view.Folds.Add($copy)
@@ -248,12 +248,12 @@ class CodepadViewport {
     }
 }
 
-class CodepadTab {
+class PowerPadTab {
     [int]$Id
     [string]$ProfileId = 'plain-text'
-    [CodepadColorScheme]$Scheme
-    [CodepadViewport]$View = [CodepadViewport]::new()
-    [CodepadViewport]$OtherView
+    [PowerPadColorScheme]$Scheme
+    [PowerPadViewport]$View = [PowerPadViewport]::new()
+    [PowerPadViewport]$OtherView
     [bool]$RightFocused
     [double]$SplitFraction = 0.5
 
@@ -276,7 +276,7 @@ class CodepadTab {
         $this.Document.Views.Add($this.OtherView)
     }
 
-    [CodepadViewport] ViewportAt([double]$X,[double]$Y){
+    [PowerPadViewport] ViewportAt([double]$X,[double]$Y){
         if($this.View.Contains($X,$Y)){return $this.View}
         if($null -ne $this.OtherView -and $this.OtherView.Contains($X,$Y)){return $this.OtherView}
         return $null
@@ -286,7 +286,7 @@ class CodepadTab {
         $minimum=[Math]::Min(144.0,$Width/2.0)
         return [Math]::Clamp($Width*$this.SplitFraction,$minimum,$Width-$minimum)
     }
-    [CodepadDocument]$Document
+    [PowerPadDocument]$Document
 
     [int] Length() { return $this.Document.Length }
     [string] Slice([int]$start, [int]$count) { return $this.Document.GetText($start, $count) }
@@ -294,7 +294,7 @@ class CodepadTab {
     [char] At([int]$position) { return $this.Document.At($position) }
 
     # The title the tab shows: its file name once it has a file; before that the first line with text (looked for in
-    # the first 400 characters), up to 40 characters, as Windows Notepad shows it; the stored title ("Untitled") while
+    # the first 400 characters), up to 40 characters, as Windows PowerPad shows it; the stored title ("Untitled") while
     # there is none.
     [string] Caption() {
         if ($this.Document.Path) { return $this.Document.Title }
@@ -305,22 +305,22 @@ class CodepadTab {
         $end = $head.IndexOf([char]10, $start)
         if ($end -lt 0) { $end = $head.Length }
         $captionText=$head.Substring($start,$end-$start)
-        if($this.Document.Markdown){$captionText=[CodepadInlineLine]::Map($captionText).Text.Replace('\|','|')}
+        if($this.Document.Markdown){$captionText=[PowerPadInlineLine]::Map($captionText).Text.Replace('\|','|')}
         return $captionText.Substring(0,[Math]::Min($captionText.Length,40)).TrimEnd()
     }
 }
 
-class CodepadMatch {
+class PowerPadMatch {
     [int]$Start
     [int]$End
 }
 
-class CodepadFind {
+class PowerPadFind {
     [string]$Query = ''
     [string]$Replacement = ''
     [bool]$MatchCase = $false
     [bool]$Wrap = $true
-    [CodepadMatch[]]$Matches = [CodepadMatch[]]::new(0)
+    [PowerPadMatch[]]$Matches = [PowerPadMatch[]]::new(0)
     [int]$Index = -1
     # Matches are kept current while the Find bar is open; after an edit with it closed they are stale until the next
     # search needs them, so typing never searches the whole document.
@@ -330,58 +330,58 @@ class CodepadFind {
     [long]$Revision
 }
 
-class CodepadModelState {
-    [CodepadSettings]$Settings
-    [Collections.Generic.List[CodepadTab]]$Tabs = [Collections.Generic.List[CodepadTab]]::new()
+class PowerPadModelState {
+    [PowerPadSettings]$Settings
+    [Collections.Generic.List[PowerPadTab]]$Tabs = [Collections.Generic.List[PowerPadTab]]::new()
     [int]$ActiveId = 0
     [int]$NextId = 1
 }
 
-class CodepadStatus {
+class PowerPadStatus {
     [int]$Line
     [int]$Column
     [int]$Characters
     [int]$Selected
 }
 
-class CodepadSaved {
+class PowerPadSaved {
     [string]$Outcome
     [int]$Id
     [string]$Path
 }
 
-class CodepadModel {
-    hidden static [CodepadProfile[]]$Profiles=@(
-        [CodepadProfile]::new('plain-text','Plain text',$null,$null),
-        [CodepadProfile]::new('writing','Writing',110,$true),
-        [CodepadModel]::CodeProfile('code-dark','Code (dark)',[CodepadColorScheme]@{
-            Name='Codepad Dark'; Foreground='#E6E9EF'; Background='#1F232B'; CursorColor='#FFFFFF'; SelectionBackground='#40516A'
+class PowerPadModel {
+    hidden static [PowerPadProfile[]]$Profiles=@(
+        [PowerPadProfile]::new('plain-text','Plain text',$null,$null),
+        [PowerPadProfile]::new('writing','Writing',110,$true),
+        [PowerPadModel]::CodeProfile('code-dark','Code (dark)',[PowerPadColorScheme]@{
+            Name='PowerPad Dark'; Foreground='#E6E9EF'; Background='#1F232B'; CursorColor='#FFFFFF'; SelectionBackground='#40516A'
             Ansi=[string[]]@('#141820','#C75D68','#84BC81','#C6A86B','#7C9BDC','#AC83C7','#70B8C1','#CDD3DE',
                             '#9DA8BA','#FF8994','#A5DB9F','#F0CE8B','#9DBBFF','#D5A8F0','#98DEE7','#F8F9FB')
         }),
-        [CodepadModel]::CodeProfile('code-light','Code (light)',[CodepadColorScheme]@{
-            Name='Codepad Light'; Foreground='#242C3B'; Background='#F7F8FA'; CursorColor='#1C2638'; SelectionBackground='#C5D8F3'
+        [PowerPadModel]::CodeProfile('code-light','Code (light)',[PowerPadColorScheme]@{
+            Name='PowerPad Light'; Foreground='#242C3B'; Background='#F7F8FA'; CursorColor='#1C2638'; SelectionBackground='#C5D8F3'
             Ansi=[string[]]@('#222B39','#953642','#38683B','#786026','#365D9C','#754486','#316B75','#666E7A',
                             '#626B79','#B42943','#28652A','#745208','#2959A5','#803277','#246970','#E9EDF3')
         })
     )
 
-    hidden static [CodepadProfile] CodeProfile([string]$Id,[string]$Name,[CodepadColorScheme]$Scheme){
-        $profile=[CodepadProfile]::new($Id,$Name,$null,$false)
+    hidden static [PowerPadProfile] CodeProfile([string]$Id,[string]$Name,[PowerPadColorScheme]$Scheme){
+        $profile=[PowerPadProfile]::new($Id,$Name,$null,$false)
         $profile.Scheme=$Scheme
         return $profile
     }
 
-    static [CodepadProfile[]] BuiltinProfiles() { return [CodepadModel]::Profiles }
+    static [PowerPadProfile[]] BuiltinProfiles() { return [PowerPadModel]::Profiles }
 
     [void] ApplyProfile([int]$Id,[string]$ProfileId) {
         $tab=$this.Tab($Id)
         if($null -ne $tab){$this.ResolveProfile($tab,$ProfileId)}
     }
 
-    hidden [void] ResolveProfile([CodepadTab]$Tab,[string]$ProfileId) {
-        $profile=[CodepadModel]::Profiles[0]
-        foreach($candidate in [CodepadModel]::Profiles){
+    hidden [void] ResolveProfile([PowerPadTab]$Tab,[string]$ProfileId) {
+        $profile=[PowerPadModel]::Profiles[0]
+        foreach($candidate in [PowerPadModel]::Profiles){
             if($candidate.Id -ceq $ProfileId){$profile=$candidate;break}
         }
         $Tab.ProfileId=$profile.Id
@@ -390,7 +390,7 @@ class CodepadModel {
         if($null -ne $Tab.OtherView){$this.ResolveViewportProfile($Tab.OtherView,$profile)}
     }
 
-    hidden [void] ResolveViewportProfile([CodepadViewport]$Viewport,[CodepadProfile]$Profile){
+    hidden [void] ResolveViewportProfile([PowerPadViewport]$Viewport,[PowerPadProfile]$Profile){
         $zoom=100
         $wrap=$true
         if($null -ne $this.modelState.Settings){
@@ -423,29 +423,29 @@ class CodepadModel {
         $this.ResolveProfile($tab,$tab.ProfileId)
     }
 
-    hidden [CodepadModelState]$modelState
+    hidden [PowerPadModelState]$modelState
 
-    CodepadModel([CodepadSettings]$Settings) { $this.modelState = [CodepadModelState]::new(); $this.modelState.Settings = $Settings }
+    PowerPadModel([PowerPadSettings]$Settings) { $this.modelState = [PowerPadModelState]::new(); $this.modelState.Settings = $Settings }
 
-    [CodepadModelState] State() { return $this.modelState }
+    [PowerPadModelState] State() { return $this.modelState }
 
-    [CodepadTab] Active() {
+    [PowerPadTab] Active() {
         foreach ($tab in $this.modelState.Tabs) { if ($tab.Id -eq $this.modelState.ActiveId) { return $tab } }
         return $null
     }
 
-    [CodepadTab] NewTab() { return $this.NewTab('Untitled', '', '', $false) }
-    [CodepadTab] NewTab([string]$Title) { return $this.NewTab($Title, '', '', $false) }
-    [CodepadTab] NewTab([string]$Title, [string]$Text) { return $this.NewTab($Title, $Text, '', $false) }
-    [CodepadTab] NewTab([string]$Title, [string]$Text, [string]$Path) { return $this.NewTab($Title, $Text, $Path, $false) }
-    [CodepadTab] NewTab([string]$Title, [string]$Text, [string]$Path, [bool]$Markdown) {
+    [PowerPadTab] NewTab() { return $this.NewTab('Untitled', '', '', $false) }
+    [PowerPadTab] NewTab([string]$Title) { return $this.NewTab($Title, '', '', $false) }
+    [PowerPadTab] NewTab([string]$Title, [string]$Text) { return $this.NewTab($Title, $Text, '', $false) }
+    [PowerPadTab] NewTab([string]$Title, [string]$Text, [string]$Path) { return $this.NewTab($Title, $Text, $Path, $false) }
+    [PowerPadTab] NewTab([string]$Title, [string]$Text, [string]$Path, [bool]$Markdown) {
         # New documents use Windows line endings. Only an opened LF file selects LF mode.
         $lineEnding = 'Windows (CRLF)'
         if ($Path -and $Text.Contains("`n") -and -not $Text.Contains("`r`n")) { $lineEnding = 'Unix (LF)' }
-        $tab = [CodepadTab]::new()
+        $tab = [PowerPadTab]::new()
         $tab.Id = $this.modelState.NextId
         $this.modelState.NextId = $this.modelState.NextId + 1
-        $tab.Document = [CodepadDocument]::new($Text.Replace("`r`n", "`n").Replace("`r", "`n"))
+        $tab.Document = [PowerPadDocument]::new($Text.Replace("`r`n", "`n").Replace("`r", "`n"))
         $tab.Document.Views.Add($tab.View)
         $this.ResolveProfile($tab,$tab.ProfileId)
         $tab.Document.Title = $Title
@@ -461,16 +461,16 @@ class CodepadModel {
         return $tab
     }
 
-    hidden [CodepadTab] Tab([int]$Id) {
+    hidden [PowerPadTab] Tab([int]$Id) {
         foreach ($tab in $this.modelState.Tabs) { if ($tab.Id -eq $Id) { return $tab } }
         return $null
     }
 
-    [CodepadTab] DuplicateTab([int]$Id) {
+    [PowerPadTab] DuplicateTab([int]$Id) {
         for($i=0;$i -lt $this.modelState.Tabs.Count;$i++){
             $source=$this.modelState.Tabs[$i]
             if($source.Id -ne $Id){continue}
-            $copy=[CodepadTab]::new()
+            $copy=[PowerPadTab]::new()
             $copy.Id=$this.modelState.NextId
             $this.modelState.NextId++
             $copy.Document=$source.Document
@@ -517,7 +517,7 @@ class CodepadModel {
         }
     }
 
-    [void] AdoptTab([CodepadTab]$Tab,[int]$Index) {
+    [void] AdoptTab([PowerPadTab]$Tab,[int]$Index) {
         $Tab.Id = $this.modelState.NextId
         $this.modelState.NextId++
         $this.modelState.Tabs.Insert([Math]::Clamp($Index,0,$this.modelState.Tabs.Count),$Tab)
@@ -551,7 +551,7 @@ class CodepadModel {
         $this.Select($anchor,$target)
     }
 
-    hidden [int] IndentEnd([CodepadTab]$Tab,[int]$Start,[int]$End){
+    hidden [int] IndentEnd([PowerPadTab]$Tab,[int]$Start,[int]$End){
         $at=$Start
         while($at -lt $End){
             $ch=$Tab.Document.At($at)
@@ -650,7 +650,7 @@ class CodepadModel {
 
     # The next grapheme boundary before or after a position, read from a window of 32 characters on each side of it
     # rather than the whole text.
-    hidden [int] Boundary([CodepadTab]$Tab, [int]$Position, [int]$Direction) {
+    hidden [int] Boundary([PowerPadTab]$Tab, [int]$Position, [int]$Direction) {
         $from = [Math]::Max(0, $Position - 32)
         $to = [Math]::Min($Tab.Document.Length, $Position + 32)
         $local = $Position - $from
@@ -731,12 +731,12 @@ class CodepadModel {
         $tab.View.LastEdit = [DateTime]::MinValue
     }
 
-    [CodepadStatus] Status() {
+    [PowerPadStatus] Status() {
         $tab = $this.Active()
         $start = [Math]::Min($tab.View.Anchor, $tab.View.Focus)
         # Line and column from the document's line index, not by splitting the text.
         $line = $tab.Document.LineOf($start)
-        $status = [CodepadStatus]::new()
+        $status = [PowerPadStatus]::new()
         $status.Line = $line + 1
         $status.Column = $start - $tab.Document.LineStart($line) + 1
         $status.Characters = $tab.Document.Length
@@ -748,7 +748,7 @@ class CodepadModel {
         $tab = $this.Active()
         if ($null -eq $tab) { return }
         $find = $this.Active().View.Find
-        $find.Matches = [CodepadMatch[]]::new(0)
+        $find.Matches = [PowerPadMatch[]]::new(0)
         $find.Index = -1
         $find.Stale = $false
         $find.DocumentId = $tab.Id
@@ -756,7 +756,7 @@ class CodepadModel {
         if (-not $find.Query) { return }
         $comparison = [StringComparison]::OrdinalIgnoreCase
         if ($find.MatchCase) { $comparison = [StringComparison]::Ordinal }
-        [CodepadMatch[]]$positions=$tab.Document.FindLiteral($find.Query,$comparison)
+        [PowerPadMatch[]]$positions=$tab.Document.FindLiteral($find.Query,$comparison)
         $find.Matches=$positions
         if ($positions.Count) {
             if($find.Wrap){$find.Index=0}
@@ -810,7 +810,7 @@ class CodepadModel {
         }
     }
 
-    [CodepadSaved] Save([int]$Id, [string]$Path) {
+    [PowerPadSaved] Save([int]$Id, [string]$Path) {
         $tab = $this.Tab($Id)
         if ($null -eq $tab) { throw ('Unknown document ' + $Id) }
         $fullPath = [IO.Path]::GetFullPath($Path)
@@ -828,28 +828,28 @@ class CodepadModel {
         elseif($tab.Document.LineEnding -eq 'Classic Mac (CR)'){$lineBreak=[string][char]13}
         # Write a sibling temporary file first, then replace the destination. A
         # failed write cannot mark a document clean or truncate the old contents.
-        $temporary = [IO.Path]::Combine([IO.Path]::GetDirectoryName($fullPath), '.notepad-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+        $temporary = [IO.Path]::Combine([IO.Path]::GetDirectoryName($fullPath), '.powerpad-' + [Guid]::NewGuid().ToString('N') + '.tmp')
         try {
             if($tab.Document.Encoding.StartsWith('Windows CP ')){
                 $text = $tab.Content()
                 if($lineBreak -cne [string][char]10){$text=$text.Replace([string][char]10,$lineBreak)}
                 $codePage=[uint]::Parse($tab.Document.Encoding.Substring(11))
-                $data=[CodepadModel]::EncodeWindows($text,$codePage)
-                if([CodepadModel]::DecodeWindows($data,$codePage) -cne $text){throw 'The document contains text that cannot be saved in its Windows code page.'}
+                $data=[PowerPadModel]::EncodeWindows($text,$codePage)
+                if([PowerPadModel]::DecodeWindows($data,$codePage) -cne $text){throw 'The document contains text that cannot be saved in its Windows code page.'}
                 [IO.File]::WriteAllBytes($temporary,$data)
             }else{
-                $codec=[CodepadModel]::FileEncoding($tab.Document.Encoding,$tab.Document.Bom)
+                $codec=[PowerPadModel]::FileEncoding($tab.Document.Encoding,$tab.Document.Bom)
                 $writer=[IO.StreamWriter]::new($temporary,$false,$codec)
                 try{$tab.Document.WriteText($writer,$lineBreak)}
                 finally{$writer.Dispose()}
             }
-            $savedDigest=[CodepadModel]::ReadFileDigest($temporary)
+            $savedDigest=[PowerPadModel]::ReadFileDigest($temporary)
             if($samePath){
                 if(!$tab.Document.FileDigest){
                     throw 'The original file version could not be verified. Save to a different path to keep your changes.'
                 }
-                if(![IO.File]::Exists($fullPath) -or [CodepadModel]::ReadFileDigest($fullPath) -cne $tab.Document.FileDigest){
-                    throw 'The file changed or disappeared outside Codepad. Save to a different path to keep your changes.'
+                if(![IO.File]::Exists($fullPath) -or [PowerPadModel]::ReadFileDigest($fullPath) -cne $tab.Document.FileDigest){
+                    throw 'The file changed or disappeared outside PowerPad. Save to a different path to keep your changes.'
                 }
             }
             [IO.File]::Move($temporary,$fullPath,$true)
@@ -859,7 +859,7 @@ class CodepadModel {
         $tab.Document.Path = $fullPath
         $tab.Document.Title = [IO.Path]::GetFileName($fullPath)
         $tab.Document.MarkSaved()
-        $saved = [CodepadSaved]::new()
+        $saved = [PowerPadSaved]::new()
         $saved.Outcome = 'Saved'
         $saved.Id = $tab.Id
         $saved.Path = $fullPath
@@ -882,10 +882,10 @@ class CodepadModel {
         try{
             [Runtime.InteropServices.Marshal]::Copy($Bytes,0,$input,$Bytes.Length)
             # MB_ERR_INVALID_CHARS rejects malformed byte sequences.
-            $count=[CodepadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,[IntPtr]::Zero,0)
+            $count=[PowerPadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,[IntPtr]::Zero,0)
             if($count -le 0){throw 'The file contains invalid data for this Windows code page.'}
             $output=[Runtime.InteropServices.Marshal]::AllocHGlobal([IntPtr](2L*$count))
-            if([CodepadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,$output,$count) -ne $count){throw 'Windows could not decode the file.'}
+            if([PowerPadModel]::MultiByteToWideChar($CodePage,8,$input,$Bytes.Length,$output,$count) -ne $count){throw 'Windows could not decode the file.'}
             return [Runtime.InteropServices.Marshal]::PtrToStringUni($output,$count)
         }finally{
             [Runtime.InteropServices.Marshal]::FreeHGlobal($output)
@@ -900,12 +900,12 @@ class CodepadModel {
         $substituted=[IntPtr]::Zero
         try{
             # WC_NO_BEST_FIT_CHARS disables approximate mappings.
-            $count=[CodepadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,[IntPtr]::Zero,0,[IntPtr]::Zero,[IntPtr]::Zero)
+            $count=[PowerPadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,[IntPtr]::Zero,0,[IntPtr]::Zero,[IntPtr]::Zero)
             if($count -le 0){throw 'Windows could not encode the document in its code page.'}
             $output=[Runtime.InteropServices.Marshal]::AllocHGlobal($count)
             $substituted=[Runtime.InteropServices.Marshal]::AllocHGlobal(4)
             [Runtime.InteropServices.Marshal]::WriteInt32($substituted,0)
-            $written=[CodepadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,$output,$count,[IntPtr]::Zero,$substituted)
+            $written=[PowerPadModel]::WideCharToMultiByte($CodePage,1024,$input,$Text.Length,$output,$count,[IntPtr]::Zero,$substituted)
             if($written -ne $count -or [Runtime.InteropServices.Marshal]::ReadInt32($substituted) -ne 0){
                 throw 'The document contains text that cannot be saved in its Windows code page.'
             }
@@ -955,7 +955,7 @@ class CodepadModel {
         return 'Windows (CRLF)'
     }
 
-    [CodepadTab] Open([string]$Path) {
+    [PowerPadTab] Open([string]$Path) {
         $Path=[IO.Path]::GetFullPath($Path)
         foreach($open in $this.modelState.Tabs){
             if([string]::Equals($open.Document.Path,$Path,[StringComparison]::OrdinalIgnoreCase)){
@@ -981,16 +981,16 @@ class CodepadModel {
         elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 254 -and $bytes[1] -eq 255) {
             $name = 'UTF-16 BE'; $offset = 2
         }
-        $encoding = [CodepadModel]::FileEncoding($name, $false)
+        $encoding = [PowerPadModel]::FileEncoding($name, $false)
         [string]$text=''
         try{$text=$encoding.GetString($bytes,$offset,$bytes.Length-$offset)}
         catch [Text.DecoderFallbackException] {
             if($offset -ne 0){throw 'The file contains invalid data for its byte-order mark.'}
-            $codePage=[CodepadModel]::GetACP()
+            $codePage=[PowerPadModel]::GetACP()
             if($codePage -eq 65001){throw 'This file is not valid UTF-8.'}
             $name='Windows CP '+$codePage
-            $text=[CodepadModel]::DecodeWindows($bytes,$codePage)
-            $roundTrip=[CodepadModel]::EncodeWindows($text,$codePage)
+            $text=[PowerPadModel]::DecodeWindows($bytes,$codePage)
+            $roundTrip=[PowerPadModel]::EncodeWindows($text,$codePage)
             if($roundTrip.Length -ne $bytes.Length){throw 'The Windows code page cannot decode this file losslessly.'}
             for($index=0;$index -lt $bytes.Length;$index++){
                 if($roundTrip[$index] -ne $bytes[$index]){throw 'The Windows code page cannot decode this file losslessly.'}
@@ -999,14 +999,14 @@ class CodepadModel {
         $tab = $this.NewTab([IO.Path]::GetFileName($Path), $text, [IO.Path]::GetFullPath($Path), $Path.EndsWith('.md', [StringComparison]::OrdinalIgnoreCase))
         $tab.Document.Bom = $offset -ne 0
         $tab.Document.Encoding = $name
-        $tab.Document.LineEnding=[CodepadModel]::DetectLineEnding($text)
+        $tab.Document.LineEnding=[PowerPadModel]::DetectLineEnding($text)
         $tab.Document.SavedLineEnding=$tab.Document.LineEnding
         $tab.Document.FileDigest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
-        if($null -ne [CodepadLexerProvider]::ForPath($Path)){
+        if($null -ne [PowerPadLexerProvider]::ForPath($Path)){
             $profileId='code-dark'
             if($null -ne $this.modelState.Settings){
                 $theme=$this.modelState.Settings.theme
-                if($theme -eq 'light' -or ($theme -eq 'system' -and [CodepadWindow]::AppsUseLightTheme())){$profileId='code-light'}
+                if($theme -eq 'light' -or ($theme -eq 'system' -and [PowerPadWindow]::AppsUseLightTheme())){$profileId='code-light'}
             }
             $this.ResolveProfile($tab,$profileId)
         }
@@ -1044,7 +1044,7 @@ class CodepadModel {
         $Writer.Write($this.modelState.ActiveId)
         if(!$WithTabs){$Writer.Write([int]0);return}
         $Writer.Write($this.modelState.Tabs.Count)
-        $owners=[Collections.Generic.Dictionary[CodepadDocument,int]]::new()
+        $owners=[Collections.Generic.Dictionary[PowerPadDocument,int]]::new()
         foreach($tab in $this.modelState.Tabs){
             $Writer.Write($tab.Id)
             if($owners.ContainsKey($tab.Document)){
@@ -1052,9 +1052,9 @@ class CodepadModel {
             }else{
                 $Writer.Write([int]0)
                 $owners.Add($tab.Document,$tab.Id)
-                [CodepadModel]::WriteDocument($Writer,$tab,$WithContent)
+                [PowerPadModel]::WriteDocument($Writer,$tab,$WithContent)
             }
-            [CodepadModel]::WriteWorkspaceView($Writer,$tab)
+            [PowerPadModel]::WriteWorkspaceView($Writer,$tab)
         }
     }
 
@@ -1068,12 +1068,12 @@ class CodepadModel {
         $Writer.Write([int]1)
         $Writer.Write($tab.Id)
         $Writer.Write([int]0)
-        [CodepadModel]::WriteDocument($Writer,$tab,$true)
-        [CodepadModel]::WriteWorkspaceView($Writer,$tab)
+        [PowerPadModel]::WriteDocument($Writer,$tab,$true)
+        [PowerPadModel]::WriteWorkspaceView($Writer,$tab)
     }
 
-    hidden static [void] WriteWorkspaceView([IO.BinaryWriter]$Writer,[CodepadTab]$Tab) {
-        [CodepadModel]::WriteView($Writer,$Tab.View)
+    hidden static [void] WriteWorkspaceView([IO.BinaryWriter]$Writer,[PowerPadTab]$Tab) {
+        [PowerPadModel]::WriteView($Writer,$Tab.View)
         $Writer.Write($Tab.View.Zoom)
         $Writer.Write($Tab.View.Wrap)
         $Writer.Write($Tab.View.Formatted)
@@ -1086,12 +1086,12 @@ class CodepadModel {
         if($null -ne $Tab.View.WrapOverride){$Writer.Write([bool]$Tab.View.WrapOverride)}
         if($null -eq $Tab.View.LanguageId){$Writer.Write([string]::Empty)}
         else{$Writer.Write($Tab.View.LanguageId)}
-        [CodepadModel]::WriteSourceView($Writer,$Tab.View,$Tab.Document.Revision)
+        [PowerPadModel]::WriteSourceView($Writer,$Tab.View,$Tab.Document.Revision)
         $Writer.Write($null -ne $Tab.OtherView)
         if($null -ne $Tab.OtherView){
             $Writer.Write($Tab.SplitFraction)
             $Writer.Write($Tab.RightFocused)
-            [CodepadModel]::WriteView($Writer,$Tab.OtherView)
+            [PowerPadModel]::WriteView($Writer,$Tab.OtherView)
             $Writer.Write($Tab.OtherView.Formatted)
             $Writer.Write($Tab.OtherView.RightToLeft)
             $Writer.Write($Tab.OtherView.ShowControls)
@@ -1099,19 +1099,19 @@ class CodepadModel {
             if($null -ne $Tab.OtherView.ZoomOverride){$Writer.Write([int]$Tab.OtherView.ZoomOverride)}
             $Writer.Write($null -ne $Tab.OtherView.WrapOverride)
             if($null -ne $Tab.OtherView.WrapOverride){$Writer.Write([bool]$Tab.OtherView.WrapOverride)}
-            [CodepadModel]::WriteText($Writer,$Tab.OtherView.LanguageId)
-            [CodepadModel]::WriteSourceView($Writer,$Tab.OtherView,$Tab.Document.Revision)
+            [PowerPadModel]::WriteText($Writer,$Tab.OtherView.LanguageId)
+            [PowerPadModel]::WriteSourceView($Writer,$Tab.OtherView,$Tab.Document.Revision)
         }
     }
 
-    hidden static [void] WriteSourceView([IO.BinaryWriter]$Writer,[CodepadViewport]$View,[int]$Revision){
+    hidden static [void] WriteSourceView([IO.BinaryWriter]$Writer,[PowerPadViewport]$View,[int]$Revision){
         $Writer.Write($View.Minimap)
         if($View.FoldRevision -ne $Revision){$Writer.Write([int]0);return}
         $Writer.Write($View.Folds.Count)
         foreach($fold in $View.Folds){$Writer.Write($fold.Start);$Writer.Write($fold.End)}
     }
 
-    hidden static [void] ReadSourceView([IO.BinaryReader]$Reader,[CodepadViewport]$View,[CodepadDocument]$Document){
+    hidden static [void] ReadSourceView([IO.BinaryReader]$Reader,[PowerPadViewport]$View,[PowerPadDocument]$Document){
         $View.Minimap=$Reader.ReadBoolean()
         $count=$Reader.ReadInt32()
         $lines=$Document.LineCount()
@@ -1119,7 +1119,7 @@ class CodepadModel {
         $top=$View.ScrollY
         $previous=-1
         for($i=0;$i -lt $count;$i++){
-            $fold=[CodepadFold]::new()
+            $fold=[PowerPadFold]::new()
             $fold.Start=$Reader.ReadInt32()
             $fold.End=$Reader.ReadInt32()
             if($fold.Start -le $previous -or $fold.End -le $fold.Start -or $fold.End -ge $lines){throw 'Invalid fold range'}
@@ -1131,21 +1131,21 @@ class CodepadModel {
         $View.SetSourceScroll($top)
     }
 
-    hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[CodepadTab]$Tab,[bool]$WithContent) {
+    hidden static [void] WriteDocument([IO.BinaryWriter]$Writer,[PowerPadTab]$Tab,[bool]$WithContent) {
         $doc=$Tab.Document
-        [CodepadModel]::WriteText($Writer,$doc.Title)
-        if($WithContent){[CodepadModel]::WriteText($Writer,$Tab.Content())}
+        [PowerPadModel]::WriteText($Writer,$doc.Title)
+        if($WithContent){[PowerPadModel]::WriteText($Writer,$Tab.Content())}
         else{$Writer.Write($doc.Revision)}
-        [CodepadModel]::WriteText($Writer,$doc.Path)
+        [PowerPadModel]::WriteText($Writer,$doc.Path)
         $Writer.Write($doc.Markdown)
-        [CodepadModel]::WriteText($Writer,$doc.LineEnding)
-        [CodepadModel]::WriteText($Writer,$doc.Encoding)
+        [PowerPadModel]::WriteText($Writer,$doc.LineEnding)
+        [PowerPadModel]::WriteText($Writer,$doc.Encoding)
         $Writer.Write($doc.Bom)
         $Writer.Write($doc.Dirty)
-        [CodepadModel]::WriteText($Writer,$doc.FileDigest)
+        [PowerPadModel]::WriteText($Writer,$doc.FileDigest)
     }
 
-    hidden static [void] WriteView([IO.BinaryWriter]$Writer,[CodepadViewport]$View) {
+    hidden static [void] WriteView([IO.BinaryWriter]$Writer,[PowerPadViewport]$View) {
         $Writer.Write($View.Anchor)
         $Writer.Write($View.Focus)
         $Writer.Write($View.ScrollX)
@@ -1165,7 +1165,7 @@ class CodepadModel {
     # Restores a session WriteSession wrote. A session without tabs leaves the open tabs as they are. A tab
     # without text or with a repeated id makes the session invalid; carets are clamped to the text.
     [void] ReadSession([IO.BinaryReader]$Reader) {
-        $staged=[CodepadModel]::new($this.modelState.Settings)
+        $staged=[PowerPadModel]::new($this.modelState.Settings)
         $staged.DecodeSession($Reader)
         if($staged.modelState.Tabs.Count -eq 0){return}
         foreach($old in $this.modelState.Tabs){
@@ -1185,33 +1185,33 @@ class CodepadModel {
         $count=$Reader.ReadInt32()
         if($count -lt 0 -or $count -gt ($Reader.BaseStream.Length-$Reader.BaseStream.Position)/28){throw 'Invalid session tab count'}
         if($count -eq 0){return}
-        $tabs=[Collections.Generic.Dictionary[int,CodepadTab]]::new()
+        $tabs=[Collections.Generic.Dictionary[int,PowerPadTab]]::new()
         $highest=0
         for($i=0;$i -lt $count;$i++){
             $id=$Reader.ReadInt32()
             if($id -le 0 -or $tabs.ContainsKey($id)){throw 'Invalid session tab identity'}
             $owner=0
             if($version -ge 2){$owner=$Reader.ReadInt32()}
-            [CodepadTab]$tab=$null
+            [PowerPadTab]$tab=$null
             if($owner -eq 0){
-                $title=[CodepadModel]::ReadText($Reader)
-                $text=[CodepadModel]::ReadText($Reader)
-                $path=[CodepadModel]::ReadText($Reader)
+                $title=[PowerPadModel]::ReadText($Reader)
+                $text=[PowerPadModel]::ReadText($Reader)
+                $path=[PowerPadModel]::ReadText($Reader)
                 $markdown=$Reader.ReadBoolean()
                 if($null -eq $text){throw 'Invalid session document'}
                 $tab=$this.NewTab($title,$text,$path,$markdown)
                 $doc=$tab.Document
-                $doc.LineEnding=[CodepadModel]::ReadText($Reader)
-                $doc.Encoding=[CodepadModel]::ReadText($Reader)
+                $doc.LineEnding=[PowerPadModel]::ReadText($Reader)
+                $doc.Encoding=[PowerPadModel]::ReadText($Reader)
                 $doc.Bom=$Reader.ReadBoolean()
                 $dirty=$Reader.ReadBoolean()
-                if($version -ge 6){$doc.FileDigest=[CodepadModel]::ReadText($Reader)}
+                if($version -ge 6){$doc.FileDigest=[PowerPadModel]::ReadText($Reader)}
                 $doc.SavedLineEnding=$doc.LineEnding
                 if($path -and $dirty){$doc.SavedKnown=$false}
                 $doc.RefreshModified()
             }else{
                 if(!$tabs.ContainsKey($owner)){throw 'Session references a missing document'}
-                $tab=[CodepadTab]::new()
+                $tab=[PowerPadTab]::new()
                 $tab.Document=$tabs[$owner].Document
                 $tab.Document.Views.Add($tab.View)
                 $this.modelState.Tabs.Add($tab)
@@ -1239,11 +1239,11 @@ class CodepadModel {
                 }
                 if($version -ge 4){$tab.View.LanguageId=$Reader.ReadString()}
                 if($version -ge 5){
-                    [CodepadModel]::ReadSourceView($Reader,$tab.View,$tab.Document)
+                    [PowerPadModel]::ReadSourceView($Reader,$tab.View,$tab.Document)
                     if($Reader.ReadBoolean()){
                         $tab.SplitFraction=[Math]::Clamp($Reader.ReadDouble(),0.0,1.0)
                         $tab.RightFocused=$Reader.ReadBoolean()
-                        $other=[CodepadViewport]::new()
+                        $other=[PowerPadViewport]::new()
                         $other.Anchor=[Math]::Clamp($Reader.ReadInt32(),0,$tab.Document.Length)
                         $other.Focus=[Math]::Clamp($Reader.ReadInt32(),0,$tab.Document.Length)
                         $other.ScrollX=$Reader.ReadDouble()
@@ -1253,8 +1253,8 @@ class CodepadModel {
                         $other.ShowControls=$Reader.ReadBoolean()
                         if($Reader.ReadBoolean()){$other.ZoomOverride=[Math]::Clamp($Reader.ReadInt32(),20,500)}
                         if($Reader.ReadBoolean()){$other.WrapOverride=$Reader.ReadBoolean()}
-                        $other.LanguageId=[CodepadModel]::ReadText($Reader)
-                        [CodepadModel]::ReadSourceView($Reader,$other,$tab.Document)
+                        $other.LanguageId=[PowerPadModel]::ReadText($Reader)
+                        [PowerPadModel]::ReadSourceView($Reader,$other,$tab.Document)
                         $tab.OtherView=$other
                         $tab.Document.Views.Add($other)
                     }
@@ -1271,9 +1271,9 @@ class CodepadModel {
 
 function Invoke-Model {
 [CmdletBinding()]
-param([CodepadSettings]$Settings=$null)
+param([PowerPadSettings]$Settings=$null)
 if($MyInvocation.InvocationName -eq '.'){throw 'Invoke Model.ps1 with &.'}
-[CodepadModel]::new($Settings)
+[PowerPadModel]::new($Settings)
 }
 
 # Folded from tests\Model.Verify.ps1
@@ -1287,7 +1287,7 @@ $state=$model.State()
 function Assert([bool]$Value,[string]$Message){if(-not $Value){throw $Message}}
 $first=$model.NewTab('first.txt','first buffer',$null,$false)
 $second=$model.NewTab('second.txt','second buffer',$null,$false)
-$testDirectory=Join-Path ([IO.Path]::GetTempPath()) ('notepad-model-'+[Guid]::NewGuid().ToString('N'))
+$testDirectory=Join-Path ([IO.Path]::GetTempPath()) ('powerpad-model-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $testDirectory|Out-Null
 try{
     $defaults=Invoke-Model
@@ -1295,23 +1295,23 @@ try{
     $captionTab=$captionModel.NewTab('Untitled','**_~~Hello~~_**',$null,$true)
     Assert ($captionTab.Caption() -ceq 'Hello' -and $captionTab.Content() -ceq '**_~~Hello~~_**') 'Markdown caption leaked serialization delimiters or changed the source.'
     $malformed='**unclosed'+[char]10+'plain ~~tail'
-    $malformedBlock=[CodepadInlineLine]::MapBlock($malformed)
+    $malformedBlock=[PowerPadInlineLine]::MapBlock($malformed)
     Assert ($malformedBlock.Text -ceq $malformed) 'Unmatched Markdown delimiters were hidden.'
     $mixedText='abc'+[char]10+'def'
     $mixedFlags=[int[]]@(1,3,7,0,4,6,2)
-    $serialized=[CodepadInlineLine]::SerializeBlock($mixedText,$mixedFlags)
-    Assert ([CodepadInlineLine]::MapBlock($serialized).Matches($mixedText,$mixedFlags)) 'Overlapping inline styles did not round-trip across lines.'
-    $escapedRow=[CodepadTableRow]::Parse('| a\|b |  |')
+    $serialized=[PowerPadInlineLine]::SerializeBlock($mixedText,$mixedFlags)
+    Assert ([PowerPadInlineLine]::MapBlock($serialized).Matches($mixedText,$mixedFlags)) 'Overlapping inline styles did not round-trip across lines.'
+    $escapedRow=[PowerPadTableRow]::Parse('| a\|b |  |')
     $escapedCell=$escapedRow.Cell(0)
     Assert ($escapedRow.Pipes.Length -eq 3 -and $escapedCell.Text -ceq ' a|b ' -and $escapedRow.Cell(1).Text -ceq '  ') 'Escaped pipes or empty cells changed the table shape.'
     Assert ($escapedCell.SourceAtVisible[2] -eq 2 -and $escapedCell.VisibleAtSource[3] -eq 2 -and $escapedCell.VisibleAtSource[4] -eq 3) 'An escaped pipe does not have a stable source/visible caret mapping.'
-    $alignment=[CodepadTableView]::Resolve([string[]]@('| header | longer |','| :---: | ---: |','| a | b |'),0)
-    $alignedRow=[CodepadTableRow]::Parse('| a | b |')
+    $alignment=[PowerPadTableView]::Resolve([string[]]@('| header | longer |','| :---: | ---: |','| a | b |'),0)
+    $alignedRow=[PowerPadTableRow]::Parse('| a | b |')
     $alignedText=$alignedRow.Project($alignment.Widths,$alignment.Alignment,$false).Text
     Assert ($alignment.Alignment[0] -eq 1 -and $alignment.Alignment[1] -eq 2 -and $alignedText -match '^│ +a +│ +b │$') 'Table alignment markers did not position cells.'
-    Assert ($null -eq [CodepadTableView]::Resolve([string[]]@('| a | b |','| --- | --- |','| uneven |'),0)) 'An uneven table was partially projected.'
+    Assert ($null -eq [PowerPadTableView]::Resolve([string[]]@('| a | b |','| --- | --- |','| uneven |'),0)) 'An uneven table was partially projected.'
     $oversize=[string[]](@('| head |','| --- |')+@('| cell |')*127)
-    Assert ($null -eq [CodepadTableView]::Resolve($oversize,0)) 'An oversized table was partially projected.'
+    Assert ($null -eq [PowerPadTableView]::Resolve($oversize,0)) 'An oversized table was partially projected.'
     $newDocument=$defaults.NewTab()
     Assert ($newDocument.Document.LineEnding -eq 'Windows (CRLF)') 'New document did not default to Windows CRLF.'
     $defaults.Insert("first`nsecond",$false)
@@ -1346,15 +1346,15 @@ try{
     Assert ($second.Content() -ceq 'one ONE one') 'Replace All did not undo as a single edit.'
     $model.Undo($true)
     Assert ($second.Content() -ceq '$literal ONE $literal') 'Replace All redo did not restore all replacements.'
-    $crossing=[CodepadDocument]::new(('x'*16382)+'aBde ABcDE')
+    $crossing=[PowerPadDocument]::new(('x'*16382)+'aBde ABcDE')
     $crossing.Insert(16384,'c')
     $found=$crossing.FindLiteral('abcde',[StringComparison]::OrdinalIgnoreCase)
     Assert ($found.Length -eq 2 -and $found[0].Start -eq 16382 -and $found[0].End -eq 16387 -and $found[1].Start -eq 16388) 'Find missed a window or piece boundary.'
-    $repeated=[CodepadDocument]::new('a'*16388)
+    $repeated=[PowerPadDocument]::new('a'*16388)
     $pairs=$repeated.FindLiteral('aa',[StringComparison]::Ordinal)
     Assert ($pairs.Length -eq 8194 -and $pairs[-1].Start -eq 16386) 'Find overlapped or dropped adjacent matches at a window boundary.'
     $longQuery='y'*20000
-    $longDocument=[CodepadDocument]::new(('x'*16383)+$longQuery)
+    $longDocument=[PowerPadDocument]::new(('x'*16383)+$longQuery)
     $longMatch=$longDocument.FindLiteral($longQuery,[StringComparison]::Ordinal)
     Assert ($longMatch.Length -eq 1 -and $longMatch[0].Start -eq 16383) 'Find missed a query larger than the search window step.'
     $matchModel=Invoke-Model
@@ -1456,7 +1456,7 @@ try{
     $origin.View.Find.Query='abc'
     $clone=$workspace.DuplicateTab($origin.Id)
     Assert ($clone.Id -ne $origin.Id -and [object]::ReferenceEquals($origin.Document,$clone.Document) -and ![object]::ReferenceEquals($origin.View,$clone.View)) 'Duplicate must share only the document.'
-    $findModel=[CodepadModel]::new([CodepadSettings]::new())
+    $findModel=[PowerPadModel]::new([PowerPadSettings]::new())
     $findTab=$findModel.NewTab('retained','needle')
     $findTab.View.Find.Query='needle'
     $findTab.View.Find.Stale=$true
@@ -1489,15 +1489,15 @@ try{
     Assert ([object]::ReferenceEquals($a.Document,$b.Document) -and $a.View.Zoom -eq 170 -and $b.View.Zoom -eq 110 -and $b.Content() -ceq 'XYZcdef') 'Session reopened shared views as independent writers.'
     $writer.Dispose()
     $workspace.ApplyProfile($origin.Id,'code-dark')
-    Assert ($origin.Scheme.Name -eq 'Codepad Dark' -and $origin.Scheme.Ansi.Length -eq 16 -and $null -eq $clone.Scheme) 'Scheme leaked across tabs or lost an ANSI color.'
+    Assert ($origin.Scheme.Name -eq 'PowerPad Dark' -and $origin.Scheme.Ansi.Length -eq 16 -and $null -eq $clone.Scheme) 'Scheme leaked across tabs or lost an ANSI color.'
     $workspace.ApplyProfile($clone.Id,'code-light')
     Assert ($clone.Scheme.Background -ne $origin.Scheme.Background) 'Two tabs did not retain independent color schemes.'
     $workspace.ApplyProfile($clone.Id,'plain-text')
-    $foldModel=[CodepadModel]::new([CodepadSettings]::new())
+    $foldModel=[PowerPadModel]::new([PowerPadSettings]::new())
     $foldText="if (ready) {`n    act();`n}`nnext();"
     $foldTab=$foldModel.NewTab('fold.c',$foldText)
     $foldTab.ToggleSplit()
-    $firstFold=[CodepadFold]::new()
+    $firstFold=[PowerPadFold]::new()
     $firstFold.Start=0
     $firstFold.End=2
     $foldTab.View.Folds.Add($firstFold)
@@ -1513,31 +1513,31 @@ try{
     $foldWriter.Flush()
     $binary.Position=0
     $foldReader=[IO.BinaryReader]::new($binary)
-    $foldRestore=[CodepadModel]::new([CodepadSettings]::new())
+    $foldRestore=[PowerPadModel]::new([PowerPadSettings]::new())
     $foldRestore.ReadSession($foldReader)
     $restoredFoldTab=$foldRestore.Active()
     Assert ($restoredFoldTab.Content() -ceq $foldText -and $restoredFoldTab.View.ScrollY -eq 1 -and $restoredFoldTab.View.SourceLine(1) -eq 3 -and $restoredFoldTab.OtherView.Folds.Count -eq 0 -and $restoredFoldTab.OtherView.Minimap) 'Folded split did not round-trip independently.'
     $foldReader.Dispose()
     $foldWriter.Dispose()
-    $schemeModel=[CodepadModel]::new([CodepadSettings]::new())
+    $schemeModel=[PowerPadModel]::new([PowerPadSettings]::new())
     $styledTab=$schemeModel.NewTab('scheme','text')
     $schemeModel.ApplyProfile($styledTab.Id,'code-dark')
     $styledCopy=$schemeModel.DuplicateTab($styledTab.Id)
     Assert ($styledCopy.ProfileId -eq $styledTab.ProfileId -and $styledCopy.Scheme.Name -eq $styledTab.Scheme.Name) 'Duplicate tab lost its inherited color scheme.'
-    $document=[CodepadDocument]::new("/* open`nresume`n*/")
-    $cache=[CodepadLexicalCache]::new()
-    $c=[CodepadLexerProvider]::ForExtension('.c')
+    $document=[PowerPadDocument]::new("/* open`nresume`n*/")
+    $cache=[PowerPadLexicalCache]::new()
+    $c=[PowerPadLexerProvider]::ForExtension('.c')
     $structureText='if (ready) { puts("}"); /* [ */ }'
-    $structureSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+    $structureSpans=[Collections.Generic.List[PowerPadSourceSpan]]::new()
     $null=$c.Scan($structureText,0,$structureSpans)
-    $structureTokens=[CodepadStructuralToken]::FromLine($structureText,$structureSpans)
+    $structureTokens=[PowerPadStructuralToken]::FromLine($structureText,$structureSpans)
     Assert ($structureTokens.Length -eq 6 -and $structureTokens[2].Delimiter -eq '{' -and $structureTokens[5].Offset -eq $structureText.Length-1) 'Structural tokens included string or comment delimiters.'
     $escaped='( `{ )'
     $structureSpans.Clear()
-    $null=[CodepadPowerShellLexer]::Scan($escaped,0,$structureSpans)
-    $structureTokens=[CodepadStructuralToken]::FromLine($escaped,$structureSpans)
+    $null=[PowerPadPowerShellLexer]::Scan($escaped,0,$structureSpans)
+    $structureTokens=[PowerPadStructuralToken]::FromLine($escaped,$structureSpans)
     Assert ($structureTokens.Length -eq 2 -and $structureTokens[1].Offset -eq 5) 'An escaped PowerShell brace became structural.'
-    $syntax=[CodepadSyntaxCache]::new()
+    $syntax=[PowerPadSyntaxCache]::new()
     $oldest=$syntax.Get($c,'if (first)',0,'c')
     $retained=$syntax.Structure($c,$structureText,0,'c')
     for($index=0;$index -lt 255;$index++){
@@ -1548,20 +1548,20 @@ try{
     Assert ($syntax.Structure($c,$structureText,1,'c').Tokens.Length -eq 1) 'Syntax cache mixed incoming lexical states.'
     Assert ($cache.Entry($document,$c,0,2) -eq 1) 'Lexical cache did not propagate incoming line state.'
     $revision=$document.Revision
-    $replacement=[CodepadLexerProvider]::new([CodepadLexerKind]::C,1,2)
+    $replacement=[PowerPadLexerProvider]::new([PowerPadLexerKind]::C,1,2)
     Assert ($cache.Entry($document,$replacement,0,2) -eq 1 -and $cache.ProviderRevision -eq 2 -and $document.Revision -eq $revision) 'Provider replacement did not invalidate lexical state independently of content.'
-    $grammar=[CodepadLexerProvider]::new([CodepadLexerKind]::C,2,2)
+    $grammar=[PowerPadLexerProvider]::new([PowerPadLexerKind]::C,2,2)
     Assert ($cache.Entry($document,$grammar,1,0) -eq 1 -and $cache.GrammarRevision -eq 2) 'A new grammar or initial state did not invalidate the cache.'
     Assert ($cache.Entry($document,$grammar,0,0) -eq 0) 'A different initial state reused a stale cache entry.'
     $document.Replace(0,2,'//')
     Assert ($cache.Entry($document,$grammar,0,2) -eq 0 -and $document.Revision -ne $revision) 'A content edit did not invalidate downstream lexical state.'
-    $converging=[CodepadDocument]::new("top`nplain`nsuffix`nlast")
-    $converging.LexicalCache=[CodepadLexicalCache]::new()
+    $converging=[PowerPadDocument]::new("top`nplain`nsuffix`nlast")
+    $converging.LexicalCache=[PowerPadLexicalCache]::new()
     $null=$converging.LexicalCache.Entry($converging,$c,0,3)
     $converging.Replace(4,1,'P')
     $null=$converging.LexicalCache.Entry($converging,$c,0,3)
     Assert ($converging.LexicalCache.CachedThrough() -eq 3 -and $null -eq $converging.LexicalCache.Suffix) 'Lexical suffix failed to converge after a local edit.'
-    $bufferIndex=[CodepadDocument]::new(('abc'+[char]10)*18000+'last')
+    $bufferIndex=[PowerPadDocument]::new(('abc'+[char]10)*18000+'last')
     $bufferIndex.Replace(65532,8,('before'+[char]10+'after'+[char]10))
     $bufferIndex.Replace(1,0,'Z')
     $baselineStarts=$bufferIndex.LineStarts()
@@ -1569,17 +1569,17 @@ try{
         $lineStart=$bufferIndex.LineStart($line)
         Assert ($baselineStarts[$line] -eq $lineStart -and $bufferIndex.LineOf($lineStart) -eq $line) 'Retained buffer offsets disagree with a flat index near a piece boundary.'
     }
-    $multiple=[CodepadDocument]::new("/* open`nbody`nend */`nplain`nlast")
-    $multiple.LexicalCache=[CodepadLexicalCache]::new()
+    $multiple=[PowerPadDocument]::new("/* open`nbody`nend */`nplain`nlast")
+    $multiple.LexicalCache=[PowerPadLexicalCache]::new()
     $null=$multiple.LexicalCache.Entry($multiple,$c,0,4)
     $multiple.Replace(0,2,'//')
     $null=$multiple.LexicalCache.Entry($multiple,$c,0,2)
     $multiple.Replace(8,1,'B')
-    $freshCache=[CodepadLexicalCache]::new()
+    $freshCache=[PowerPadLexicalCache]::new()
     for($line=0;$line -lt $multiple.LineCount();$line++){
         Assert ($multiple.LexicalCache.Entry($multiple,$c,0,$line) -eq $freshCache.Entry($multiple,$c,0,$line)) 'Overlapping edits disagreed with a full lexical rescan.'
     }
-    $splitModel=[CodepadModel]::new([CodepadSettings]::new())
+    $splitModel=[PowerPadModel]::new([PowerPadSettings]::new())
     $split=$splitModel.NewTab('split','abcdef')
     $split.ToggleSplit()
     Assert ($split.Document.Views.Count -eq 2 -and $splitModel.IsLastView($split.Id)) 'A split hid the last-tab dirty-document safeguard.'
@@ -1596,34 +1596,34 @@ try{
     $splitModel.CloseTab($splitCopy.Id)
     $split.ToggleSplit()
     Assert ($splitModel.IsLastView($split.Id) -and $split.Document.Views.Count -eq 1) 'Closing a split or duplicate left a stale document view.'
-    $incremental=[CodepadDocument]::new("header`n/* start`nbody`n*/`nend")
-    $incremental.LexicalCache=[CodepadLexicalCache]::new()
+    $incremental=[PowerPadDocument]::new("header`n/* start`nbody`n*/`nend")
+    $incremental.LexicalCache=[PowerPadLexicalCache]::new()
     $null=$incremental.LexicalCache.Entry($incremental,$c,0,4)
     $incremental.Replace(16,0,"inserted`n")
     Assert ($incremental.LexicalCache.Entries.Count -eq 3) 'An edit discarded unchanged lexical prefix states.'
-    $full=[CodepadLexicalCache]::new()
+    $full=[PowerPadLexicalCache]::new()
     for($line=0;$line -lt $incremental.LineCount();$line++){
         Assert ($incremental.LexicalCache.Entry($incremental,$c,0,$line) -eq $full.Entry($incremental,$c,0,$line)) 'Incremental entry state differs from a full rescan.'
     }
     $catalogIds=[Collections.Generic.HashSet[string]]::new()
-    foreach($language in [CodepadLexerProvider]::Languages()){
+    foreach($language in [PowerPadLexerProvider]::Languages()){
         Assert ($catalogIds.Add($language.Id)) 'Duplicate language identity.'
-        $spans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+        $spans=[Collections.Generic.List[PowerPadSourceSpan]]::new()
         $null=$language.Provider.Scan($language.Preview,0,$spans)
         Assert ($spans.Count -gt 0) ('Uncolored preview for '+$language.Id)
         foreach($extension in $language.Extensions){
-            Assert ([object]::ReferenceEquals($language.Provider,[CodepadLexerProvider]::ForExtension($extension))) ('Catalog extension mismatch: '+$extension)
+            Assert ([object]::ReferenceEquals($language.Provider,[PowerPadLexerProvider]::ForExtension($extension))) ('Catalog extension mismatch: '+$extension)
         }
     }
-    $previewSettings=[CodepadSettings]::new()
+    $previewSettings=[PowerPadSettings]::new()
     $previewSettings.Set('syntaxPreview','.ps1')
     Assert ($previewSettings.syntaxPreview -eq 'powershell') 'Legacy preview language did not migrate.'
     $previewSettings.Set('syntaxPreview','kotlin')
     Assert ($previewSettings.syntaxPreview -eq 'kotlin') 'Catalog language did not become available for preview.'
-    $json=[CodepadLexerProvider]::ForExtension('.json')
-    $jsonSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+    $json=[PowerPadLexerProvider]::ForExtension('.json')
+    $jsonSpans=[Collections.Generic.List[PowerPadSourceSpan]]::new()
     $jsonEnd=$json.Scan('{"a":-1.2e-3,"b":true,"c":null}',0,$jsonSpans)
-    Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 8 -and $jsonSpans[2].Length -eq 7 -and $jsonSpans[4].Kind -eq [CodepadTokenKind]::Keyword) 'JSON did not classify strings, signed numbers and literals.'
+    Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 8 -and $jsonSpans[2].Length -eq 7 -and $jsonSpans[4].Kind -eq [PowerPadTokenKind]::Keyword) 'JSON did not classify strings, signed numbers and literals.'
     $jsonSpans.Clear()
     $jsonEnd=$json.Scan('// /* #define',0,$jsonSpans)
     Assert ($jsonEnd -eq 0 -and $jsonSpans.Count -eq 0) 'JSON inherited C comment or directive rules.'
@@ -1797,7 +1797,7 @@ $Native
 }
 
 # Folded from src\Window.Windows.ps1
-class CodepadWindowEvent {
+class PowerPadWindowEvent {
     [bool]$TouchMouse
     [long]$InputTick
     [int]$GestureX
@@ -1814,14 +1814,14 @@ class CodepadWindowEvent {
     [bool]$RightAlt
 }
 
-class CodepadTabDrop {
+class PowerPadTabDrop {
     [IntPtr]$Handle
     [double]$TabX
     [int]$ScreenX
     [int]$ScreenY
 }
 
-class CodepadWindowInfo {
+class PowerPadWindowInfo {
     [IntPtr]$Hwnd
     [int]$Width
     [int]$Height
@@ -1831,7 +1831,7 @@ class CodepadWindowInfo {
     [bool]$Minimized
 }
 
-class CodepadAppearance {
+class PowerPadAppearance {
     [string]$Material
     [int]$Requested
     [int]$Observed
@@ -1840,7 +1840,7 @@ class CodepadAppearance {
     [int]$BorderColor
 }
 
-class CodepadEntrance {
+class PowerPadEntrance {
     [int]$FromX
     [int]$ToX
     [int]$Y
@@ -1848,7 +1848,7 @@ class CodepadEntrance {
     [double[]]$Curve
 }
 
-class CodepadEntranceSample {
+class PowerPadEntranceSample {
     [double]$Progress
     [int]$X
     [int]$Alpha
@@ -1856,14 +1856,14 @@ class CodepadEntranceSample {
     [double]$TimeProgress
 }
 
-class CodepadEntranceRestore {
+class PowerPadEntranceRestore {
     [long]$OriginalStyle
     [long]$ObservedStyle
 }
 
 # Where the window was left: its restored rectangle in workspace coordinates (physical pixels, at the DPI of the
 # monitor it was on) and whether it was maximized. Kept in window.bin beside the session.
-class CodepadPlacement {
+class PowerPadPlacement {
     [int]$Left
     [int]$Top
     [int]$Right
@@ -1877,9 +1877,9 @@ class CodepadPlacement {
     }
 
     # A placement Write wrote; one with no area is invalid.
-    static [CodepadPlacement] Read([IO.BinaryReader]$Reader) {
+    static [PowerPadPlacement] Read([IO.BinaryReader]$Reader) {
         if ($Reader.ReadInt32() -ne 1) { throw 'Invalid window placement' }
-        $placement = [CodepadPlacement]::new()
+        $placement = [PowerPadPlacement]::new()
         $placement.Left = $Reader.ReadInt32(); $placement.Top = $Reader.ReadInt32(); $placement.Right = $Reader.ReadInt32(); $placement.Bottom = $Reader.ReadInt32()
         $placement.Maximized = $Reader.ReadBoolean()
         if ($placement.Right -le $placement.Left -or $placement.Bottom -le $placement.Top) { throw 'Invalid window placement' }
@@ -1887,14 +1887,14 @@ class CodepadPlacement {
     }
 }
 
-# A top-level window with Codepad's own caption: its window procedure, its message queue as events, its backdrop and
+# A top-level window with PowerPad's own caption: its window procedure, its message queue as events, its backdrop and
 # its entrance. Win32 BOOL results are [int].
-class CodepadWindow {
+class PowerPadWindow {
     # The window lives on a thread of its own: that thread creates it, pumps its messages and runs the window
     # procedure, and is the one held inside Windows' own loop while the user drags an edge or the caption. The app's
     # thread keeps handling events and painting from the queue meanwhile, so resizing repaints live.
     hidden [Runtime.InteropServices.GCHandle]$callbackOwner
-    hidden [Collections.Concurrent.ConcurrentQueue[CodepadWindowEvent]]$events = [Collections.Concurrent.ConcurrentQueue[CodepadWindowEvent]]::new()
+    hidden [Collections.Concurrent.ConcurrentQueue[PowerPadWindowEvent]]$events = [Collections.Concurrent.ConcurrentQueue[PowerPadWindowEvent]]::new()
     hidden [Threading.AutoResetEvent]$eventReady=[Threading.AutoResetEvent]::new($false)
     hidden [Exception]$callbackError
     # Set by the window thread once the window exists (or creating it failed), and when the thread ends.
@@ -1917,7 +1917,7 @@ class CodepadWindow {
     static [double] CaptionButtonWidth() { return 46 }
     static [double] CaptionButtonHeight() { return 40 }
     static [double] CaptionButtonLeft([double]$ClientWidth, [int]$FromRight) {
-        return $ClientWidth - $FromRight * [CodepadWindow]::CaptionButtonWidth()
+        return $ClientWidth - $FromRight * [PowerPadWindow]::CaptionButtonWidth()
     }
 
     hidden [int]$requestedWidth
@@ -2089,7 +2089,7 @@ class CodepadWindow {
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 0, 0)
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 4, 4)
             # HKEY_CURRENT_USER is 0x80000001 sign-extended; RRF_RT_REG_DWORD is 0x10.
-            $status = [CodepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x10, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 4))
+            $status = [PowerPadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x10, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 4))
             return $status -eq 0 -and [Runtime.InteropServices.Marshal]::ReadInt32($data, 0) -eq 1
         }
         finally {
@@ -2110,7 +2110,7 @@ class CodepadWindow {
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 0, 100)
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 4, 4)
             # HKEY_CURRENT_USER is 0x80000001 sign-extended; RRF_RT_REG_DWORD is 0x10.
-            $status = [CodepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x10, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 4))
+            $status = [PowerPadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x10, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 4))
             if ($status -ne 0) { return 1.0 }
             return [Math]::Clamp([Runtime.InteropServices.Marshal]::ReadInt32($data, 0), 100, 225) / 100.0
         }
@@ -2131,7 +2131,7 @@ class CodepadWindow {
         try {
             [Runtime.InteropServices.Marshal]::WriteInt32($data, 36, 32)
             # RRF_RT_REG_BINARY is 0x08.
-            $status = [CodepadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x08, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 36))
+            $status = [PowerPadWindow]::RegGetValueW([IntPtr][long]-2147483647, $subKey, $name, [uint]0x08, [IntPtr]::Zero, $data, [IntPtr]::Add($data, 36))
             if ($status -ne 0 -or [Runtime.InteropServices.Marshal]::ReadInt32($data, 36) -lt 28) { return [FluentColor[]]@() }
             $shades = [FluentColor[]]::new(7)
             for ($i = 0; $i -lt 7; $i++) { $shades[$i] = [FluentColor]::new([Runtime.InteropServices.Marshal]::ReadByte($data, 4 * $i), [Runtime.InteropServices.Marshal]::ReadByte($data, 4 * $i + 1), [Runtime.InteropServices.Marshal]::ReadByte($data, 4 * $i + 2)) }
@@ -2153,9 +2153,9 @@ class CodepadWindow {
         try {
             for ($i = 0; $i -lt 104; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($startup, $i, 0) }
             [Runtime.InteropServices.Marshal]::WriteInt32($startup, 0, 104)
-            if ([CodepadWindow]::CreateProcessW([IntPtr]::Zero, $line, [IntPtr]::Zero, [IntPtr]::Zero, 0, [uint]0, [IntPtr]::Zero, [IntPtr]::Zero, $startup, $process) -eq 0) { throw ('Could not start ' + $CommandLine) }
-            $null = [CodepadWindow]::CloseHandle([Runtime.InteropServices.Marshal]::ReadIntPtr($process, 0))
-            $null = [CodepadWindow]::CloseHandle([Runtime.InteropServices.Marshal]::ReadIntPtr($process, 8))
+            if ([PowerPadWindow]::CreateProcessW([IntPtr]::Zero, $line, [IntPtr]::Zero, [IntPtr]::Zero, 0, [uint]0, [IntPtr]::Zero, [IntPtr]::Zero, $startup, $process) -eq 0) { throw ('Could not start ' + $CommandLine) }
+            $null = [PowerPadWindow]::CloseHandle([Runtime.InteropServices.Marshal]::ReadIntPtr($process, 0))
+            $null = [PowerPadWindow]::CloseHandle([Runtime.InteropServices.Marshal]::ReadIntPtr($process, 8))
         }
         finally {
             [Runtime.InteropServices.Marshal]::FreeHGlobal($line)
@@ -2165,14 +2165,14 @@ class CodepadWindow {
     }
 
     # A new activity of this program: the compiled program again, or, run as a script, pwsh running this script.
-    static [void] StartActivity() { [CodepadWindow]::StartActivity('') }
+    static [void] StartActivity() { [PowerPadWindow]::StartActivity('') }
     static [void] StartActivity([string]$Arguments) {
         $program = [Environment]::ProcessPath
         $line = '"' + $program + '"'
         $hostName = [IO.Path]::GetFileNameWithoutExtension($program)
-        if ($hostName -eq 'pwsh') { $line += ' -NoProfile -STA -WindowStyle Hidden -File "' + $PSScriptRoot + '\Start Codepad from Source.ps1"' }
+        if ($hostName -eq 'pwsh') { $line += ' -NoProfile -STA -WindowStyle Hidden -File "' + $PSScriptRoot + '\Start PowerPad from Source.ps1"' }
         elseif ($hostName -eq 'dotnet') { $line += ' "' + [Reflection.Assembly]::GetEntryAssembly().Location + '"' }
-        [CodepadWindow]::StartProgram($line + ' -SeparateWindow' + $Arguments)
+        [PowerPadWindow]::StartProgram($line + ' -SeparateWindow' + $Arguments)
     }
 
     # An address opened by the system's own handler for it, as the shell's "open" does (the browser, for https).
@@ -2181,7 +2181,7 @@ class CodepadWindow {
         $file = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Address)
         try {
             # SW_SHOWNORMAL is 1; a result of 32 or less is an error.
-            if ([CodepadWindow]::ShellExecuteW([IntPtr]::Zero, $operation, $file, [IntPtr]::Zero, [IntPtr]::Zero, 1).ToInt64() -le 32) { throw ('Could not open ' + $Address) }
+            if ([PowerPadWindow]::ShellExecuteW([IntPtr]::Zero, $operation, $file, [IntPtr]::Zero, [IntPtr]::Zero, 1).ToInt64() -le 32) { throw ('Could not open ' + $Address) }
         }
         finally {
             [Runtime.InteropServices.Marshal]::FreeHGlobal($file)
@@ -2195,18 +2195,18 @@ class CodepadWindow {
         # recover it from this HWND's GWLP_USERDATA.
         if ($Message -eq 0x0081) {
             $ownerAddress = [Runtime.InteropServices.Marshal]::ReadIntPtr($LParam)
-            $null = [CodepadWindow]::SetWindowLongPtrW($Handle, -21, $ownerAddress)
+            $null = [PowerPadWindow]::SetWindowLongPtrW($Handle, -21, $ownerAddress)
         } else {
-            $ownerAddress = [CodepadWindow]::GetWindowLongPtrW($Handle, -21)
+            $ownerAddress = [PowerPadWindow]::GetWindowLongPtrW($Handle, -21)
         }
         if ($ownerAddress -eq [IntPtr]::Zero) {
-            return [CodepadWindow]::DefWindowProcW($Handle, $Message, $WParam, $LParam)
+            return [PowerPadWindow]::DefWindowProcW($Handle, $Message, $WParam, $LParam)
         }
         $ownerHandle = [Runtime.InteropServices.GCHandle]::FromIntPtr($ownerAddress)
-        $owner = [CodepadWindow]$ownerHandle.Target
+        $owner = [PowerPadWindow]$ownerHandle.Target
         $result = $owner.Procedure($Handle, $Message, $WParam, $LParam)
         if ($Message -eq 0x0082) {
-            $null = [CodepadWindow]::SetWindowLongPtrW($Handle, -21, [IntPtr]::Zero)
+            $null = [PowerPadWindow]::SetWindowLongPtrW($Handle, -21, [IntPtr]::Zero)
         }
         return $result
     }
@@ -2215,7 +2215,7 @@ class CodepadWindow {
     [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [System.Runtime.CompilerServices.CallConvStdcall])]
     static [uint] WindowThread([IntPtr]$ThreadArgument) {
         $ownerHandle = [Runtime.InteropServices.GCHandle]::FromIntPtr($ThreadArgument)
-        $owner = [CodepadWindow]$ownerHandle.Target
+        $owner = [PowerPadWindow]$ownerHandle.Target
         return $owner.Pump()
     }
 
@@ -2224,7 +2224,7 @@ class CodepadWindow {
     hidden [bool] $sourceMode
 
     hidden [void] CreateNativeWindow() {
-        $proc = [CodepadWindow].GetMethod('WndProc').MethodHandle.GetFunctionPointer()
+        $proc = [PowerPadWindow].GetMethod('WndProc').MethodHandle.GetFunctionPointer()
         $titlePtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($this.requestedTitle)
         $class = [Runtime.InteropServices.Marshal]::AllocHGlobal(80)
         try {
@@ -2235,22 +2235,22 @@ class CodepadWindow {
             [Runtime.InteropServices.Marshal]::WriteIntPtr($class, 24, $this.hmodule)
             [Runtime.InteropServices.Marshal]::WriteIntPtr($class, 40, $this.arrow)
             [Runtime.InteropServices.Marshal]::WriteIntPtr($class, 64, $this.classPtr)
-            if ([CodepadWindow]::RegisterClassExW($class) -eq 0) { throw 'RegisterClassExW failed' }
+            if ([PowerPadWindow]::RegisterClassExW($class) -eq 0) { throw 'RegisterClassExW failed' }
             # Keep resizing and the maximize hit target without enabling DWM's duplicate system buttons.
-            $this.hwnd = [CodepadWindow]::CreateWindowExW([uint]0x40000, $this.classPtr, $titlePtr, [uint]0x00050000L, 100, 80, [Math]::Max(768, $this.requestedWidth), [Math]::Max(478, $this.requestedHeight), [IntPtr]::Zero, [IntPtr]::Zero, $this.hmodule, [Runtime.InteropServices.GCHandle]::ToIntPtr($this.callbackOwner))
+            $this.hwnd = [PowerPadWindow]::CreateWindowExW([uint]0x40000, $this.classPtr, $titlePtr, [uint]0x00050000L, 100, 80, [Math]::Max(768, $this.requestedWidth), [Math]::Max(478, $this.requestedHeight), [IntPtr]::Zero, [IntPtr]::Zero, $this.hmodule, [Runtime.InteropServices.GCHandle]::ToIntPtr($this.callbackOwner))
         }
         finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($class); [Runtime.InteropServices.Marshal]::FreeHGlobal($titlePtr) }
         if ($this.hwnd -eq [IntPtr]::Zero) { throw 'CreateWindowExW failed' }
-        [CodepadWindow]::DragAcceptFiles($this.hwnd,1)
+        [PowerPadWindow]::DragAcceptFiles($this.hwnd,1)
     }
 
     hidden [uint] Pump() {
         try {
-            $null = [CodepadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
+            $null = [PowerPadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
             $this.CreateNativeWindow()
             $this.ready.Set()
-            while ([CodepadWindow]::GetMessageW($this.pumpMessage, [IntPtr]::Zero, [uint]0, [uint]0) -gt 0) {
-                $null = [CodepadWindow]::TranslateMessage($this.pumpMessage); $null = [CodepadWindow]::DispatchMessageW($this.pumpMessage)
+            while ([PowerPadWindow]::GetMessageW($this.pumpMessage, [IntPtr]::Zero, [uint]0, [uint]0) -gt 0) {
+                $null = [PowerPadWindow]::TranslateMessage($this.pumpMessage); $null = [PowerPadWindow]::DispatchMessageW($this.pumpMessage)
             }
         }
         catch { $this.callbackError = $_.Exception; $this.alive = $false }
@@ -2259,7 +2259,7 @@ class CodepadWindow {
     }
 
     hidden [void] Enqueue([string]$Kind) {
-        $event = [CodepadWindowEvent]::new()
+        $event = [PowerPadWindowEvent]::new()
         $event.Kind = $Kind
         $this.QueueEvent($event)
     }
@@ -2268,10 +2268,10 @@ class CodepadWindow {
         try {
             # Requests the app thread posts, done here because they must run on the window's own thread: WM_APP + 1
             # sets (wParam 1) or releases mouse capture; WM_APP + 2 destroys the window and ends the pump.
-            if ($Message -eq 0x8001) { if ($WParam.ToInt64() -ne 0) { $null = [CodepadWindow]::SetCapture($Handle) } else { $null = [CodepadWindow]::ReleaseCapture() }; return [IntPtr]::Zero }
-            if ($Message -eq 0x8002) { $null = [CodepadWindow]::DestroyWindow($Handle); [CodepadWindow]::PostQuitMessage(0); return [IntPtr]::Zero }
+            if ($Message -eq 0x8001) { if ($WParam.ToInt64() -ne 0) { $null = [PowerPadWindow]::SetCapture($Handle) } else { $null = [PowerPadWindow]::ReleaseCapture() }; return [IntPtr]::Zero }
+            if ($Message -eq 0x8002) { $null = [PowerPadWindow]::DestroyWindow($Handle); [PowerPadWindow]::PostQuitMessage(0); return [IntPtr]::Zero }
             if ($Message -eq 0x8045) {
-                $event = [CodepadWindowEvent]::new()
+                $event = [PowerPadWindowEvent]::new()
                 $event.Kind = 'tabTransfer'
                 $event.W = $WParam.ToInt64(); $event.L = $LParam.ToInt64()
                 $this.QueueEvent($event)
@@ -2280,30 +2280,30 @@ class CodepadWindow {
             if($Message -eq 0x0233){
                 try{
                     $files=[Collections.Generic.List[string]]::new()
-                    $count=[CodepadWindow]::DragQueryFileW($WParam,[uint]::MaxValue,[IntPtr]::Zero,0)
+                    $count=[PowerPadWindow]::DragQueryFileW($WParam,[uint]::MaxValue,[IntPtr]::Zero,0)
                     for([uint]$index=0;$index -lt $count;$index++){
-                        $length=[CodepadWindow]::DragQueryFileW($WParam,$index,[IntPtr]::Zero,0)
+                        $length=[PowerPadWindow]::DragQueryFileW($WParam,$index,[IntPtr]::Zero,0)
                         if($length -eq 0){continue}
                         $pathBuffer=[Runtime.InteropServices.Marshal]::AllocHGlobal([int](($length+1)*2))
                         try{
-                            if([CodepadWindow]::DragQueryFileW($WParam,$index,$pathBuffer,$length+1) -eq $length){
+                            if([PowerPadWindow]::DragQueryFileW($WParam,$index,$pathBuffer,$length+1) -eq $length){
                                 $files.Add([Runtime.InteropServices.Marshal]::PtrToStringUni($pathBuffer))
                             }
                         }finally{[Runtime.InteropServices.Marshal]::FreeHGlobal($pathBuffer)}
                     }
-                    $event=[CodepadWindowEvent]::new()
+                    $event=[PowerPadWindowEvent]::new()
                     $event.Kind='dropFiles';$event.Paths=$files.ToArray()
                     $this.QueueEvent($event)
-                }finally{[CodepadWindow]::DragFinish($WParam)}
+                }finally{[PowerPadWindow]::DragFinish($WParam)}
                 return [IntPtr]::Zero
             }
             if ($Message -eq 0x0083) { # WM_NCCALCSIZE
-                if ($LParam -ne [IntPtr]::Zero -and [CodepadWindow]::IsZoomed($Handle) -ne 0) {
+                if ($LParam -ne [IntPtr]::Zero -and [PowerPadWindow]::IsZoomed($Handle) -ne 0) {
                     # Both RECT and NCCALCSIZE_PARAMS start with the proposed rectangle.
-                    $monitor = [CodepadWindow]::MonitorFromRect($LParam, 2)
+                    $monitor = [PowerPadWindow]::MonitorFromRect($LParam, 2)
                     $info = $this.procedureScratch
                     [Runtime.InteropServices.Marshal]::WriteInt32($info, 0, 40)
-                    if ([CodepadWindow]::GetMonitorInfoW($monitor, $info) -ne 0) {
+                    if ([PowerPadWindow]::GetMonitorInfoW($monitor, $info) -ne 0) {
                         $left = [Math]::Max([Runtime.InteropServices.Marshal]::ReadInt32($LParam, 0), [Runtime.InteropServices.Marshal]::ReadInt32($info, 20))
                         $top = [Math]::Max([Runtime.InteropServices.Marshal]::ReadInt32($LParam, 4), [Runtime.InteropServices.Marshal]::ReadInt32($info, 24))
                         $right = [Math]::Min([Runtime.InteropServices.Marshal]::ReadInt32($LParam, 8), [Runtime.InteropServices.Marshal]::ReadInt32($info, 28))
@@ -2321,12 +2321,12 @@ class CodepadWindow {
             if ($Message -eq 0x001A) { $this.Enqueue('settingChange') } # WM_SETTINGCHANGE: text size or theme may have changed.
             if ($Message -eq 0x0014) { return [IntPtr]1 } # suppress GDI background erase.
             if ($Message -eq 0x0024) { # WM_GETMINMAXINFO: keep the native toolbar and settings usable.
-                $scale = [Math]::Max(96, [int][CodepadWindow]::GetDpiForWindow($Handle)) / 96.0
+                $scale = [Math]::Max(96, [int][PowerPadWindow]::GetDpiForWindow($Handle)) / 96.0
                 [Runtime.InteropServices.Marshal]::WriteInt32($LParam, 24, [int][Math]::Ceiling(768 * $scale))
                 [Runtime.InteropServices.Marshal]::WriteInt32($LParam, 28, [int][Math]::Ceiling(478 * $scale))
                 return [IntPtr]::Zero
             }
-            if ($Message -eq 0x000F) { $null = [CodepadWindow]::ValidateRect($Handle, [IntPtr]::Zero); $this.Enqueue('paint'); return [IntPtr]::Zero }
+            if ($Message -eq 0x000F) { $null = [PowerPadWindow]::ValidateRect($Handle, [IntPtr]::Zero); $this.Enqueue('paint'); return [IntPtr]::Zero }
             if ($Message -eq 0x0215) { $this.Enqueue('captureChanged') }
             if ($Message -eq 0x0010) { $this.Enqueue('close'); return [IntPtr]::Zero }
             if ($Message -eq 0x0002) { $this.alive = $false; return [IntPtr]::Zero }
@@ -2337,18 +2337,18 @@ class CodepadWindow {
             }
             if ($Message -eq 0x0007) { $this.focused = $true; $this.Enqueue('focus'); return [IntPtr]::Zero }
             if ($Message -eq 0x0008) { $this.focused = $false; $this.Enqueue('blur'); return [IntPtr]::Zero }
-            if ($Message -eq 0x0020 -and ($LParam.ToInt64() -band 0xffff) -eq 1) { $null = [CodepadWindow]::SetCursor($this.currentCursor); return [IntPtr]1 }
+            if ($Message -eq 0x0020 -and ($LParam.ToInt64() -band 0xffff) -eq 1) { $null = [PowerPadWindow]::SetCursor($this.currentCursor); return [IntPtr]1 }
             if ($Message -eq 0x0084) {
-                $null = [CodepadWindow]::GetWindowRect($Handle, $this.procedureScratch)
+                $null = [PowerPadWindow]::GetWindowRect($Handle, $this.procedureScratch)
                 [int] $screenX = [int]($LParam.ToInt64() -band 0xffff)
                 if ($screenX -ge 32768) { $screenX -= 65536 }
                 [int] $screenY = [int](($LParam.ToInt64() -shr 16) -band 0xffff)
                 if ($screenY -ge 32768) { $screenY -= 65536 }
                 $left = [Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch); $top = [Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch, 4)
                 $right = [Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch, 8); $bottom = [Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch, 12)
-                $scale = [double][CodepadWindow]::GetDpiForWindow($Handle) / 96.0
+                $scale = [double][PowerPadWindow]::GetDpiForWindow($Handle) / 96.0
                 $border = [Math]::Max(4.0, 6.0 * $scale)
-                $zoomed = [CodepadWindow]::IsZoomed($Handle) -ne 0
+                $zoomed = [PowerPadWindow]::IsZoomed($Handle) -ne 0
                 $l = $screenX -lt $left + $border; $r = $screenX -ge $right - $border; $t = $screenY -lt $top + $border; $b = $screenY -ge $bottom - $border
                 if (!$zoomed) {
                     if ($t -and $l) { return [IntPtr]13 }
@@ -2363,11 +2363,11 @@ class CodepadWindow {
                 [Runtime.InteropServices.Marshal]::WriteInt32($this.procedureScratch,16,$screenX)
                 [Runtime.InteropServices.Marshal]::WriteInt32($this.procedureScratch,20,$screenY)
                 $point=[IntPtr]::Add($this.procedureScratch,16)
-                if([CodepadWindow]::GetClientRect($Handle,$this.procedureScratch) -ne 0 -and [CodepadWindow]::ScreenToClient($Handle,$point) -ne 0){
+                if([PowerPadWindow]::GetClientRect($Handle,$this.procedureScratch) -ne 0 -and [PowerPadWindow]::ScreenToClient($Handle,$point) -ne 0){
                     $clientX=[Runtime.InteropServices.Marshal]::ReadInt32($point)/$scale
                     $clientY=[Runtime.InteropServices.Marshal]::ReadInt32($point,4)/$scale
                     $width=[Runtime.InteropServices.Marshal]::ReadInt32($this.procedureScratch,8)/$scale
-                    if($clientY -ge 0 -and $clientY -lt [CodepadWindow]::CaptionButtonHeight() -and $clientX -ge [CodepadWindow]::CaptionButtonLeft($width,2) -and $clientX -lt [CodepadWindow]::CaptionButtonLeft($width,1)){return [IntPtr]9}
+                    if($clientY -ge 0 -and $clientY -lt [PowerPadWindow]::CaptionButtonHeight() -and $clientX -ge [PowerPadWindow]::CaptionButtonLeft($width,2) -and $clientX -lt [PowerPadWindow]::CaptionButtonLeft($width,1)){return [IntPtr]9}
                 }
                 return [IntPtr]1
             }
@@ -2380,8 +2380,8 @@ class CodepadWindow {
                 $this.maximizePressed=$false
                 if($WParam.ToInt64() -eq 9){
                     $show=3
-                    if([CodepadWindow]::IsZoomed($Handle) -ne 0){$show=9}
-                    $null=[CodepadWindow]::ShowWindow($Handle,$show)
+                    if([PowerPadWindow]::IsZoomed($Handle) -ne 0){$show=9}
+                    $null=[PowerPadWindow]::ShowWindow($Handle,$show)
                 }
                 return [IntPtr]::Zero
             }
@@ -2393,19 +2393,19 @@ class CodepadWindow {
                 [Runtime.InteropServices.Marshal]::WriteInt32($config,12,4)
                 [Runtime.InteropServices.Marshal]::WriteInt32($config,16,19) # pan, one-finger vertical pan, inertia
                 [Runtime.InteropServices.Marshal]::WriteInt32($config,20,0)
-                $null=[CodepadWindow]::SetGestureConfig($Handle,0,2,$config,12)
+                $null=[PowerPadWindow]::SetGestureConfig($Handle,0,2,$config,12)
             }
             if($Message -ge 0x0245 -and $Message -le 0x0247){
                 $pointer=[uint]($WParam.ToInt64() -band 0xffff)
                 $info=$this.procedureScratch
-                if([CodepadWindow]::GetPointerType($pointer,$info) -ne 0 -and [Runtime.InteropServices.Marshal]::ReadInt32($info) -eq 2){
+                if([PowerPadWindow]::GetPointerType($pointer,$info) -ne 0 -and [Runtime.InteropServices.Marshal]::ReadInt32($info) -eq 2){
                     $packed=$LParam.ToInt64()
                     $sx=[int]($packed -band 0xffff);if($sx -ge 32768){$sx-=65536}
                     $sy=[int](($packed -shr 16) -band 0xffff);if($sy -ge 32768){$sy-=65536}
                     [Runtime.InteropServices.Marshal]::WriteInt32($info,0,$sx)
                     [Runtime.InteropServices.Marshal]::WriteInt32($info,4,$sy)
-                    if([CodepadWindow]::ScreenToClient($Handle,$info) -ne 0){
-                        $touch=[CodepadWindowEvent]::new()
+                    if([PowerPadWindow]::ScreenToClient($Handle,$info) -ne 0){
+                        $touch=[PowerPadWindowEvent]::new()
                         $touch.Kind='touchContact'
                         $touch.W=$pointer;$touch.Message=$Message
                         $touch.GestureX=[Runtime.InteropServices.Marshal]::ReadInt32($info)
@@ -2416,7 +2416,7 @@ class CodepadWindow {
                 }
             }
             if($Message -eq 0x024C){
-                $touch=[CodepadWindowEvent]::new()
+                $touch=[PowerPadWindowEvent]::new()
                 $touch.Kind='touchContact'
                 $touch.W=$WParam.ToInt64() -band 0xffff
                 $touch.Message=$Message
@@ -2425,15 +2425,15 @@ class CodepadWindow {
             if($Message -eq 0x0119){ # WM_GESTURE
                 $info=$this.procedureScratch
                 [Runtime.InteropServices.Marshal]::WriteInt32($info,0,56)
-                if([CodepadWindow]::GetGestureInfo($LParam,$info) -ne 0){
+                if([PowerPadWindow]::GetGestureInfo($LParam,$info) -ne 0){
                     $kind=[Runtime.InteropServices.Marshal]::ReadInt32($info,8)
                     if($kind -eq 3 -or $kind -eq 4){
                         try{
                             $point=[IntPtr]::Add($info,56)
                             [Runtime.InteropServices.Marshal]::WriteInt32($point,0,[int][Runtime.InteropServices.Marshal]::ReadInt16($info,24))
                             [Runtime.InteropServices.Marshal]::WriteInt32($point,4,[int][Runtime.InteropServices.Marshal]::ReadInt16($info,26))
-                            if([CodepadWindow]::ScreenToClient($Handle,$point) -ne 0){
-                                $event=[CodepadWindowEvent]::new()
+                            if([PowerPadWindow]::ScreenToClient($Handle,$point) -ne 0){
+                                $event=[PowerPadWindowEvent]::new()
                                 $event.Kind='gesture'
                                 $event.W=$kind
                                 $event.L=[Runtime.InteropServices.Marshal]::ReadInt32($info,4)
@@ -2442,7 +2442,7 @@ class CodepadWindow {
                                 $event.GestureDistance=[double]([Runtime.InteropServices.Marshal]::ReadInt64($info,40) -band 0xffffffffL)
                                 $this.QueueEvent($event)
                             }
-                        }finally{$null=[CodepadWindow]::CloseGestureInfoHandle($LParam)}
+                        }finally{$null=[PowerPadWindow]::CloseGestureInfoHandle($LParam)}
                         return [IntPtr]::Zero
                     }
                 }
@@ -2455,53 +2455,53 @@ class CodepadWindow {
                 if ($this.placing) { $this.Enqueue('resize'); return [IntPtr]::Zero }
                 $x =[Runtime.InteropServices.Marshal]::ReadInt32($LParam); $y = [Runtime.InteropServices.Marshal]::ReadInt32($LParam, 4)
                 $w = [Runtime.InteropServices.Marshal]::ReadInt32($LParam, 8) - $x; $h = [Runtime.InteropServices.Marshal]::ReadInt32($LParam, 12) - $y
-                $null = [CodepadWindow]::SetWindowPos($Handle, [IntPtr]::Zero, $x, $y, $w, $h, [uint]0x14)
+                $null = [PowerPadWindow]::SetWindowPos($Handle, [IntPtr]::Zero, $x, $y, $w, $h, [uint]0x14)
                 $this.Enqueue('resize'); return [IntPtr]::Zero
             }
             if ($Message -eq 0x0200 -or $Message -eq 0x0201 -or $Message -eq 0x0202 -or $Message -eq 0x0203 -or $Message -eq 0x0204 -or $Message -eq 0x0205 -or $Message -eq 0x0208 -or $Message -eq 0x020A -or $Message -eq 0x0100 -or $Message -eq 0x0102 -or $Message -eq 0x0104) {
-                $event = [CodepadWindowEvent]::new()
+                $event = [PowerPadWindowEvent]::new()
                 $event.Kind = 'input'; $event.Message = $Message; $event.W = $WParam.ToInt64(); $event.L = $LParam.ToInt64()
                 if($Message -ge 0x0200){
-                    $extra=[CodepadWindow]::GetMessageExtraInfo().ToInt64()
+                    $extra=[PowerPadWindow]::GetMessageExtraInfo().ToInt64()
                     $event.TouchMouse=($extra -band 0xFFFFFF80L) -eq 0xFF515780L
                 }
-                $event.Ctrl = ([CodepadWindow]::GetKeyState(0x11) -band 0x8000) -ne 0
-                $event.Shift = ([CodepadWindow]::GetKeyState(0x10) -band 0x8000) -ne 0
-                $event.Alt = ([CodepadWindow]::GetKeyState(0x12) -band 0x8000) -ne 0
-                $event.RightAlt = ([CodepadWindow]::GetKeyState(0xA5) -band 0x8000) -ne 0
+                $event.Ctrl = ([PowerPadWindow]::GetKeyState(0x11) -band 0x8000) -ne 0
+                $event.Shift = ([PowerPadWindow]::GetKeyState(0x10) -band 0x8000) -ne 0
+                $event.Alt = ([PowerPadWindow]::GetKeyState(0x12) -band 0x8000) -ne 0
+                $event.RightAlt = ([PowerPadWindow]::GetKeyState(0xA5) -band 0x8000) -ne 0
                 $this.QueueEvent($event)
                 return [IntPtr]::Zero
             }
         }
         catch { $this.callbackError = $_.Exception }
-        return [CodepadWindow]::DefWindowProcW($Handle, $Message, $WParam, $LParam)
+        return [PowerPadWindow]::DefWindowProcW($Handle, $Message, $WParam, $LParam)
     }
 
-    CodepadWindow([int]$Width, [int]$Height, [string]$Title) {
+    PowerPadWindow([int]$Width, [int]$Height, [string]$Title) {
 
-        $this.arrow = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32512)
-        $this.ibeam = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32513)
-        $this.hand = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32649)
-        $this.sizeWe = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32644)
+        $this.arrow = [PowerPadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32512)
+        $this.ibeam = [PowerPadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32513)
+        $this.hand = [PowerPadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32649)
+        $this.sizeWe = [PowerPadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32644)
         $this.currentCursor = $this.arrow
         $this.scratch = [Runtime.InteropServices.Marshal]::AllocHGlobal(1024)
         for ($i = 0; $i -lt 128; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
         $this.pumpMessage = [Runtime.InteropServices.Marshal]::AllocHGlobal(64)
         $this.procedureScratch = [Runtime.InteropServices.Marshal]::AllocHGlobal(64)
         # The app thread is per-monitor aware too, so window sizes and DPI read from it are physical pixels.
-        $this.previousDpi = [CodepadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
-        $appId = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([CodepadIdentity]::AppId())
-        try { $null = [CodepadWindow]::SetCurrentProcessExplicitAppUserModelID($appId) } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($appId) }
-        $this.hmodule = [CodepadWindow]::GetModuleHandleW([IntPtr]::Zero)
-        $this.classPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([CodepadIdentity]::WindowClassPrefix() + [Guid]::NewGuid().ToString('N'))
+        $this.previousDpi = [PowerPadWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
+        $appId = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([PowerPadIdentity]::AppId())
+        try { $null = [PowerPadWindow]::SetCurrentProcessExplicitAppUserModelID($appId) } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($appId) }
+        $this.hmodule = [PowerPadWindow]::GetModuleHandleW([IntPtr]::Zero)
+        $this.classPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni([PowerPadIdentity]::WindowClassPrefix() + [Guid]::NewGuid().ToString('N'))
         $this.requestedWidth = $Width; $this.requestedHeight = $Height; $this.requestedTitle = $Title
         $this.sourceMode = [IO.Path]::GetFileNameWithoutExtension([Environment]::ProcessPath) -eq 'pwsh'
         $this.callbackOwner = [Runtime.InteropServices.GCHandle]::Alloc($this)
         try {
             if ($this.sourceMode) { $this.CreateNativeWindow(); return }
-            $start = [CodepadWindow].GetMethod('WindowThread').MethodHandle.GetFunctionPointer()
+            $start = [PowerPadWindow].GetMethod('WindowThread').MethodHandle.GetFunctionPointer()
             $argument = [Runtime.InteropServices.GCHandle]::ToIntPtr($this.callbackOwner)
-            $this.windowThread = [CodepadWindow]::CreateThread([IntPtr]::Zero, [IntPtr]::Zero, $start, $argument, [uint]0, [IntPtr]::Zero)
+            $this.windowThread = [PowerPadWindow]::CreateThread([IntPtr]::Zero, [IntPtr]::Zero, $start, $argument, [uint]0, [IntPtr]::Zero)
             if ($this.windowThread -eq [IntPtr]::Zero) { throw 'CreateThread failed' }
             $this.ready.Wait()
             if ($null -ne $this.callbackError) { throw $this.callbackError }
@@ -2513,27 +2513,27 @@ class CodepadWindow {
     }
 
     [IntPtr] Handle() { return $this.hwnd }
-    [CodepadWindowInfo] Info() {
-        $null = [CodepadWindow]::GetClientRect($this.hwnd, $this.scratch)
-        $info = [CodepadWindowInfo]::new()
+    [PowerPadWindowInfo] Info() {
+        $null = [PowerPadWindow]::GetClientRect($this.hwnd, $this.scratch)
+        $info = [PowerPadWindowInfo]::new()
         $info.Hwnd = $this.hwnd
         $info.Width = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 8)
         $info.Height = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 12)
-        $info.Dpi = [single][CodepadWindow]::GetDpiForWindow($this.hwnd)
+        $info.Dpi = [single][PowerPadWindow]::GetDpiForWindow($this.hwnd)
         $info.Alive = $this.alive; $info.Focused = $this.focused; $info.Minimized = $this.minimized
         return $info
     }
     # Shown maximized when the placement Place restored was maximized.
-    [void] Show() { $null = [CodepadWindow]::ShowWindow($this.hwnd, $(if ($this.maximizeOnShow) { 3 } else { 5 })) }
+    [void] Show() { $null = [PowerPadWindow]::ShowWindow($this.hwnd, $(if ($this.maximizeOnShow) { 3 } else { 5 })) }
     # Where the window is: GetWindowPlacement's restored rectangle (workspace coordinates, physical pixels) and whether
     # it is maximized, or was maximized before it was minimized (WPF_RESTORETOMAXIMIZED).
-    [CodepadPlacement] Placement() {
+    [PowerPadPlacement] Placement() {
         for ($i = 0; $i -lt 44; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 0, 44)
-        if ([CodepadWindow]::GetWindowPlacement($this.hwnd, $this.scratch) -eq 0) { throw 'GetWindowPlacement failed' }
+        if ([PowerPadWindow]::GetWindowPlacement($this.hwnd, $this.scratch) -eq 0) { throw 'GetWindowPlacement failed' }
         $show = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 8)
         $flags = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 4)
-        $placement = [CodepadPlacement]::new()
+        $placement = [PowerPadPlacement]::new()
         $placement.Left = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 28); $placement.Top = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 32)
         $placement.Right = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 36); $placement.Bottom = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 40)
         $placement.Maximized = $show -eq 3 -or ($show -eq 2 -and ($flags -band 2) -ne 0)
@@ -2571,40 +2571,40 @@ class CodepadWindow {
 
     hidden [bool] DrawTabPreview([string]$Title,[int]$Width,[int]$Height,[int]$Left,[int]$Top,[uint]$Background,[uint]$Foreground){
         $zero=[IntPtr]::Zero
-        $screen=[CodepadWindow]::GetDC($zero)
+        $screen=[PowerPadWindow]::GetDC($zero)
         if($screen -eq $zero){return $false}
         $dc=$zero;$bitmap=$zero;$previous=$zero;$brush=$zero;$text=$zero
         try{
-            $dc=[CodepadWindow]::CreateCompatibleDC($screen)
-            $bitmap=[CodepadWindow]::CreateCompatibleBitmap($screen,$Width,$Height)
-            $brush=[CodepadWindow]::CreateSolidBrush($Background)
+            $dc=[PowerPadWindow]::CreateCompatibleDC($screen)
+            $bitmap=[PowerPadWindow]::CreateCompatibleBitmap($screen,$Width,$Height)
+            $brush=[PowerPadWindow]::CreateSolidBrush($Background)
             if($dc -eq $zero -or $bitmap -eq $zero -or $brush -eq $zero){return $false}
-            $previous=[CodepadWindow]::SelectObject($dc,$bitmap)
+            $previous=[PowerPadWindow]::SelectObject($dc,$bitmap)
             if($previous -eq $zero -or $previous.ToInt64() -eq -1){return $false}
             $params=[IntPtr]::Add($this.scratch,544)
             [Runtime.InteropServices.Marshal]::WriteInt64($params,0,0)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,12,$Height)
-            $null=[CodepadWindow]::FillRect($dc,$params,$brush)
+            $null=[PowerPadWindow]::FillRect($dc,$params,$brush)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,0,12)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width-12)
             $text=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Title)
-            $null=[CodepadWindow]::SetBkMode($dc,1)
-            $null=[CodepadWindow]::SetTextColor($dc,$Foreground)
-            $null=[CodepadWindow]::DrawTextW($dc,$text,$Title.Length,$params,0x8824)
+            $null=[PowerPadWindow]::SetBkMode($dc,1)
+            $null=[PowerPadWindow]::SetTextColor($dc,$Foreground)
+            $null=[PowerPadWindow]::DrawTextW($dc,$text,$Title.Length,$params,0x8824)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,8,$Width)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,16,$Left)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,20,$Top)
             [Runtime.InteropServices.Marshal]::WriteInt64($params,24,0)
             [Runtime.InteropServices.Marshal]::WriteInt32($params,32,0x00F00000)
-            return [CodepadWindow]::UpdateLayeredWindow($this.TabPreview,$screen,[IntPtr]::Add($params,16),[IntPtr]::Add($params,8),$dc,[IntPtr]::Add($params,24),0,[IntPtr]::Add($params,32),2) -ne 0
+            return [PowerPadWindow]::UpdateLayeredWindow($this.TabPreview,$screen,[IntPtr]::Add($params,16),[IntPtr]::Add($params,8),$dc,[IntPtr]::Add($params,24),0,[IntPtr]::Add($params,32),2) -ne 0
         }finally{
             [Runtime.InteropServices.Marshal]::FreeHGlobal($text)
-            if($previous -ne $zero -and $previous.ToInt64() -ne -1){$null=[CodepadWindow]::SelectObject($dc,$previous)}
-            if($bitmap -ne $zero){$null=[CodepadWindow]::DeleteObject($bitmap)}
-            if($brush -ne $zero){$null=[CodepadWindow]::DeleteObject($brush)}
-            if($dc -ne $zero){$null=[CodepadWindow]::DeleteDC($dc)}
-            $null=[CodepadWindow]::ReleaseDC($zero,$screen)
+            if($previous -ne $zero -and $previous.ToInt64() -ne -1){$null=[PowerPadWindow]::SelectObject($dc,$previous)}
+            if($bitmap -ne $zero){$null=[PowerPadWindow]::DeleteObject($bitmap)}
+            if($brush -ne $zero){$null=[PowerPadWindow]::DeleteObject($brush)}
+            if($dc -ne $zero){$null=[PowerPadWindow]::DeleteDC($dc)}
+            $null=[PowerPadWindow]::ReleaseDC($zero,$screen)
         }
     }
 
@@ -2615,8 +2615,8 @@ class CodepadWindow {
         $point = [IntPtr]::Add($this.scratch,512)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,0,$X)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,4,$Y)
-        if ([CodepadWindow]::ClientToScreen($this.hwnd,$point) -eq 0) { return }
-        $dpi = [Math]::Max(96,[int][CodepadWindow]::GetDpiForWindow($this.hwnd))
+        if ([PowerPadWindow]::ClientToScreen($this.hwnd,$point) -eq 0) { return }
+        $dpi = [Math]::Max(96,[int][PowerPadWindow]::GetDpiForWindow($this.hwnd))
         $width = [int][Math]::Ceiling(204.0*$dpi/96)
         $height = [int][Math]::Ceiling(34.0*$dpi/96)
         $left = [Runtime.InteropServices.Marshal]::ReadInt32($point,0)-[int]($width/2)
@@ -2625,39 +2625,39 @@ class CodepadWindow {
             $kind = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('STATIC')
             try {
                 # Tool window, nonactivating, layered, topmost and transparent to pointer input.
-                $this.TabPreview = [CodepadWindow]::CreateWindowExW([uint]0x080800A8,$kind,[IntPtr]::Zero,[uint]0x80000000L,$left,$top,$width,$height,$this.hwnd,[IntPtr]::Zero,$this.hmodule,[IntPtr]::Zero)
+                $this.TabPreview = [PowerPadWindow]::CreateWindowExW([uint]0x080800A8,$kind,[IntPtr]::Zero,[uint]0x80000000L,$left,$top,$width,$height,$this.hwnd,[IntPtr]::Zero,$this.hmodule,[IntPtr]::Zero)
             }finally{
                 [Runtime.InteropServices.Marshal]::FreeHGlobal($kind)
             }
             if ($this.TabPreview -eq [IntPtr]::Zero) { return }
             if(!$this.DrawTabPreview($Title,$width,$height,$left,$top,$Background,$Foreground)){$this.CloseTabPreview();return}
         }
-        $null = [CodepadWindow]::SetWindowPos($this.TabPreview,[IntPtr](-1),$left,$top,$width,$height,[uint]0x50)
+        $null = [PowerPadWindow]::SetWindowPos($this.TabPreview,[IntPtr](-1),$left,$top,$width,$height,[uint]0x50)
     }
 
     [void] CloseTabPreview() {
         if ($this.TabPreview -eq [IntPtr]::Zero) { return }
-        $null = [CodepadWindow]::DestroyWindow($this.TabPreview)
+        $null = [PowerPadWindow]::DestroyWindow($this.TabPreview)
         $this.TabPreview = [IntPtr]::Zero
     }
 
-    [CodepadTabDrop] TabDrop([int]$X,[int]$Y) {
-        $drop = [CodepadTabDrop]::new()
+    [PowerPadTabDrop] TabDrop([int]$X,[int]$Y) {
+        $drop = [PowerPadTabDrop]::new()
         $point = [IntPtr]::Add($this.scratch,512)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,0,$X)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,4,$Y)
-        if ([CodepadWindow]::ClientToScreen($this.hwnd,$point) -eq 0) { throw 'Could not locate the drop point.' }
+        if ([PowerPadWindow]::ClientToScreen($this.hwnd,$point) -eq 0) { throw 'Could not locate the drop point.' }
         $drop.ScreenX = [Runtime.InteropServices.Marshal]::ReadInt32($point,0)
         $drop.ScreenY = [Runtime.InteropServices.Marshal]::ReadInt32($point,4)
-        $under = [CodepadWindow]::WindowFromPoint([Runtime.InteropServices.Marshal]::ReadInt64($point))
+        $under = [PowerPadWindow]::WindowFromPoint([Runtime.InteropServices.Marshal]::ReadInt64($point))
         if ($under -eq [IntPtr]::Zero) { return $drop }
-        $target = [CodepadWindow]::GetAncestor($under,2)
+        $target = [PowerPadWindow]::GetAncestor($under,2)
         if ($target -eq [IntPtr]::Zero -or $target -eq $this.hwnd) { return $drop }
-        if ([CodepadWindow]::GetClassNameW($target,$this.scratch,128) -le 0) { return $drop }
+        if ([PowerPadWindow]::GetClassNameW($target,$this.scratch,128) -le 0) { return $drop }
         $class = [Runtime.InteropServices.Marshal]::PtrToStringUni($this.scratch)
-        if (!$class.StartsWith([CodepadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)) { return $drop }
-        if ([CodepadWindow]::ScreenToClient($target,$point) -eq 0) { return $drop }
-        $dpi = [Math]::Max(96,[int][CodepadWindow]::GetDpiForWindow($target))
+        if (!$class.StartsWith([PowerPadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)) { return $drop }
+        if ([PowerPadWindow]::ScreenToClient($target,$point) -eq 0) { return $drop }
+        $dpi = [Math]::Max(96,[int][PowerPadWindow]::GetDpiForWindow($target))
         $clientY = [Runtime.InteropServices.Marshal]::ReadInt32($point,4) * 96.0 / $dpi
         if ($clientY -lt 0 -or $clientY -ge 42) { return $drop }
         $drop.Handle = $target
@@ -2666,19 +2666,19 @@ class CodepadWindow {
     }
     static [bool] SendTab([IntPtr]$Target,[guid]$Token) {
         $bytes = $Token.ToByteArray()
-        if ([CodepadWindow]::PostMessageW($Target,[uint]0x8045,[IntPtr][BitConverter]::ToInt64($bytes,0),[IntPtr][BitConverter]::ToInt64($bytes,8)) -eq 0) { return $false }
-        $null = [CodepadWindow]::SetForegroundWindow($Target)
+        if ([PowerPadWindow]::PostMessageW($Target,[uint]0x8045,[IntPtr][BitConverter]::ToInt64($bytes,0),[IntPtr][BitConverter]::ToInt64($bytes,8)) -eq 0) { return $false }
+        $null = [PowerPadWindow]::SetForegroundWindow($Target)
         return $true
     }
     [void] PlaceNearDrop([int]$X,[int]$Y) {
         $point = [IntPtr]::Add($this.scratch,512)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,0,$X)
         [Runtime.InteropServices.Marshal]::WriteInt32($point,4,$Y)
-        $monitor = [CodepadWindow]::MonitorFromPoint([Runtime.InteropServices.Marshal]::ReadInt64($point),2)
+        $monitor = [PowerPadWindow]::MonitorFromPoint([Runtime.InteropServices.Marshal]::ReadInt64($point),2)
         $work = [IntPtr]::Add($this.scratch,256)
         [Runtime.InteropServices.Marshal]::WriteInt32($work,0,40)
-        if ([CodepadWindow]::GetMonitorInfoW($monitor,$work) -eq 0) { return }
-        $null = [CodepadWindow]::GetWindowRect($this.hwnd,$this.scratch)
+        if ([PowerPadWindow]::GetMonitorInfoW($monitor,$work) -eq 0) { return }
+        $null = [PowerPadWindow]::GetWindowRect($this.hwnd,$this.scratch)
         $width = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch,8)-[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch,0)
         $height = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch,12)-[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch,4)
         $left = [Runtime.InteropServices.Marshal]::ReadInt32($work,20)
@@ -2687,19 +2687,19 @@ class CodepadWindow {
         $bottom = [Runtime.InteropServices.Marshal]::ReadInt32($work,32)
         $xPos = [Math]::Clamp($X-120,$left,[Math]::Max($left,$right-$width))
         $yPos = [Math]::Clamp($Y-22,$top,[Math]::Max($top,$bottom-$height))
-        $null = [CodepadWindow]::SetWindowPos($this.hwnd,[IntPtr]::Zero,$xPos,$yPos,0,0,[uint]0x15)
+        $null = [PowerPadWindow]::SetWindowPos($this.hwnd,[IntPtr]::Zero,$xPos,$yPos,0,0,[uint]0x15)
     }
-    [void] Place([CodepadPlacement]$Stored) {
+    [void] Place([PowerPadPlacement]$Stored) {
         for ($i = 0; $i -lt 44; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 0, 44)
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 28, $Stored.Left); [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 32, $Stored.Top)
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 36, $Stored.Right); [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 40, $Stored.Bottom)
         $this.placing = $true
-        try { if ([CodepadWindow]::SetWindowPlacement($this.hwnd, $this.scratch) -eq 0) { throw 'SetWindowPlacement failed' } }
+        try { if ([PowerPadWindow]::SetWindowPlacement($this.hwnd, $this.scratch) -eq 0) { throw 'SetWindowPlacement failed' } }
         finally { $this.placing = $false }
         $this.maximizeOnShow = $Stored.Maximized
     }
-    [CodepadAppearance] Appearance([string]$Material, [bool]$Dark, [bool]$Curved) {
+    [PowerPadAppearance] Appearance([string]$Material, [bool]$Dark, [bool]$Curved) {
         # MansfieldPlumbing feature addition; same DWM mechanism as QuickPS Backdrop.ps1.
         $value = [Runtime.InteropServices.Marshal]::AllocHGlobal(24)
         for ($i = 0; $i -lt 24; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($value, $i, 0) }
@@ -2708,83 +2708,83 @@ class CodepadWindow {
             $clear = $Material -eq 'clear'
             # Remove the alpha-composited region before applying a system material.
             [Runtime.InteropServices.Marshal]::WriteInt32($value, 1)
-            $null = [CodepadWindow]::DwmEnableBlurBehindWindow($this.hwnd, $value)
+            $null = [PowerPadWindow]::DwmEnableBlurBehindWindow($this.hwnd, $value)
             $materialValue = 1
             switch ($Material) { 'mica' { $materialValue = 2 } 'acrylic' { $materialValue = 3 } 'reverseMica' { $materialValue = 4 } }
             [Runtime.InteropServices.Marshal]::WriteInt32($value, $materialValue)
-            $hr = [CodepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]38, $value, [uint]4)
+            $hr = [PowerPadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]38, $value, [uint]4)
             if ($hr -lt 0) { throw ('DWM backdrop failed: ' + $hr) }
-            $null = [CodepadWindow]::DwmGetWindowAttribute($this.hwnd, [uint]38, $value, [uint]4)
+            $null = [PowerPadWindow]::DwmGetWindowAttribute($this.hwnd, [uint]38, $value, [uint]4)
             $observed = [Runtime.InteropServices.Marshal]::ReadInt32($value)
             if ($observed -ne $materialValue) { throw 'DWM did not retain the requested backdrop.' }
-            [Runtime.InteropServices.Marshal]::WriteInt32($value, [int]$Dark); $null = [CodepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]20, $value, [uint]4)
-            [Runtime.InteropServices.Marshal]::WriteInt32($value, -2); $null = [CodepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]34, $value, [uint]4) # DWMWA_COLOR_NONE: no white outline
-            $null = [CodepadWindow]::DwmGetWindowAttribute($this.hwnd, [uint]34, $value, [uint]4); $borderColor = [Runtime.InteropServices.Marshal]::ReadInt32($value)
+            [Runtime.InteropServices.Marshal]::WriteInt32($value, [int]$Dark); $null = [PowerPadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]20, $value, [uint]4)
+            [Runtime.InteropServices.Marshal]::WriteInt32($value, -2); $null = [PowerPadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]34, $value, [uint]4) # DWMWA_COLOR_NONE: no white outline
+            $null = [PowerPadWindow]::DwmGetWindowAttribute($this.hwnd, [uint]34, $value, [uint]4); $borderColor = [Runtime.InteropServices.Marshal]::ReadInt32($value)
             $corner = 1
             if ($Curved) { $corner = 2 }
-            [Runtime.InteropServices.Marshal]::WriteInt32($value, $corner); $null = [CodepadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]33, $value, [uint]4)
+            [Runtime.InteropServices.Marshal]::WriteInt32($value, $corner); $null = [PowerPadWindow]::DwmSetWindowAttribute($this.hwnd, [uint]33, $value, [uint]4)
             $margin = -1
             if ($clear) { $margin = 0 }
             foreach ($offset in [int[]]@(0, 4, 8, 12)) { [Runtime.InteropServices.Marshal]::WriteInt32($value, $offset, $margin) }
-            $hr = [CodepadWindow]::DwmExtendFrameIntoClientArea($this.hwnd, $value)
+            $hr = [PowerPadWindow]::DwmExtendFrameIntoClientArea($this.hwnd, $value)
             if ($hr -lt 0) { throw ('DWM frame extension failed: ' + $hr) }
             if ($clear) {
                 # A region outside the client enables framebuffer alpha without blurring its contents.
-                $region = [CodepadWindow]::CreateRectRgn(0, 0, -1, -1)
+                $region = [PowerPadWindow]::CreateRectRgn(0, 0, -1, -1)
                 if ($region -eq [IntPtr]::Zero) { throw 'Could not create the clear backdrop region.' }
                 [Runtime.InteropServices.Marshal]::WriteInt32($value, 0, 3)
                 [Runtime.InteropServices.Marshal]::WriteInt32($value, 4, 1)
                 [Runtime.InteropServices.Marshal]::WriteIntPtr($value, 8, $region)
-                $hr = [CodepadWindow]::DwmEnableBlurBehindWindow($this.hwnd, $value)
+                $hr = [PowerPadWindow]::DwmEnableBlurBehindWindow($this.hwnd, $value)
                 if ($hr -lt 0) { throw ('Clear backdrop failed: ' + $hr) }
             }
-            $appearance = [CodepadAppearance]::new()
+            $appearance = [PowerPadAppearance]::new()
             $appearance.Material = $Material; $appearance.Requested = $materialValue; $appearance.Observed = $observed
             $appearance.Curved = $Curved; $appearance.Dark = $Dark; $appearance.BorderColor = $borderColor
             return $appearance
         }
         finally {
-            if ($region -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DeleteRegion($region) }
+            if ($region -ne [IntPtr]::Zero) { $null = [PowerPadWindow]::DeleteRegion($region) }
             [Runtime.InteropServices.Marshal]::FreeHGlobal($value)
         }
     }
     # Starts the entrance: a fade in place, or with -Slide a fade while the window slides in from beyond the right edge
     # of the screen.
-    [CodepadEntrance] BeginEntrance([bool]$Slide) { return $this.BeginEntrance($Slide, 0) }
-    [CodepadEntrance] BeginEntrance([bool]$Slide,[int]$Travel) {
-        $null = [CodepadWindow]::GetWindowRect($this.hwnd, $this.scratch)
+    [PowerPadEntrance] BeginEntrance([bool]$Slide) { return $this.BeginEntrance($Slide, 0) }
+    [PowerPadEntrance] BeginEntrance([bool]$Slide,[int]$Travel) {
+        $null = [PowerPadWindow]::GetWindowRect($this.hwnd, $this.scratch)
         $this.entranceX = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 0)
         $this.entranceY = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 4)
         $this.entranceFrom = $this.entranceX
         if ($Travel -gt 0) { $this.entranceFrom += $Travel }
-        elseif ($Slide) { $this.entranceFrom = [CodepadWindow]::GetSystemMetrics(76) + [CodepadWindow]::GetSystemMetrics(78) + 24 }
-        $this.entranceStyle = [CodepadWindow]::GetWindowLongPtrW($this.hwnd, -20)
-        $null = [CodepadWindow]::SetWindowLongPtrW($this.hwnd, -20, [IntPtr]($this.entranceStyle.ToInt64() -bor 0x80000))
-        if ([CodepadWindow]::SetLayeredWindowAttributes($this.hwnd, [uint]0, [byte]0, [uint]2) -eq 0) { throw 'Could not initialize the window fade.' }
-        $null = [CodepadWindow]::SetWindowPos($this.hwnd, [IntPtr]::Zero, $this.entranceFrom, $this.entranceY, 0, 0, [uint]0x15)
-        $entrance = [CodepadEntrance]::new()
+        elseif ($Slide) { $this.entranceFrom = [PowerPadWindow]::GetSystemMetrics(76) + [PowerPadWindow]::GetSystemMetrics(78) + 24 }
+        $this.entranceStyle = [PowerPadWindow]::GetWindowLongPtrW($this.hwnd, -20)
+        $null = [PowerPadWindow]::SetWindowLongPtrW($this.hwnd, -20, [IntPtr]($this.entranceStyle.ToInt64() -bor 0x80000))
+        if ([PowerPadWindow]::SetLayeredWindowAttributes($this.hwnd, [uint]0, [byte]0, [uint]2) -eq 0) { throw 'Could not initialize the window fade.' }
+        $null = [PowerPadWindow]::SetWindowPos($this.hwnd, [IntPtr]::Zero, $this.entranceFrom, $this.entranceY, 0, 0, [uint]0x15)
+        $entrance = [PowerPadEntrance]::new()
         $entrance.FromX = $this.entranceFrom; $entrance.ToX = $this.entranceX; $entrance.Y = $this.entranceY; $entrance.DurationMs = 320
         $entrance.Curve = [double[]]@(0.2, 0.0, 0.0, 1.0)
         return $entrance
     }
-    [CodepadEntranceSample] Entrance([double]$Progress) {
+    [PowerPadEntranceSample] Entrance([double]$Progress) {
         $p = [Math]::Clamp($Progress, 0.0, 1.0)
         $x = [int][Math]::Round($this.entranceFrom + ($this.entranceX - $this.entranceFrom) * $p)
-        $null = [CodepadWindow]::SetWindowPos($this.hwnd, [IntPtr]::Zero, $x, $this.entranceY, 0, 0, [uint]0x15)
-        $null = [CodepadWindow]::SetLayeredWindowAttributes($this.hwnd, [uint]0, [byte][Math]::Round(255 * $p), [uint]2)
-        $null = [CodepadWindow]::GetLayeredWindowAttributes($this.hwnd, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 36), [IntPtr]::Add($this.scratch, 40))
+        $null = [PowerPadWindow]::SetWindowPos($this.hwnd, [IntPtr]::Zero, $x, $this.entranceY, 0, 0, [uint]0x15)
+        $null = [PowerPadWindow]::SetLayeredWindowAttributes($this.hwnd, [uint]0, [byte][Math]::Round(255 * $p), [uint]2)
+        $null = [PowerPadWindow]::GetLayeredWindowAttributes($this.hwnd, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 36), [IntPtr]::Add($this.scratch, 40))
         $alpha = [Runtime.InteropServices.Marshal]::ReadByte($this.scratch, 36)
-        $null = [CodepadWindow]::GetWindowRect($this.hwnd, $this.scratch)
-        $sample = [CodepadEntranceSample]::new()
+        $null = [PowerPadWindow]::GetWindowRect($this.hwnd, $this.scratch)
+        $sample = [PowerPadEntranceSample]::new()
         $sample.Progress = $p; $sample.X = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 0); $sample.Alpha = [int]$alpha
         return $sample
     }
-    [CodepadEntranceRestore] EndEntrance() {
+    [PowerPadEntranceRestore] EndEntrance() {
         $null = $this.Entrance(1)
-        $null = [CodepadWindow]::SetWindowLongPtrW($this.hwnd, -20, $this.entranceStyle)
-        $null = [CodepadWindow]::SetForegroundWindow($this.hwnd)
-        $restore = [CodepadEntranceRestore]::new()
-        $restore.OriginalStyle = $this.entranceStyle.ToInt64(); $restore.ObservedStyle = [CodepadWindow]::GetWindowLongPtrW($this.hwnd, -20).ToInt64()
+        $null = [PowerPadWindow]::SetWindowLongPtrW($this.hwnd, -20, $this.entranceStyle)
+        $null = [PowerPadWindow]::SetForegroundWindow($this.hwnd)
+        $restore = [PowerPadEntranceRestore]::new()
+        $restore.OriginalStyle = $this.entranceStyle.ToInt64(); $restore.ObservedStyle = [PowerPadWindow]::GetWindowLongPtrW($this.hwnd, -20).ToInt64()
         return $restore
     }
     [IntPtr] SelectIcon([string]$Kind, [int]$Id) {
@@ -2797,7 +2797,7 @@ class CodepadWindow {
         if ($Kind -eq 'file') {
             $name = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Path)
             try {
-                $icon = [CodepadWindow]::LoadImageW([IntPtr]::Zero, $name, [uint]1, 32, 32, [uint]0x10)
+                $icon = [PowerPadWindow]::LoadImageW([IntPtr]::Zero, $name, [uint]1, 32, 32, [uint]0x10)
                 $owned = $true
             }
             finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($name) }
@@ -2805,30 +2805,30 @@ class CodepadWindow {
         elseif ($Kind -eq 'application') {
             # The program's own icon group (resource ID $Id; PSC embeds [ApplicationIcon()] as 1) at the large and
             # small icon sizes. Loaded shared, so Windows owns the handles.
-            $icon = [CodepadWindow]::LoadImageW($this.hmodule, [IntPtr]$Id, [uint]1, [CodepadWindow]::GetSystemMetrics(11), [CodepadWindow]::GetSystemMetrics(12), [uint]0x8000)
-            $small = [CodepadWindow]::LoadImageW($this.hmodule, [IntPtr]$Id, [uint]1, [CodepadWindow]::GetSystemMetrics(49), [CodepadWindow]::GetSystemMetrics(50), [uint]0x8000)
+            $icon = [PowerPadWindow]::LoadImageW($this.hmodule, [IntPtr]$Id, [uint]1, [PowerPadWindow]::GetSystemMetrics(11), [PowerPadWindow]::GetSystemMetrics(12), [uint]0x8000)
+            $small = [PowerPadWindow]::LoadImageW($this.hmodule, [IntPtr]$Id, [uint]1, [PowerPadWindow]::GetSystemMetrics(49), [PowerPadWindow]::GetSystemMetrics(50), [uint]0x8000)
         }
         elseif ($Kind -eq 'stock') {
             $info = [Runtime.InteropServices.Marshal]::AllocHGlobal(544)
             for ($i = 0; $i -lt 544; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($info, $i, 0) }
             try {
                 [Runtime.InteropServices.Marshal]::WriteInt32($info, 544)
-                $hr = [CodepadWindow]::SHGetStockIconInfo($Id, [uint]0x100, $info)
+                $hr = [PowerPadWindow]::SHGetStockIconInfo($Id, [uint]0x100, $info)
                 if ($hr -lt 0) { throw ('Stock icon ' + $Id + ' is unavailable.') }
                 $icon = [Runtime.InteropServices.Marshal]::ReadIntPtr($info, 8); $owned = $true
             }
             finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($info) }
         }
-        else { $icon = [CodepadWindow]::LoadIconW([IntPtr]::Zero, [IntPtr]$Id) }
+        else { $icon = [PowerPadWindow]::LoadIconW([IntPtr]::Zero, [IntPtr]$Id) }
         if ($icon -eq [IntPtr]::Zero) { throw 'Windows did not supply the selected icon.' }
         if ($small -eq [IntPtr]::Zero) { $small = $icon }
-        $null = [CodepadWindow]::SendMessageW($this.hwnd, [uint]0x80, [IntPtr]0, $small); $null = [CodepadWindow]::SendMessageW($this.hwnd, [uint]0x80, [IntPtr]1, $icon)
-        if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyIcon($this.windowIcon) }
+        $null = [PowerPadWindow]::SendMessageW($this.hwnd, [uint]0x80, [IntPtr]0, $small); $null = [PowerPadWindow]::SendMessageW($this.hwnd, [uint]0x80, [IntPtr]1, $icon)
+        if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [PowerPadWindow]::DestroyIcon($this.windowIcon) }
         $this.windowIcon = $icon; $this.ownsWindowIcon = $owned
         return $icon
     }
     # The events the window thread queued since the last call; the window thread pumps messages on its own.
-    hidden [void] QueueEvent([CodepadWindowEvent]$Event) {
+    hidden [void] QueueEvent([PowerPadWindowEvent]$Event) {
         $this.events.Enqueue($Event)
         if(!$this.sourceMode){$null=$this.eventReady.Set()}
     }
@@ -2837,68 +2837,68 @@ class CodepadWindow {
         if(!$this.events.IsEmpty -or !$this.alive){return}
         if($this.sourceMode){
             # In the source host, Win32 messages are pumped on the application thread.
-            $null=[CodepadWindow]::MsgWaitForMultipleObjectsEx(0,[IntPtr]::Zero,[uint]$Milliseconds,0x04FF,4)
+            $null=[PowerPadWindow]::MsgWaitForMultipleObjectsEx(0,[IntPtr]::Zero,[uint]$Milliseconds,0x04FF,4)
         }else{
             $null=$this.eventReady.WaitOne($Milliseconds)
         }
     }
 
-    [CodepadWindowEvent[]] Drain() {
+    [PowerPadWindowEvent[]] Drain() {
         if ($this.sourceMode) {
-            while ([CodepadWindow]::PeekMessageW($this.pumpMessage,[IntPtr]::Zero,0,0,1) -ne 0) {
+            while ([PowerPadWindow]::PeekMessageW($this.pumpMessage,[IntPtr]::Zero,0,0,1) -ne 0) {
                 if ([Runtime.InteropServices.Marshal]::ReadInt32($this.pumpMessage,8) -eq 0x12) { break }
-                $null = [CodepadWindow]::TranslateMessage($this.pumpMessage)
-                $null = [CodepadWindow]::DispatchMessageW($this.pumpMessage)
+                $null = [PowerPadWindow]::TranslateMessage($this.pumpMessage)
+                $null = [PowerPadWindow]::DispatchMessageW($this.pumpMessage)
             }
         }
         if ($null -ne $this.callbackError) { throw $this.callbackError }
-        $drained = [Collections.Generic.List[CodepadWindowEvent]]::new()
-        [CodepadWindowEvent] $next = $null
+        $drained = [Collections.Generic.List[PowerPadWindowEvent]]::new()
+        [PowerPadWindowEvent] $next = $null
         while ($this.events.TryDequeue([ref] $next)) { $drained.Add($next) }
         return $drained.ToArray()
     }
     # Mouse capture belongs to the window's thread, so the request is posted to it.
     [void] Capture([bool]$Value) {
-        $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8001, [IntPtr]([int]$Value), [IntPtr]::Zero)
+        $null = [PowerPadWindow]::PostMessageW($this.hwnd, [uint]0x8001, [IntPtr]([int]$Value), [IntPtr]::Zero)
     }
     [void] Cursor([string]$Kind) {
         $this.currentCursor = $this.arrow
         if ($Kind -eq 'text') { $this.currentCursor = $this.ibeam } elseif ($Kind -eq 'pointer') { $this.currentCursor = $this.hand } elseif ($Kind -eq 'size-we') { $this.currentCursor = $this.sizeWe }
-        $null = [CodepadWindow]::SetCursor($this.currentCursor)
+        $null = [PowerPadWindow]::SetCursor($this.currentCursor)
     }
     [void] Caption([FluentWindowDecoration]$Decoration) {
-        if ($Decoration -eq [FluentWindowDecoration]::Minimize) { $null = [CodepadWindow]::ShowWindow($this.hwnd, 6) }
+        if ($Decoration -eq [FluentWindowDecoration]::Minimize) { $null = [PowerPadWindow]::ShowWindow($this.hwnd, 6) }
         elseif ($Decoration -eq [FluentWindowDecoration]::Maximize) {
             $show = 3
-            if ([CodepadWindow]::IsZoomed($this.hwnd) -ne 0) { $show = 9 }
-            $null = [CodepadWindow]::ShowWindow($this.hwnd, $show)
+            if ([PowerPadWindow]::IsZoomed($this.hwnd) -ne 0) { $show = 9 }
+            $null = [PowerPadWindow]::ShowWindow($this.hwnd, $show)
         }
         # Posted, not sent: the window thread runs Windows' move loop while the app thread keeps painting.
-        elseif ($Decoration -eq [FluentWindowDecoration]::Drag) { $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8001, [IntPtr]::Zero, [IntPtr]::Zero); $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0xA1, [IntPtr]2, [IntPtr]::Zero) }
+        elseif ($Decoration -eq [FluentWindowDecoration]::Drag) { $null = [PowerPadWindow]::PostMessageW($this.hwnd, [uint]0x8001, [IntPtr]::Zero, [IntPtr]::Zero); $null = [PowerPadWindow]::PostMessageW($this.hwnd, [uint]0xA1, [IntPtr]2, [IntPtr]::Zero) }
     }
     # The window is destroyed on its own thread (WM_APP + 2), which then ends; the class and buffers go after that.
     [void] Dispose() {
         $this.CloseTabPreview()
         if ($this.sourceMode) {
-            if ($this.alive -and $this.hwnd -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyWindow($this.hwnd) }
+            if ($this.alive -and $this.hwnd -ne [IntPtr]::Zero) { $null = [PowerPadWindow]::DestroyWindow($this.hwnd) }
         } else {
-            if ($this.alive -and $this.hwnd -ne [IntPtr]::Zero) { $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8002, [IntPtr]::Zero, [IntPtr]::Zero) }
+            if ($this.alive -and $this.hwnd -ne [IntPtr]::Zero) { $null = [PowerPadWindow]::PostMessageW($this.hwnd, [uint]0x8002, [IntPtr]::Zero, [IntPtr]::Zero) }
             if ($this.windowThread -ne [IntPtr]::Zero) {
-                if ([CodepadWindow]::WaitForSingleObject($this.windowThread, [uint]5000) -ne 0) { throw 'Window thread did not exit.' }
-                $null = [CodepadWindow]::CloseHandle($this.windowThread)
+                if ([PowerPadWindow]::WaitForSingleObject($this.windowThread, [uint]5000) -ne 0) { throw 'Window thread did not exit.' }
+                $null = [PowerPadWindow]::CloseHandle($this.windowThread)
                 $this.windowThread = [IntPtr]::Zero
             }
         }
         $this.ready.Dispose()
         $this.eventReady.Dispose()
-        if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyIcon($this.windowIcon) }
-        $null = [CodepadWindow]::UnregisterClassW($this.classPtr, $this.hmodule)
+        if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [PowerPadWindow]::DestroyIcon($this.windowIcon) }
+        $null = [PowerPadWindow]::UnregisterClassW($this.classPtr, $this.hmodule)
         if ($this.callbackOwner.IsAllocated) { $this.callbackOwner.Free() }
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.classPtr)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.scratch)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.pumpMessage)
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.procedureScratch)
-        $null = [CodepadWindow]::SetThreadDpiAwarenessContext($this.previousDpi)
+        $null = [PowerPadWindow]::SetThreadDpiAwarenessContext($this.previousDpi)
     }
 }
 
@@ -2956,7 +2956,7 @@ class Win32Clipboard {
 
     # A file holding Text, named for Title, as a file list: a durable UTF-8 snapshot the clipboard points at.
     static [void] WriteFile([IntPtr]$Owner, [string]$Text, [string]$Title) {
-        [string]$folder = [IO.Path]::Join([CodepadIdentity]::Storage(),'Clipboard',[guid]::NewGuid().ToString('N'))
+        [string]$folder = [IO.Path]::Join([PowerPadIdentity]::Storage(),'Clipboard',[guid]::NewGuid().ToString('N'))
         $null = [IO.Directory]::CreateDirectory($folder)
         [string]$name = [IO.Path]::GetFileNameWithoutExtension($Title)
         foreach ($invalid in [IO.Path]::GetInvalidFileNameChars()) { $name = $name.Replace($invalid, [char]'_') }
@@ -3039,7 +3039,7 @@ class Win32FileDialog {
             if ($suffix -in @('.md','.markdown')) { $filterIndex = 3 }
         }
         [int]$index = 4
-        foreach ($language in [CodepadLexerProvider]::Languages()) {
+        foreach ($language in [PowerPadLexerProvider]::Languages()) {
             $patterns = [Collections.Generic.List[string]]::new()
             foreach ($languageSuffix in $language.Extensions) { $patterns.Add('*' + $languageSuffix) }
             foreach ($name in $language.Filenames) { $patterns.Add($name) }
@@ -3120,12 +3120,12 @@ function Invoke-Window.Windows {
 [CmdletBinding()]
 param([int]$Width=1280,[int]$Height=720,[string]$Title)
 if($MyInvocation.InvocationName -eq '.'){throw 'Invoke Window.Windows.ps1 with &.'}
-[CodepadWindow]::new($Width, $Height, $Title)
+[PowerPadWindow]::new($Width, $Height, $Title)
 }
 
 # Folded from src\Graphics.Windows.ps1
 # Frozen paper-space pagination shared by the preview and the printer.
-class CodepadPrintLayout {
+class PowerPadPrintLayout {
     [string[]]$Rows
     [string]$Family
     [double]$Width
@@ -3140,40 +3140,40 @@ class CodepadPrintLayout {
     [int] EndRow([int]$Page){return [Math]::Min($this.Rows.Length,$Page*$this.RowsPerPage)}
 }
 
-class CodepadTextMetrics {
+class PowerPadTextMetrics {
     [single]$Width
     [single]$TrailingWidth
     [single]$Height
     [int]$Lines
 }
 
-class CodepadCaret {
+class PowerPadCaret {
     [single]$X
     [single]$Y
     [single]$Width
     [single]$Height
 }
 
-class CodepadHit {
+class PowerPadHit {
     [int]$Position
     [bool]$Trailing
     [int]$ClusterStart
 }
 
-class CodepadRect {
+class PowerPadRect {
     [single]$X
     [single]$Y
     [single]$Width
     [single]$Height
 }
 
-# Typed vector geometry, drawn by CodepadGraphics. A segment continues a figure from where the last one ended, in
+# Typed vector geometry, drawn by PowerPadGraphics. A segment continues a figure from where the last one ended, in
 # absolute coordinates: a line to (X, Y); a cubic Bézier through (X1, Y1) and (X2, Y2) to (X, Y); a quadratic
 # Bézier through (X1, Y1) to (X, Y); an elliptical arc to (X, Y) with radii (X1, Y1), rotated by Rotation degrees,
 # the large arc or the small, clockwise or not.
-enum CodepadSegmentKind { Line; Cubic; Quadratic; Arc }
-class CodepadSegment {
-    [CodepadSegmentKind]$Kind
+enum PowerPadSegmentKind { Line; Cubic; Quadratic; Arc }
+class PowerPadSegment {
+    [PowerPadSegmentKind]$Kind
     [single]$X1
     [single]$Y1
     [single]$X2
@@ -3183,166 +3183,166 @@ class CodepadSegment {
     [single]$Rotation
     [bool]$Large
     [bool]$Clockwise
-    static [CodepadSegment] Line([single]$X, [single]$Y) {
-        $segment = [CodepadSegment]::new(); $segment.Kind = [CodepadSegmentKind]::Line; $segment.X = $X; $segment.Y = $Y
+    static [PowerPadSegment] Line([single]$X, [single]$Y) {
+        $segment = [PowerPadSegment]::new(); $segment.Kind = [PowerPadSegmentKind]::Line; $segment.X = $X; $segment.Y = $Y
         return $segment
     }
-    static [CodepadSegment] Cubic([single]$X1, [single]$Y1, [single]$X2, [single]$Y2, [single]$X, [single]$Y) {
-        $segment = [CodepadSegment]::new(); $segment.Kind = [CodepadSegmentKind]::Cubic
+    static [PowerPadSegment] Cubic([single]$X1, [single]$Y1, [single]$X2, [single]$Y2, [single]$X, [single]$Y) {
+        $segment = [PowerPadSegment]::new(); $segment.Kind = [PowerPadSegmentKind]::Cubic
         $segment.X1 = $X1; $segment.Y1 = $Y1; $segment.X2 = $X2; $segment.Y2 = $Y2; $segment.X = $X; $segment.Y = $Y
         return $segment
     }
-    static [CodepadSegment] Quadratic([single]$X1, [single]$Y1, [single]$X, [single]$Y) {
-        $segment = [CodepadSegment]::new(); $segment.Kind = [CodepadSegmentKind]::Quadratic
+    static [PowerPadSegment] Quadratic([single]$X1, [single]$Y1, [single]$X, [single]$Y) {
+        $segment = [PowerPadSegment]::new(); $segment.Kind = [PowerPadSegmentKind]::Quadratic
         $segment.X1 = $X1; $segment.Y1 = $Y1; $segment.X = $X; $segment.Y = $Y
         return $segment
     }
-    static [CodepadSegment] Arc([single]$X, [single]$Y, [single]$RadiusX, [single]$RadiusY, [single]$Rotation, [bool]$Large, [bool]$Clockwise) {
-        $segment = [CodepadSegment]::new(); $segment.Kind = [CodepadSegmentKind]::Arc
+    static [PowerPadSegment] Arc([single]$X, [single]$Y, [single]$RadiusX, [single]$RadiusY, [single]$Rotation, [bool]$Large, [bool]$Clockwise) {
+        $segment = [PowerPadSegment]::new(); $segment.Kind = [PowerPadSegmentKind]::Arc
         $segment.X = $X; $segment.Y = $Y; $segment.X1 = $RadiusX; $segment.Y1 = $RadiusY
         $segment.Rotation = $Rotation; $segment.Large = $Large; $segment.Clockwise = $Clockwise
         return $segment
     }
 }
 # A figure: a start point and the segments that follow it, closed back to the start or left open.
-class CodepadFigure {
+class PowerPadFigure {
     [single]$StartX
     [single]$StartY
     [bool]$Closed
-    [CodepadSegment[]]$Segments
-    CodepadFigure([single]$StartX, [single]$StartY, [bool]$Closed, [CodepadSegment[]]$Segments) {
+    [PowerPadSegment[]]$Segments
+    PowerPadFigure([single]$StartX, [single]$StartY, [bool]$Closed, [PowerPadSegment[]]$Segments) {
         $this.StartX = $StartX; $this.StartY = $StartY; $this.Closed = $Closed; $this.Segments = $Segments
     }
 }
 # A filled shape: its figures, filled nonzero; its colour ('' for the colour it is drawn in) and opacity.
-class CodepadShape {
+class PowerPadShape {
     [string]$Fill
     [single]$Opacity
-    [CodepadFigure[]]$Figures
-    CodepadShape([string]$Fill, [single]$Opacity, [CodepadFigure[]]$Figures) { $this.Fill = $Fill; $this.Opacity = $Opacity; $this.Figures = $Figures }
+    [PowerPadFigure[]]$Figures
+    PowerPadShape([string]$Fill, [single]$Opacity, [PowerPadFigure[]]$Figures) { $this.Fill = $Fill; $this.Opacity = $Opacity; $this.Figures = $Figures }
 }
 # An icon: the size its shapes are drawn in, scaled to the size asked for.
-class CodepadIcon {
+class PowerPadIcon {
     [single]$Width
     [single]$Height
-    [CodepadShape[]]$Shapes
-    CodepadIcon([single]$Width, [single]$Height, [CodepadShape[]]$Shapes) { $this.Width = $Width; $this.Height = $Height; $this.Shapes = $Shapes }
+    [PowerPadShape[]]$Shapes
+    PowerPadIcon([single]$Width, [single]$Height, [PowerPadShape[]]$Shapes) { $this.Width = $Width; $this.Height = $Height; $this.Shapes = $Shapes }
 }
-# Codepad's icons as typed geometry: each a size and filled shapes of figures in absolute coordinates. Converted once
-# from the design's SVG path data by the path interpretation CodepadGraphics used (relative coordinates, H, V, S, T
+# PowerPad's icons as typed geometry: each a size and filled shapes of figures in absolute coordinates. Converted once
+# from the design's SVG path data by the path interpretation PowerPadGraphics used (relative coordinates, H, V, S, T
 # and degenerate arcs resolved as it resolved them); a shape's empty fill takes the colour the icon is drawn in.
-class CodepadIcons {
-    static [Collections.Generic.Dictionary[string,CodepadIcon]] All() {
-        $icons = [Collections.Generic.Dictionary[string,CodepadIcon]]::new([StringComparer]::Ordinal)
-        $icons['app'] = [CodepadIcon]::new(24, 24, [CodepadShape[]]@(
-            [CodepadShape]::new('#0078d4', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(4, 2.5, $true, [CodepadSegment[]]@([CodepadSegment]::Cubic(4, 1.67, 4.67, 1, 5.5, 1), [CodepadSegment]::Line(18.5, 1), [CodepadSegment]::Cubic(19.33, 1, 20, 1.67, 20, 2.5), [CodepadSegment]::Line(20, 21.5), [CodepadSegment]::Cubic(20, 22.33, 19.33, 23, 18.5, 23), [CodepadSegment]::Line(5.5, 23), [CodepadSegment]::Cubic(4.67, 23, 4, 22.33, 4, 21.5), [CodepadSegment]::Line(4, 2.5))))),
-            [CodepadShape]::new('#60cdff', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(7, 6, $true, [CodepadSegment[]]@([CodepadSegment]::Line(17, 6), [CodepadSegment]::Line(17, 8), [CodepadSegment]::Line(7, 8))),
-                [CodepadFigure]::new(7, 10, $true, [CodepadSegment[]]@([CodepadSegment]::Line(17, 10), [CodepadSegment]::Line(17, 12), [CodepadSegment]::Line(7, 12))),
-                [CodepadFigure]::new(7, 14, $true, [CodepadSegment[]]@([CodepadSegment]::Line(13, 14), [CodepadSegment]::Line(13, 16), [CodepadSegment]::Line(7, 16))))),
-            [CodepadShape]::new('#ffffff', 0.8, [CodepadFigure[]]@(
-                [CodepadFigure]::new(7, 18, $true, [CodepadSegment[]]@([CodepadSegment]::Line(17, 18), [CodepadSegment]::Line(17, 19.5), [CodepadSegment]::Line(7, 19.5)))))))
-        $icons['minimize'] = [CodepadIcon]::new(10, 10, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(0, 5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(10, 5), [CodepadSegment]::Line(10, 6), [CodepadSegment]::Line(0, 6)))))))
-        $icons['maximize'] = [CodepadIcon]::new(10, 10, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(1, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Line(9, 1), [CodepadSegment]::Line(9, 9), [CodepadSegment]::Line(1, 9), [CodepadSegment]::Line(1, 1))),
-                [CodepadFigure]::new(2, 2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(2, 8), [CodepadSegment]::Line(8, 8), [CodepadSegment]::Line(8, 2), [CodepadSegment]::Line(2, 2)))))))
-        $icons['restore'] = [CodepadIcon]::new(10, 10, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(3, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Line(9, 1), [CodepadSegment]::Line(9, 7), [CodepadSegment]::Line(8, 7), [CodepadSegment]::Line(8, 2), [CodepadSegment]::Line(3, 2), [CodepadSegment]::Line(3, 1))),
-                [CodepadFigure]::new(1, 3, $true, [CodepadSegment[]]@([CodepadSegment]::Line(7, 3), [CodepadSegment]::Line(7, 9), [CodepadSegment]::Line(1, 9), [CodepadSegment]::Line(1, 3))),
-                [CodepadFigure]::new(2, 4, $true, [CodepadSegment[]]@([CodepadSegment]::Line(2, 8), [CodepadSegment]::Line(6, 8), [CodepadSegment]::Line(6, 4), [CodepadSegment]::Line(2, 4)))))))
-        $icons['close'] = [CodepadIcon]::new(10, 10, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(1.4, 0.7, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5, 4.3), [CodepadSegment]::Line(8.6, 0.7), [CodepadSegment]::Line(9.3, 1.4), [CodepadSegment]::Line(5.7, 5), [CodepadSegment]::Line(9.3, 8.6), [CodepadSegment]::Line(8.6, 9.3), [CodepadSegment]::Line(5, 5.7), [CodepadSegment]::Line(1.4, 9.3), [CodepadSegment]::Line(0.7, 8.6), [CodepadSegment]::Line(4.3, 5), [CodepadSegment]::Line(0.7, 1.4)))))))
-        $icons['plus'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(8, 2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8.75, 2.75, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8.75, 7.25), [CodepadSegment]::Line(13.25, 7.25), [CodepadSegment]::Arc(13.25, 8.75, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8.75, 8.75), [CodepadSegment]::Line(8.75, 13.25), [CodepadSegment]::Arc(7.25, 13.25, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(7.25, 8.75), [CodepadSegment]::Line(2.75, 8.75), [CodepadSegment]::Arc(2.75, 7.25, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(7.25, 7.25), [CodepadSegment]::Line(7.25, 2.75), [CodepadSegment]::Arc(8, 2, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['back'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(13.5, 7.25, $true, [CodepadSegment[]]@([CodepadSegment]::Line(4.86, 7.25), [CodepadSegment]::Line(8.83, 3.28), [CodepadSegment]::Arc(7.77, 2.2199999999999998, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(2.5199999999999996, 7.47), [CodepadSegment]::Arc(2.5199999999999996, 8.53, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(7.77, 13.78), [CodepadSegment]::Arc(8.83, 12.719999999999999, 0.75, 0.75, 0, $True, $False), [CodepadSegment]::Line(4.86, 8.75), [CodepadSegment]::Line(13.5, 8.75), [CodepadSegment]::Arc(13.5, 7.25, 0.75, 0.75, 0, $False, $False)))))))
-        $icons['gear'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(7.07, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(6.09, 1.8, 1, 1, 0, $False, $False), [CodepadSegment]::Line(5.82, 3.14), [CodepadSegment]::Arc(4.54, 3.67, 5.03, 5.03, 0, $False, $False), [CodepadSegment]::Line(3.31, 3.05), [CodepadSegment]::Arc(2.0700000000000003, 3.36, 1, 1, 0, $False, $False), [CodepadSegment]::Line(1.13, 5.01), [CodepadSegment]::Arc(1.2799999999999998, 6.279999999999999, 1, 1, 0, $False, $False), [CodepadSegment]::Line(2.32, 7.159999999999999), [CodepadSegment]::Cubic(2.28, 7.4399999999999995, 2.25, 7.719999999999999, 2.25, 7.999999999999999), [CodepadSegment]::Cubic(2.25, 8.28, 2.28, 8.559999999999999, 2.32, 8.84), [CodepadSegment]::Line(1.2799999999999998, 9.72), [CodepadSegment]::Arc(1.13, 10.99, 1, 1, 0, $False, $False), [CodepadSegment]::Line(2.37, 12.64), [CodepadSegment]::Arc(3.6100000000000003, 12.950000000000001, 1, 1, 0, $False, $False), [CodepadSegment]::Line(4.84, 12.330000000000002), [CodepadSegment]::Cubic(5.24, 12.560000000000002, 5.67, 12.740000000000002, 6.12, 12.860000000000001), [CodepadSegment]::Line(6.390000000000001, 14.200000000000001), [CodepadSegment]::Arc(7.370000000000001, 15.000000000000002, 1, 1, 0, $False, $False), [CodepadSegment]::Line(9.430000000000001, 15.000000000000002), [CodepadSegment]::Arc(10.410000000000002, 14.200000000000001, 1, 1, 0, $False, $False), [CodepadSegment]::Line(10.680000000000001, 12.860000000000001), [CodepadSegment]::Cubic(11.13, 12.740000000000002, 11.560000000000002, 12.56, 11.96, 12.330000000000002), [CodepadSegment]::Line(13.190000000000001, 12.950000000000001), [CodepadSegment]::Arc(14.430000000000001, 12.64, 1, 1, 0, $False, $False), [CodepadSegment]::Line(15.670000000000002, 10.99), [CodepadSegment]::Arc(15.520000000000001, 9.72, 1, 1, 0, $False, $False), [CodepadSegment]::Line(14.48, 8.84), [CodepadSegment]::Cubic(14.52, 8.56, 14.55, 8.28, 14.55, 8), [CodepadSegment]::Cubic(14.55, 7.720000000000001, 14.520000000000001, 7.4399999999999995, 14.48, 7.16), [CodepadSegment]::Line(15.52, 6.28), [CodepadSegment]::Arc(15.67, 5.01, 1, 1, 0, $False, $False), [CodepadSegment]::Line(13.87, 3.36), [CodepadSegment]::Arc(12.629999999999999, 3.05, 1, 1, 0, $False, $False), [CodepadSegment]::Line(11.399999999999999, 3.67), [CodepadSegment]::Arc(10.12, 3.1399999999999997, 5.03, 5.03, 0, $False, $False), [CodepadSegment]::Line(9.85, 1.7999999999999996), [CodepadSegment]::Arc(8.87, 0.9999999999999996, 1, 1, 0, $False, $False), [CodepadSegment]::Line(7.07, 0.9999999999999996))),
-                [CodepadFigure]::new(8, 5.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 10.5, 2.5, 2.5, 0, $True, $True), [CodepadSegment]::Arc(8, 5.5, 2.5, 2.5, 0, $False, $True)))))))
-        $icons['megaphone'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(13, 2.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(11.94, 1.8199999999999998, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(4.62, 5.08), [CodepadSegment]::Arc(2, 7.75, 2.75, 2.75, 0, $False, $False), [CodepadSegment]::Line(2, 8.25), [CodepadSegment]::Cubic(2, 9.45, 2.7800000000000002, 10.47, 3.88, 10.83), [CodepadSegment]::Line(3.25, 13.030000000000001), [CodepadSegment]::Arc(4.2, 13.96, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(7.07, 13), [CodepadSegment]::Line(7.550000000000001, 12.84), [CodepadSegment]::Arc(8.020000000000001, 12.39, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(8.650000000000002, 10.5), [CodepadSegment]::Line(11.940000000000001, 10.5), [CodepadSegment]::Line(12.000000000000002, 10.51), [CodepadSegment]::Arc(12.800000000000002, 9.85, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(13.000000000000002, 8.459999999999999), [CodepadSegment]::Arc(15, 5.5, 2.99, 2.99, 0, $False, $False), [CodepadSegment]::Line(15, 5), [CodepadSegment]::Arc(13, 2.5, 2.5, 2.5, 0, $False, $False))),
-                [CodepadFigure]::new(14, 5.5, $true, [CodepadSegment[]]@([CodepadSegment]::Cubic(14, 6.33, 13.33, 7, 12.5, 7), [CodepadSegment]::Line(12, 7), [CodepadSegment]::Line(12, 4), [CodepadSegment]::Line(12.5, 4), [CodepadSegment]::Cubic(13.33, 4, 14, 4.67, 14, 5.5)))))))
-        $icons['check'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(13.78, 4.22, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(13.78, 5.279999999999999, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(6.529999999999999, 12.53), [CodepadSegment]::Arc(5.469999999999999, 12.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(2.22, 9.28), [CodepadSegment]::Arc(3.2800000000000002, 8.219999999999999, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(6, 10.94), [CodepadSegment]::Line(12.719999999999999, 4.22), [CodepadSegment]::Arc(13.78, 4.22, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['chevronDown'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(3.2, 5.2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(4.26, 5.2, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8, 8.94), [CodepadSegment]::Line(11.74, 5.199999999999999), [CodepadSegment]::Arc(12.8, 6.26, 0.75, 0.75, 0, $True, $True), [CodepadSegment]::Line(8.530000000000001, 10.53), [CodepadSegment]::Arc(7.470000000000001, 10.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(3.2, 6.26), [CodepadSegment]::Arc(3.2, 5.199999999999999, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['chevronRight'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(5.2, 3.2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(6.26, 3.2, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(10.53, 7.47), [CodepadSegment]::Arc(10.53, 8.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(6.26, 12.799999999999999), [CodepadSegment]::Arc(5.199999999999999, 11.739999999999998, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8.94, 8), [CodepadSegment]::Line(5.2, 4.26), [CodepadSegment]::Arc(5.2, 3.1999999999999997, 0.75, 0.75, 0, $False, $True)))))))
-        $icons['theme'] = [CodepadIcon]::new(16,16,[CodepadShape[]]@(
-            [CodepadShape]::new('',1,[CodepadFigure[]]@(
-                [CodepadFigure]::new(8,4,$true,[CodepadSegment[]]@([CodepadSegment]::Arc(8,12,4,4,0,$true,$false),[CodepadSegment]::Arc(8,4,4,4,0,$false,$false))),
-                [CodepadFigure]::new(7.25,0.75,$true,[CodepadSegment[]]@([CodepadSegment]::Line(8.75,0.75),[CodepadSegment]::Line(8.75,3),[CodepadSegment]::Line(7.25,3))),
-                [CodepadFigure]::new(7.25,13,$true,[CodepadSegment[]]@([CodepadSegment]::Line(8.75,13),[CodepadSegment]::Line(8.75,15.25),[CodepadSegment]::Line(7.25,15.25))),
-                [CodepadFigure]::new(0.75,7.25,$true,[CodepadSegment[]]@([CodepadSegment]::Line(3,7.25),[CodepadSegment]::Line(3,8.75),[CodepadSegment]::Line(0.75,8.75))),
-                [CodepadFigure]::new(13,7.25,$true,[CodepadSegment[]]@([CodepadSegment]::Line(15.25,7.25),[CodepadSegment]::Line(15.25,8.75),[CodepadSegment]::Line(13,8.75)))))))
-        $icons['font'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(3.5, 13, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5.3, 13), [CodepadSegment]::Line(6.4, 10), [CodepadSegment]::Line(9.600000000000001, 10), [CodepadSegment]::Line(10.700000000000001, 13), [CodepadSegment]::Line(12.500000000000002, 13), [CodepadSegment]::Line(8.8, 2.5), [CodepadSegment]::Line(7.2, 2.5), [CodepadSegment]::Line(3.5, 13))),
-                [CodepadFigure]::new(6.9, 8.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(8, 5.3), [CodepadSegment]::Line(9.1, 8.5), [CodepadSegment]::Line(6.9, 8.5)))))))
-        $icons['wordWrap'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(2, 3.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(14, 3.5), [CodepadSegment]::Line(14, 5), [CodepadSegment]::Line(2, 5), [CodepadSegment]::Line(2, 3.5))),
-                [CodepadFigure]::new(2, 7.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(11, 7.5), [CodepadSegment]::Arc(11, 12.5, 2.5, 2.5, 0, $True, $True), [CodepadSegment]::Line(8.5, 12.5), [CodepadSegment]::Line(8.5, 11), [CodepadSegment]::Line(11, 11), [CodepadSegment]::Arc(11, 9, 1, 1, 0, $True, $False), [CodepadSegment]::Line(2, 9), [CodepadSegment]::Line(2, 7.5))),
-                [CodepadFigure]::new(2, 11.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(6.5, 11.5), [CodepadSegment]::Line(6.5, 13), [CodepadSegment]::Line(2, 13), [CodepadSegment]::Line(2, 11.5))))),
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(8, 10.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5.5, 12.5), [CodepadSegment]::Line(8, 14.5), [CodepadSegment]::Line(8, 10.5)))))))
-        $icons['formatting'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(12.8, 1.2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(11.4, 1.2, 1, 1, 0, $False, $False), [CodepadSegment]::Line(7.5, 5.1), [CodepadSegment]::Line(10.9, 8.5), [CodepadSegment]::Line(14.8, 4.6), [CodepadSegment]::Arc(14.8, 3.1999999999999997, 1, 1, 0, $False, $False), [CodepadSegment]::Line(12.8, 1.1999999999999997))),
-                [CodepadFigure]::new(6.8, 5.8, $true, [CodepadSegment[]]@([CodepadSegment]::Line(2.2, 10.4), [CodepadSegment]::Cubic(2, 10.6, 1.9000000000000001, 10.9, 1.9000000000000001, 11.200000000000001), [CodepadSegment]::Line(1.9000000000000001, 13.5), [CodepadSegment]::Cubic(1.9000000000000001, 13.8, 2.1, 14, 2.4000000000000004, 14), [CodepadSegment]::Line(4.7, 14), [CodepadSegment]::Cubic(5, 14, 5.3, 13.9, 5.5, 13.7), [CodepadSegment]::Line(10.1, 9.1), [CodepadSegment]::Line(6.8999999999999995, 5.8)))))))
-        $icons['openFiles'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(3, 2, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(1, 4, 2, 2, 0, $False, $False), [CodepadSegment]::Line(1, 12), [CodepadSegment]::Arc(3, 14, 2, 2, 0, $False, $False), [CodepadSegment]::Line(11, 14), [CodepadSegment]::Arc(13, 12, 2, 2, 0, $False, $False), [CodepadSegment]::Line(13, 9.5), [CodepadSegment]::Line(11.5, 9.5), [CodepadSegment]::Line(11.5, 12), [CodepadSegment]::Arc(11, 12.5, 0.5, 0.5, 0, $False, $True), [CodepadSegment]::Line(3, 12.5), [CodepadSegment]::Arc(2.5, 12, 0.5, 0.5, 0, $False, $True), [CodepadSegment]::Line(2.5, 4), [CodepadSegment]::Arc(3, 3.5, 0.5, 0.5, 0, $False, $True), [CodepadSegment]::Line(5.5, 3.5), [CodepadSegment]::Line(5.5, 2), [CodepadSegment]::Line(3, 2))),
-                [CodepadFigure]::new(10, 2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(10, 3.5), [CodepadSegment]::Line(12.44, 3.5), [CodepadSegment]::Line(6.72, 9.22), [CodepadSegment]::Line(7.779999999999999, 10.280000000000001), [CodepadSegment]::Line(13.5, 4.56), [CodepadSegment]::Line(13.5, 7), [CodepadSegment]::Line(15, 7), [CodepadSegment]::Line(15, 2), [CodepadSegment]::Line(10, 2)))))))
-        $icons['tabsApp'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(2, 3, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(1, 4, 1, 1, 0, $False, $False), [CodepadSegment]::Line(1, 12), [CodepadSegment]::Arc(2, 13, 1, 1, 0, $False, $False), [CodepadSegment]::Line(14, 13), [CodepadSegment]::Arc(15, 12, 1, 1, 0, $False, $False), [CodepadSegment]::Line(15, 4), [CodepadSegment]::Arc(14, 3, 1, 1, 0, $False, $False), [CodepadSegment]::Line(2, 3))),
-                [CodepadFigure]::new(2, 4.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(14, 4.5), [CodepadSegment]::Line(14, 5.5), [CodepadSegment]::Line(2, 5.5), [CodepadSegment]::Line(2, 4.5))),
-                [CodepadFigure]::new(2, 7, $true, [CodepadSegment[]]@([CodepadSegment]::Line(14, 7), [CodepadSegment]::Line(14, 13), [CodepadSegment]::Line(2, 13), [CodepadSegment]::Line(2, 7)))))))
-        $icons['recentFiles'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(8, 1, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 15, 7, 7, 0, $True, $False), [CodepadSegment]::Arc(8, 1, 7, 7, 0, $False, $False))),
-                [CodepadFigure]::new(8, 2.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(8, 13.5, 5.5, 5.5, 0, $True, $True), [CodepadSegment]::Arc(8, 2.5, 5.5, 5.5, 0, $False, $True))),
-                [CodepadFigure]::new(7.25, 4.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(7.25, 8.5), [CodepadSegment]::Cubic(7.25, 8.7, 7.33, 8.89, 7.47, 9.03), [CodepadSegment]::Line(9.969999999999999, 11.53), [CodepadSegment]::Line(11.03, 10.469999999999999), [CodepadSegment]::Line(8.75, 8.19), [CodepadSegment]::Line(8.75, 4.5), [CodepadSegment]::Line(7.25, 4.5)))))))
-        $icons['spellCheck'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(2.5, 9, $true, [CodepadSegment[]]@([CodepadSegment]::Line(3.6, 9), [CodepadSegment]::Line(4.2, 7.2), [CodepadSegment]::Line(6.2, 7.2), [CodepadSegment]::Line(6.8, 9), [CodepadSegment]::Line(7.9, 9), [CodepadSegment]::Line(5.6, 2.5), [CodepadSegment]::Line(4.3, 2.5), [CodepadSegment]::Line(2.5, 9))),
-                [CodepadFigure]::new(4.5, 6.3, $true, [CodepadSegment[]]@([CodepadSegment]::Line(5.2, 4.199999999999999), [CodepadSegment]::Line(5.9, 6.299999999999999), [CodepadSegment]::Line(4.5, 6.299999999999999))),
-                [CodepadFigure]::new(10.7, 9, $true, [CodepadSegment[]]@([CodepadSegment]::Line(12.299999999999999, 9), [CodepadSegment]::Cubic(13.399999999999999, 9, 14.1, 8.3, 14.1, 7.3), [CodepadSegment]::Cubic(14.1, 6.7, 13.799999999999999, 6.199999999999999, 13.2, 6), [CodepadSegment]::Cubic(13.6, 5.8, 13.899999999999999, 5.4, 13.899999999999999, 4.8), [CodepadSegment]::Cubic(13.899999999999999, 3.9, 13.2, 3.1999999999999997, 12.2, 3.1999999999999997), [CodepadSegment]::Line(10.7, 3.1999999999999997), [CodepadSegment]::Line(10.7, 9))),
-                [CodepadFigure]::new(11.7, 3.4000000000000004, $true, [CodepadSegment[]]@([CodepadSegment]::Line(12.299999999999999, 3.4000000000000004), [CodepadSegment]::Cubic(12.7, 3.4000000000000004, 12.999999999999998, 3.7, 12.999999999999998, 4.1000000000000005), [CodepadSegment]::Cubic(12.999999999999998, 4.500000000000001, 12.699999999999998, 4.800000000000001, 12.299999999999999, 4.800000000000001), [CodepadSegment]::Line(11.7, 4.800000000000001), [CodepadSegment]::Line(11.7, 3.4))),
-                [CodepadFigure]::new(11.7, 5.7, $true, [CodepadSegment[]]@([CodepadSegment]::Line(12.399999999999999, 5.7), [CodepadSegment]::Cubic(12.899999999999999, 5.7, 13.2, 6, 13.2, 6.5), [CodepadSegment]::Cubic(13.2, 7, 12.899999999999999, 7.3, 12.399999999999999, 7.3), [CodepadSegment]::Line(11.7, 7.3), [CodepadSegment]::Line(11.7, 5.7))),
-                [CodepadFigure]::new(10.8, 11.2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(8.200000000000001, 13.799999999999999), [CodepadSegment]::Line(7.100000000000001, 12.7), [CodepadSegment]::Line(6.400000000000001, 13.399999999999999), [CodepadSegment]::Line(8.200000000000001, 15.2), [CodepadSegment]::Line(11.5, 11.899999999999999), [CodepadSegment]::Line(10.8, 11.2)))))))
-        $icons['search'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(11.74, 10.68, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(10.68, 11.74, 6, 6, 0, $True, $False), [CodepadSegment]::Line(14.15, 15.21), [CodepadSegment]::Arc(15.21, 14.15, 0.75, 0.75, 0, $False, $False), [CodepadSegment]::Line(11.74, 10.68))),
-                [CodepadFigure]::new(11, 6.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(2, 6.5, 4.5, 4.5, 0, $True, $True), [CodepadSegment]::Arc(11, 6.5, 4.5, 4.5, 0, $False, $True)))))))
-        $icons['arrowUp'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(8, 3.2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(12.27, 7.47), [CodepadSegment]::Arc(11.209999999999999, 8.53, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8, 5.31), [CodepadSegment]::Line(4.79, 8.53), [CodepadSegment]::Arc(3.73, 7.469999999999999, 0.75, 0.75, 0, $True, $True), [CodepadSegment]::Line(8, 3.2)))))))
-        $icons['arrowDown'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(8, 12.8, $true, [CodepadSegment[]]@([CodepadSegment]::Line(3.73, 8.53), [CodepadSegment]::Arc(4.79, 7.469999999999999, 0.75, 0.75, 0, $False, $True), [CodepadSegment]::Line(8, 10.69), [CodepadSegment]::Line(11.21, 7.469999999999999), [CodepadSegment]::Arc(12.270000000000001, 8.53, 0.75, 0.75, 0, $True, $True), [CodepadSegment]::Line(8, 12.8)))))))
-        $icons['caseSensitive'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(3.2, 11.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(4.5, 11.5), [CodepadSegment]::Line(5.3, 9.3), [CodepadSegment]::Line(7.699999999999999, 9.3), [CodepadSegment]::Line(8.5, 11.5), [CodepadSegment]::Line(9.8, 11.5), [CodepadSegment]::Line(6.8, 3.5), [CodepadSegment]::Line(5.2, 3.5), [CodepadSegment]::Line(3.2, 11.5))),
-                [CodepadFigure]::new(5.7, 8.2, $true, [CodepadSegment[]]@([CodepadSegment]::Line(6.5, 5.8999999999999995), [CodepadSegment]::Line(7.3, 8.2), [CodepadSegment]::Line(5.7, 8.2))),
-                [CodepadFigure]::new(12.5, 11.5, $true, [CodepadSegment[]]@([CodepadSegment]::Line(13.7, 11.5), [CodepadSegment]::Line(13.7, 7), [CodepadSegment]::Cubic(13.7, 6.1, 13.1, 5.5, 12.2, 5.5), [CodepadSegment]::Cubic(11.299999999999999, 5.5, 10.7, 6.1, 10.7, 7), [CodepadSegment]::Line(10.7, 11.5), [CodepadSegment]::Line(11.899999999999999, 11.5), [CodepadSegment]::Line(11.899999999999999, 10.4), [CodepadSegment]::Cubic(12.099999999999998, 10.8, 12.499999999999998, 11, 12.899999999999999, 11), [CodepadSegment]::Cubic(13.599999999999998, 11, 13.999999999999998, 10.6, 13.999999999999998, 9.9), [CodepadSegment]::Line(13.999999999999998, 7.5), [CodepadSegment]::Line(12.499999999999998, 7.5), [CodepadSegment]::Line(12.499999999999998, 9.9), [CodepadSegment]::Cubic(12.499999999999998, 10.200000000000001, 12.699999999999998, 10.4, 12.999999999999998, 10.4), [CodepadSegment]::Cubic(13.299999999999999, 10.4, 13.499999999999998, 10.200000000000001, 13.499999999999998, 9.9), [CodepadSegment]::Line(13.499999999999998, 8.5), [CodepadSegment]::Line(12.299999999999999, 8.5), [CodepadSegment]::Line(12.299999999999999, 7), [CodepadSegment]::Cubic(12.299999999999999, 6.7, 12.499999999999998, 6.5, 12.799999999999999, 6.5), [CodepadSegment]::Cubic(13.1, 6.5, 13.299999999999999, 6.7, 13.299999999999999, 7), [CodepadSegment]::Line(13.299999999999999, 11.5)))))))
-        $icons['wrapAround'] = [CodepadIcon]::new(16, 16, [CodepadShape[]]@(
-            [CodepadShape]::new('', 1, [CodepadFigure[]]@(
-                [CodepadFigure]::new(2.5, 8.5, $true, [CodepadSegment[]]@([CodepadSegment]::Arc(4.1, 4.6, 5.5, 5.5, 0, $True, $False), [CodepadSegment]::Line(2, 4.6), [CodepadSegment]::Line(2, 3), [CodepadSegment]::Line(6, 3), [CodepadSegment]::Line(6, 7), [CodepadSegment]::Line(4.5, 7), [CodepadSegment]::Line(4.5, 5.5), [CodepadSegment]::Arc(3.3, 8.3, 4, 4, 0, $True, $True), [CodepadSegment]::Line(2, 8.3), [CodepadSegment]::Line(2, 8.5)))))))
+class PowerPadIcons {
+    static [Collections.Generic.Dictionary[string,PowerPadIcon]] All() {
+        $icons = [Collections.Generic.Dictionary[string,PowerPadIcon]]::new([StringComparer]::Ordinal)
+        $icons['app'] = [PowerPadIcon]::new(24, 24, [PowerPadShape[]]@(
+            [PowerPadShape]::new('#0078d4', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(4, 2.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Cubic(4, 1.67, 4.67, 1, 5.5, 1), [PowerPadSegment]::Line(18.5, 1), [PowerPadSegment]::Cubic(19.33, 1, 20, 1.67, 20, 2.5), [PowerPadSegment]::Line(20, 21.5), [PowerPadSegment]::Cubic(20, 22.33, 19.33, 23, 18.5, 23), [PowerPadSegment]::Line(5.5, 23), [PowerPadSegment]::Cubic(4.67, 23, 4, 22.33, 4, 21.5), [PowerPadSegment]::Line(4, 2.5))))),
+            [PowerPadShape]::new('#60cdff', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(7, 6, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(17, 6), [PowerPadSegment]::Line(17, 8), [PowerPadSegment]::Line(7, 8))),
+                [PowerPadFigure]::new(7, 10, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(17, 10), [PowerPadSegment]::Line(17, 12), [PowerPadSegment]::Line(7, 12))),
+                [PowerPadFigure]::new(7, 14, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(13, 14), [PowerPadSegment]::Line(13, 16), [PowerPadSegment]::Line(7, 16))))),
+            [PowerPadShape]::new('#ffffff', 0.8, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(7, 18, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(17, 18), [PowerPadSegment]::Line(17, 19.5), [PowerPadSegment]::Line(7, 19.5)))))))
+        $icons['minimize'] = [PowerPadIcon]::new(10, 10, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(0, 5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(10, 5), [PowerPadSegment]::Line(10, 6), [PowerPadSegment]::Line(0, 6)))))))
+        $icons['maximize'] = [PowerPadIcon]::new(10, 10, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(1, 1, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(9, 1), [PowerPadSegment]::Line(9, 9), [PowerPadSegment]::Line(1, 9), [PowerPadSegment]::Line(1, 1))),
+                [PowerPadFigure]::new(2, 2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(2, 8), [PowerPadSegment]::Line(8, 8), [PowerPadSegment]::Line(8, 2), [PowerPadSegment]::Line(2, 2)))))))
+        $icons['restore'] = [PowerPadIcon]::new(10, 10, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(3, 1, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(9, 1), [PowerPadSegment]::Line(9, 7), [PowerPadSegment]::Line(8, 7), [PowerPadSegment]::Line(8, 2), [PowerPadSegment]::Line(3, 2), [PowerPadSegment]::Line(3, 1))),
+                [PowerPadFigure]::new(1, 3, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(7, 3), [PowerPadSegment]::Line(7, 9), [PowerPadSegment]::Line(1, 9), [PowerPadSegment]::Line(1, 3))),
+                [PowerPadFigure]::new(2, 4, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(2, 8), [PowerPadSegment]::Line(6, 8), [PowerPadSegment]::Line(6, 4), [PowerPadSegment]::Line(2, 4)))))))
+        $icons['close'] = [PowerPadIcon]::new(10, 10, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(1.4, 0.7, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(5, 4.3), [PowerPadSegment]::Line(8.6, 0.7), [PowerPadSegment]::Line(9.3, 1.4), [PowerPadSegment]::Line(5.7, 5), [PowerPadSegment]::Line(9.3, 8.6), [PowerPadSegment]::Line(8.6, 9.3), [PowerPadSegment]::Line(5, 5.7), [PowerPadSegment]::Line(1.4, 9.3), [PowerPadSegment]::Line(0.7, 8.6), [PowerPadSegment]::Line(4.3, 5), [PowerPadSegment]::Line(0.7, 1.4)))))))
+        $icons['plus'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(8, 2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(8.75, 2.75, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(8.75, 7.25), [PowerPadSegment]::Line(13.25, 7.25), [PowerPadSegment]::Arc(13.25, 8.75, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(8.75, 8.75), [PowerPadSegment]::Line(8.75, 13.25), [PowerPadSegment]::Arc(7.25, 13.25, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(7.25, 8.75), [PowerPadSegment]::Line(2.75, 8.75), [PowerPadSegment]::Arc(2.75, 7.25, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(7.25, 7.25), [PowerPadSegment]::Line(7.25, 2.75), [PowerPadSegment]::Arc(8, 2, 0.75, 0.75, 0, $False, $True)))))))
+        $icons['back'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(13.5, 7.25, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(4.86, 7.25), [PowerPadSegment]::Line(8.83, 3.28), [PowerPadSegment]::Arc(7.77, 2.2199999999999998, 0.75, 0.75, 0, $False, $False), [PowerPadSegment]::Line(2.5199999999999996, 7.47), [PowerPadSegment]::Arc(2.5199999999999996, 8.53, 0.75, 0.75, 0, $False, $False), [PowerPadSegment]::Line(7.77, 13.78), [PowerPadSegment]::Arc(8.83, 12.719999999999999, 0.75, 0.75, 0, $True, $False), [PowerPadSegment]::Line(4.86, 8.75), [PowerPadSegment]::Line(13.5, 8.75), [PowerPadSegment]::Arc(13.5, 7.25, 0.75, 0.75, 0, $False, $False)))))))
+        $icons['gear'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(7.07, 1, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(6.09, 1.8, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(5.82, 3.14), [PowerPadSegment]::Arc(4.54, 3.67, 5.03, 5.03, 0, $False, $False), [PowerPadSegment]::Line(3.31, 3.05), [PowerPadSegment]::Arc(2.0700000000000003, 3.36, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(1.13, 5.01), [PowerPadSegment]::Arc(1.2799999999999998, 6.279999999999999, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(2.32, 7.159999999999999), [PowerPadSegment]::Cubic(2.28, 7.4399999999999995, 2.25, 7.719999999999999, 2.25, 7.999999999999999), [PowerPadSegment]::Cubic(2.25, 8.28, 2.28, 8.559999999999999, 2.32, 8.84), [PowerPadSegment]::Line(1.2799999999999998, 9.72), [PowerPadSegment]::Arc(1.13, 10.99, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(2.37, 12.64), [PowerPadSegment]::Arc(3.6100000000000003, 12.950000000000001, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(4.84, 12.330000000000002), [PowerPadSegment]::Cubic(5.24, 12.560000000000002, 5.67, 12.740000000000002, 6.12, 12.860000000000001), [PowerPadSegment]::Line(6.390000000000001, 14.200000000000001), [PowerPadSegment]::Arc(7.370000000000001, 15.000000000000002, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(9.430000000000001, 15.000000000000002), [PowerPadSegment]::Arc(10.410000000000002, 14.200000000000001, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(10.680000000000001, 12.860000000000001), [PowerPadSegment]::Cubic(11.13, 12.740000000000002, 11.560000000000002, 12.56, 11.96, 12.330000000000002), [PowerPadSegment]::Line(13.190000000000001, 12.950000000000001), [PowerPadSegment]::Arc(14.430000000000001, 12.64, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(15.670000000000002, 10.99), [PowerPadSegment]::Arc(15.520000000000001, 9.72, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(14.48, 8.84), [PowerPadSegment]::Cubic(14.52, 8.56, 14.55, 8.28, 14.55, 8), [PowerPadSegment]::Cubic(14.55, 7.720000000000001, 14.520000000000001, 7.4399999999999995, 14.48, 7.16), [PowerPadSegment]::Line(15.52, 6.28), [PowerPadSegment]::Arc(15.67, 5.01, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(13.87, 3.36), [PowerPadSegment]::Arc(12.629999999999999, 3.05, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(11.399999999999999, 3.67), [PowerPadSegment]::Arc(10.12, 3.1399999999999997, 5.03, 5.03, 0, $False, $False), [PowerPadSegment]::Line(9.85, 1.7999999999999996), [PowerPadSegment]::Arc(8.87, 0.9999999999999996, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(7.07, 0.9999999999999996))),
+                [PowerPadFigure]::new(8, 5.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(8, 10.5, 2.5, 2.5, 0, $True, $True), [PowerPadSegment]::Arc(8, 5.5, 2.5, 2.5, 0, $False, $True)))))))
+        $icons['megaphone'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(13, 2.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(11.94, 1.8199999999999998, 0.75, 0.75, 0, $False, $False), [PowerPadSegment]::Line(4.62, 5.08), [PowerPadSegment]::Arc(2, 7.75, 2.75, 2.75, 0, $False, $False), [PowerPadSegment]::Line(2, 8.25), [PowerPadSegment]::Cubic(2, 9.45, 2.7800000000000002, 10.47, 3.88, 10.83), [PowerPadSegment]::Line(3.25, 13.030000000000001), [PowerPadSegment]::Arc(4.2, 13.96, 0.75, 0.75, 0, $False, $False), [PowerPadSegment]::Line(7.07, 13), [PowerPadSegment]::Line(7.550000000000001, 12.84), [PowerPadSegment]::Arc(8.020000000000001, 12.39, 0.75, 0.75, 0, $False, $False), [PowerPadSegment]::Line(8.650000000000002, 10.5), [PowerPadSegment]::Line(11.940000000000001, 10.5), [PowerPadSegment]::Line(12.000000000000002, 10.51), [PowerPadSegment]::Arc(12.800000000000002, 9.85, 0.75, 0.75, 0, $False, $False), [PowerPadSegment]::Line(13.000000000000002, 8.459999999999999), [PowerPadSegment]::Arc(15, 5.5, 2.99, 2.99, 0, $False, $False), [PowerPadSegment]::Line(15, 5), [PowerPadSegment]::Arc(13, 2.5, 2.5, 2.5, 0, $False, $False))),
+                [PowerPadFigure]::new(14, 5.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Cubic(14, 6.33, 13.33, 7, 12.5, 7), [PowerPadSegment]::Line(12, 7), [PowerPadSegment]::Line(12, 4), [PowerPadSegment]::Line(12.5, 4), [PowerPadSegment]::Cubic(13.33, 4, 14, 4.67, 14, 5.5)))))))
+        $icons['check'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(13.78, 4.22, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(13.78, 5.279999999999999, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(6.529999999999999, 12.53), [PowerPadSegment]::Arc(5.469999999999999, 12.53, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(2.22, 9.28), [PowerPadSegment]::Arc(3.2800000000000002, 8.219999999999999, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(6, 10.94), [PowerPadSegment]::Line(12.719999999999999, 4.22), [PowerPadSegment]::Arc(13.78, 4.22, 0.75, 0.75, 0, $False, $True)))))))
+        $icons['chevronDown'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(3.2, 5.2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(4.26, 5.2, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(8, 8.94), [PowerPadSegment]::Line(11.74, 5.199999999999999), [PowerPadSegment]::Arc(12.8, 6.26, 0.75, 0.75, 0, $True, $True), [PowerPadSegment]::Line(8.530000000000001, 10.53), [PowerPadSegment]::Arc(7.470000000000001, 10.53, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(3.2, 6.26), [PowerPadSegment]::Arc(3.2, 5.199999999999999, 0.75, 0.75, 0, $False, $True)))))))
+        $icons['chevronRight'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(5.2, 3.2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(6.26, 3.2, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(10.53, 7.47), [PowerPadSegment]::Arc(10.53, 8.53, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(6.26, 12.799999999999999), [PowerPadSegment]::Arc(5.199999999999999, 11.739999999999998, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(8.94, 8), [PowerPadSegment]::Line(5.2, 4.26), [PowerPadSegment]::Arc(5.2, 3.1999999999999997, 0.75, 0.75, 0, $False, $True)))))))
+        $icons['theme'] = [PowerPadIcon]::new(16,16,[PowerPadShape[]]@(
+            [PowerPadShape]::new('',1,[PowerPadFigure[]]@(
+                [PowerPadFigure]::new(8,4,$true,[PowerPadSegment[]]@([PowerPadSegment]::Arc(8,12,4,4,0,$true,$false),[PowerPadSegment]::Arc(8,4,4,4,0,$false,$false))),
+                [PowerPadFigure]::new(7.25,0.75,$true,[PowerPadSegment[]]@([PowerPadSegment]::Line(8.75,0.75),[PowerPadSegment]::Line(8.75,3),[PowerPadSegment]::Line(7.25,3))),
+                [PowerPadFigure]::new(7.25,13,$true,[PowerPadSegment[]]@([PowerPadSegment]::Line(8.75,13),[PowerPadSegment]::Line(8.75,15.25),[PowerPadSegment]::Line(7.25,15.25))),
+                [PowerPadFigure]::new(0.75,7.25,$true,[PowerPadSegment[]]@([PowerPadSegment]::Line(3,7.25),[PowerPadSegment]::Line(3,8.75),[PowerPadSegment]::Line(0.75,8.75))),
+                [PowerPadFigure]::new(13,7.25,$true,[PowerPadSegment[]]@([PowerPadSegment]::Line(15.25,7.25),[PowerPadSegment]::Line(15.25,8.75),[PowerPadSegment]::Line(13,8.75)))))))
+        $icons['font'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(3.5, 13, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(5.3, 13), [PowerPadSegment]::Line(6.4, 10), [PowerPadSegment]::Line(9.600000000000001, 10), [PowerPadSegment]::Line(10.700000000000001, 13), [PowerPadSegment]::Line(12.500000000000002, 13), [PowerPadSegment]::Line(8.8, 2.5), [PowerPadSegment]::Line(7.2, 2.5), [PowerPadSegment]::Line(3.5, 13))),
+                [PowerPadFigure]::new(6.9, 8.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(8, 5.3), [PowerPadSegment]::Line(9.1, 8.5), [PowerPadSegment]::Line(6.9, 8.5)))))))
+        $icons['wordWrap'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(2, 3.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(14, 3.5), [PowerPadSegment]::Line(14, 5), [PowerPadSegment]::Line(2, 5), [PowerPadSegment]::Line(2, 3.5))),
+                [PowerPadFigure]::new(2, 7.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(11, 7.5), [PowerPadSegment]::Arc(11, 12.5, 2.5, 2.5, 0, $True, $True), [PowerPadSegment]::Line(8.5, 12.5), [PowerPadSegment]::Line(8.5, 11), [PowerPadSegment]::Line(11, 11), [PowerPadSegment]::Arc(11, 9, 1, 1, 0, $True, $False), [PowerPadSegment]::Line(2, 9), [PowerPadSegment]::Line(2, 7.5))),
+                [PowerPadFigure]::new(2, 11.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(6.5, 11.5), [PowerPadSegment]::Line(6.5, 13), [PowerPadSegment]::Line(2, 13), [PowerPadSegment]::Line(2, 11.5))))),
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(8, 10.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(5.5, 12.5), [PowerPadSegment]::Line(8, 14.5), [PowerPadSegment]::Line(8, 10.5)))))))
+        $icons['formatting'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(12.8, 1.2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(11.4, 1.2, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(7.5, 5.1), [PowerPadSegment]::Line(10.9, 8.5), [PowerPadSegment]::Line(14.8, 4.6), [PowerPadSegment]::Arc(14.8, 3.1999999999999997, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(12.8, 1.1999999999999997))),
+                [PowerPadFigure]::new(6.8, 5.8, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(2.2, 10.4), [PowerPadSegment]::Cubic(2, 10.6, 1.9000000000000001, 10.9, 1.9000000000000001, 11.200000000000001), [PowerPadSegment]::Line(1.9000000000000001, 13.5), [PowerPadSegment]::Cubic(1.9000000000000001, 13.8, 2.1, 14, 2.4000000000000004, 14), [PowerPadSegment]::Line(4.7, 14), [PowerPadSegment]::Cubic(5, 14, 5.3, 13.9, 5.5, 13.7), [PowerPadSegment]::Line(10.1, 9.1), [PowerPadSegment]::Line(6.8999999999999995, 5.8)))))))
+        $icons['openFiles'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(3, 2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(1, 4, 2, 2, 0, $False, $False), [PowerPadSegment]::Line(1, 12), [PowerPadSegment]::Arc(3, 14, 2, 2, 0, $False, $False), [PowerPadSegment]::Line(11, 14), [PowerPadSegment]::Arc(13, 12, 2, 2, 0, $False, $False), [PowerPadSegment]::Line(13, 9.5), [PowerPadSegment]::Line(11.5, 9.5), [PowerPadSegment]::Line(11.5, 12), [PowerPadSegment]::Arc(11, 12.5, 0.5, 0.5, 0, $False, $True), [PowerPadSegment]::Line(3, 12.5), [PowerPadSegment]::Arc(2.5, 12, 0.5, 0.5, 0, $False, $True), [PowerPadSegment]::Line(2.5, 4), [PowerPadSegment]::Arc(3, 3.5, 0.5, 0.5, 0, $False, $True), [PowerPadSegment]::Line(5.5, 3.5), [PowerPadSegment]::Line(5.5, 2), [PowerPadSegment]::Line(3, 2))),
+                [PowerPadFigure]::new(10, 2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(10, 3.5), [PowerPadSegment]::Line(12.44, 3.5), [PowerPadSegment]::Line(6.72, 9.22), [PowerPadSegment]::Line(7.779999999999999, 10.280000000000001), [PowerPadSegment]::Line(13.5, 4.56), [PowerPadSegment]::Line(13.5, 7), [PowerPadSegment]::Line(15, 7), [PowerPadSegment]::Line(15, 2), [PowerPadSegment]::Line(10, 2)))))))
+        $icons['tabsApp'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(2, 3, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(1, 4, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(1, 12), [PowerPadSegment]::Arc(2, 13, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(14, 13), [PowerPadSegment]::Arc(15, 12, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(15, 4), [PowerPadSegment]::Arc(14, 3, 1, 1, 0, $False, $False), [PowerPadSegment]::Line(2, 3))),
+                [PowerPadFigure]::new(2, 4.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(14, 4.5), [PowerPadSegment]::Line(14, 5.5), [PowerPadSegment]::Line(2, 5.5), [PowerPadSegment]::Line(2, 4.5))),
+                [PowerPadFigure]::new(2, 7, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(14, 7), [PowerPadSegment]::Line(14, 13), [PowerPadSegment]::Line(2, 13), [PowerPadSegment]::Line(2, 7)))))))
+        $icons['recentFiles'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(8, 1, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(8, 15, 7, 7, 0, $True, $False), [PowerPadSegment]::Arc(8, 1, 7, 7, 0, $False, $False))),
+                [PowerPadFigure]::new(8, 2.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(8, 13.5, 5.5, 5.5, 0, $True, $True), [PowerPadSegment]::Arc(8, 2.5, 5.5, 5.5, 0, $False, $True))),
+                [PowerPadFigure]::new(7.25, 4.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(7.25, 8.5), [PowerPadSegment]::Cubic(7.25, 8.7, 7.33, 8.89, 7.47, 9.03), [PowerPadSegment]::Line(9.969999999999999, 11.53), [PowerPadSegment]::Line(11.03, 10.469999999999999), [PowerPadSegment]::Line(8.75, 8.19), [PowerPadSegment]::Line(8.75, 4.5), [PowerPadSegment]::Line(7.25, 4.5)))))))
+        $icons['spellCheck'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(2.5, 9, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(3.6, 9), [PowerPadSegment]::Line(4.2, 7.2), [PowerPadSegment]::Line(6.2, 7.2), [PowerPadSegment]::Line(6.8, 9), [PowerPadSegment]::Line(7.9, 9), [PowerPadSegment]::Line(5.6, 2.5), [PowerPadSegment]::Line(4.3, 2.5), [PowerPadSegment]::Line(2.5, 9))),
+                [PowerPadFigure]::new(4.5, 6.3, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(5.2, 4.199999999999999), [PowerPadSegment]::Line(5.9, 6.299999999999999), [PowerPadSegment]::Line(4.5, 6.299999999999999))),
+                [PowerPadFigure]::new(10.7, 9, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(12.299999999999999, 9), [PowerPadSegment]::Cubic(13.399999999999999, 9, 14.1, 8.3, 14.1, 7.3), [PowerPadSegment]::Cubic(14.1, 6.7, 13.799999999999999, 6.199999999999999, 13.2, 6), [PowerPadSegment]::Cubic(13.6, 5.8, 13.899999999999999, 5.4, 13.899999999999999, 4.8), [PowerPadSegment]::Cubic(13.899999999999999, 3.9, 13.2, 3.1999999999999997, 12.2, 3.1999999999999997), [PowerPadSegment]::Line(10.7, 3.1999999999999997), [PowerPadSegment]::Line(10.7, 9))),
+                [PowerPadFigure]::new(11.7, 3.4000000000000004, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(12.299999999999999, 3.4000000000000004), [PowerPadSegment]::Cubic(12.7, 3.4000000000000004, 12.999999999999998, 3.7, 12.999999999999998, 4.1000000000000005), [PowerPadSegment]::Cubic(12.999999999999998, 4.500000000000001, 12.699999999999998, 4.800000000000001, 12.299999999999999, 4.800000000000001), [PowerPadSegment]::Line(11.7, 4.800000000000001), [PowerPadSegment]::Line(11.7, 3.4))),
+                [PowerPadFigure]::new(11.7, 5.7, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(12.399999999999999, 5.7), [PowerPadSegment]::Cubic(12.899999999999999, 5.7, 13.2, 6, 13.2, 6.5), [PowerPadSegment]::Cubic(13.2, 7, 12.899999999999999, 7.3, 12.399999999999999, 7.3), [PowerPadSegment]::Line(11.7, 7.3), [PowerPadSegment]::Line(11.7, 5.7))),
+                [PowerPadFigure]::new(10.8, 11.2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(8.200000000000001, 13.799999999999999), [PowerPadSegment]::Line(7.100000000000001, 12.7), [PowerPadSegment]::Line(6.400000000000001, 13.399999999999999), [PowerPadSegment]::Line(8.200000000000001, 15.2), [PowerPadSegment]::Line(11.5, 11.899999999999999), [PowerPadSegment]::Line(10.8, 11.2)))))))
+        $icons['search'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(11.74, 10.68, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(10.68, 11.74, 6, 6, 0, $True, $False), [PowerPadSegment]::Line(14.15, 15.21), [PowerPadSegment]::Arc(15.21, 14.15, 0.75, 0.75, 0, $False, $False), [PowerPadSegment]::Line(11.74, 10.68))),
+                [PowerPadFigure]::new(11, 6.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(2, 6.5, 4.5, 4.5, 0, $True, $True), [PowerPadSegment]::Arc(11, 6.5, 4.5, 4.5, 0, $False, $True)))))))
+        $icons['arrowUp'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(8, 3.2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(12.27, 7.47), [PowerPadSegment]::Arc(11.209999999999999, 8.53, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(8, 5.31), [PowerPadSegment]::Line(4.79, 8.53), [PowerPadSegment]::Arc(3.73, 7.469999999999999, 0.75, 0.75, 0, $True, $True), [PowerPadSegment]::Line(8, 3.2)))))))
+        $icons['arrowDown'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(8, 12.8, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(3.73, 8.53), [PowerPadSegment]::Arc(4.79, 7.469999999999999, 0.75, 0.75, 0, $False, $True), [PowerPadSegment]::Line(8, 10.69), [PowerPadSegment]::Line(11.21, 7.469999999999999), [PowerPadSegment]::Arc(12.270000000000001, 8.53, 0.75, 0.75, 0, $True, $True), [PowerPadSegment]::Line(8, 12.8)))))))
+        $icons['caseSensitive'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(3.2, 11.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(4.5, 11.5), [PowerPadSegment]::Line(5.3, 9.3), [PowerPadSegment]::Line(7.699999999999999, 9.3), [PowerPadSegment]::Line(8.5, 11.5), [PowerPadSegment]::Line(9.8, 11.5), [PowerPadSegment]::Line(6.8, 3.5), [PowerPadSegment]::Line(5.2, 3.5), [PowerPadSegment]::Line(3.2, 11.5))),
+                [PowerPadFigure]::new(5.7, 8.2, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(6.5, 5.8999999999999995), [PowerPadSegment]::Line(7.3, 8.2), [PowerPadSegment]::Line(5.7, 8.2))),
+                [PowerPadFigure]::new(12.5, 11.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Line(13.7, 11.5), [PowerPadSegment]::Line(13.7, 7), [PowerPadSegment]::Cubic(13.7, 6.1, 13.1, 5.5, 12.2, 5.5), [PowerPadSegment]::Cubic(11.299999999999999, 5.5, 10.7, 6.1, 10.7, 7), [PowerPadSegment]::Line(10.7, 11.5), [PowerPadSegment]::Line(11.899999999999999, 11.5), [PowerPadSegment]::Line(11.899999999999999, 10.4), [PowerPadSegment]::Cubic(12.099999999999998, 10.8, 12.499999999999998, 11, 12.899999999999999, 11), [PowerPadSegment]::Cubic(13.599999999999998, 11, 13.999999999999998, 10.6, 13.999999999999998, 9.9), [PowerPadSegment]::Line(13.999999999999998, 7.5), [PowerPadSegment]::Line(12.499999999999998, 7.5), [PowerPadSegment]::Line(12.499999999999998, 9.9), [PowerPadSegment]::Cubic(12.499999999999998, 10.200000000000001, 12.699999999999998, 10.4, 12.999999999999998, 10.4), [PowerPadSegment]::Cubic(13.299999999999999, 10.4, 13.499999999999998, 10.200000000000001, 13.499999999999998, 9.9), [PowerPadSegment]::Line(13.499999999999998, 8.5), [PowerPadSegment]::Line(12.299999999999999, 8.5), [PowerPadSegment]::Line(12.299999999999999, 7), [PowerPadSegment]::Cubic(12.299999999999999, 6.7, 12.499999999999998, 6.5, 12.799999999999999, 6.5), [PowerPadSegment]::Cubic(13.1, 6.5, 13.299999999999999, 6.7, 13.299999999999999, 7), [PowerPadSegment]::Line(13.299999999999999, 11.5)))))))
+        $icons['wrapAround'] = [PowerPadIcon]::new(16, 16, [PowerPadShape[]]@(
+            [PowerPadShape]::new('', 1, [PowerPadFigure[]]@(
+                [PowerPadFigure]::new(2.5, 8.5, $true, [PowerPadSegment[]]@([PowerPadSegment]::Arc(4.1, 4.6, 5.5, 5.5, 0, $True, $False), [PowerPadSegment]::Line(2, 4.6), [PowerPadSegment]::Line(2, 3), [PowerPadSegment]::Line(6, 3), [PowerPadSegment]::Line(6, 7), [PowerPadSegment]::Line(4.5, 7), [PowerPadSegment]::Line(4.5, 5.5), [PowerPadSegment]::Arc(3.3, 8.3, 4, 4, 0, $True, $True), [PowerPadSegment]::Line(2, 8.3), [PowerPadSegment]::Line(2, 8.5)))))))
         return $icons
     }
 }
@@ -3350,13 +3350,13 @@ class CodepadIcons {
 # Direct2D and DirectWrite through their COM interfaces: slots checked against Windows SDK 10.0.26100.0. Each COM
 # method is a pointer stub called with the slot's address and the object; each export is a library import. Every COM
 # object and temporary allocation has an explicit owner.
-class CodepadSpellingSpan {
+class PowerPadSpellingSpan {
     [uint]$Start
     [uint]$Length
-    CodepadSpellingSpan([uint]$Start,[uint]$Length){$this.Start=$Start;$this.Length=$Length}
+    PowerPadSpellingSpan([uint]$Start,[uint]$Length){$this.Start=$Start;$this.Length=$Length}
 }
 
-class CodepadGraphics {
+class PowerPadGraphics {
     [System.Runtime.InteropServices.UnmanagedCallConv(CallConvs = [System.Runtime.CompilerServices.CallConvStdcall])]
     static [int] GetPrintLineMetrics([IntPtr]$method,[IntPtr]$layout,[IntPtr]$rows,[uint]$capacity,[IntPtr]$count) { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('comdlg32.dll')]
@@ -3390,7 +3390,7 @@ class CodepadGraphics {
             try{
                 [int]$count=$this.Metrics($layout).Lines
                 $metrics=[Runtime.InteropServices.Marshal]::AllocHGlobal($count*24)
-                [CodepadGraphics]::Check([CodepadGraphics]::GetPrintLineMetrics([CodepadGraphics]::Slot($layout,59),$layout,$metrics,[uint]$count,$this.scratch))
+                [PowerPadGraphics]::Check([PowerPadGraphics]::GetPrintLineMetrics([PowerPadGraphics]::Slot($layout,59),$layout,$metrics,[uint]$count,$this.scratch))
                 [int]$offset=0
                 for($i=0;$i -lt [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch);$i++){
                     [int]$length=[Runtime.InteropServices.Marshal]::ReadInt32($metrics,$i*24)
@@ -3405,8 +3405,8 @@ class CodepadGraphics {
         return $result.ToArray()
     }
 
-    [CodepadPrintLayout] PaginatePrint([string]$Text,[string]$Family,[bool]$Landscape,[double]$Margin){
-        $paper=[CodepadPrintLayout]::new()
+    [PowerPadPrintLayout] PaginatePrint([string]$Text,[string]$Family,[bool]$Landscape,[double]$Margin){
+        $paper=[PowerPadPrintLayout]::new()
         $paper.Width=816
         $paper.Height=1056
         if($Landscape){$paper.Width=1056;$paper.Height=816}
@@ -3419,7 +3419,7 @@ class CodepadGraphics {
         return $paper
     }
 
-    [void] PrintDocument([IntPtr]$Owner,[string]$Title,[CodepadPrintLayout]$Paper){
+    [void] PrintDocument([IntPtr]$Owner,[string]$Title,[PowerPadPrintLayout]$Paper){
         $zero=[IntPtr]::Zero
         $dialog=[Runtime.InteropServices.Marshal]::AllocHGlobal(120)
         try{
@@ -3435,7 +3435,7 @@ class CodepadGraphics {
             if($lastAvailable -gt 32767){$lastAvailable-=65536}
             [Runtime.InteropServices.Marshal]::WriteInt16($dialog,50,[short]$lastAvailable)
             [Runtime.InteropServices.Marshal]::WriteInt16($dialog,52,[short]1)
-            if([CodepadGraphics]::PrintDlgW($dialog) -eq 0){
+            if([PowerPadGraphics]::PrintDlgW($dialog) -eq 0){
                 $errorCode=[Win32FileDialog]::CommDlgExtendedError()
                 if($errorCode -ne 0){throw [InvalidOperationException]::new('Windows could not select a printer. Print dialog error '+$errorCode+'.')}
                 return
@@ -3455,7 +3455,7 @@ class CodepadGraphics {
             $this.PrintToDC($dc,$Title,$Paper,$first,$last,$output)
         }finally{
             $dc=[Runtime.InteropServices.Marshal]::ReadIntPtr($dialog,32)
-            if($dc -ne $zero){$null=[CodepadWindow]::DeleteDC($dc)}
+            if($dc -ne $zero){$null=[PowerPadWindow]::DeleteDC($dc)}
             $devMode=[Runtime.InteropServices.Marshal]::ReadIntPtr($dialog,16)
             $devNames=[Runtime.InteropServices.Marshal]::ReadIntPtr($dialog,24)
             if($devMode -ne $zero){$null=[Win32Clipboard]::GlobalFree($devMode)}
@@ -3464,15 +3464,15 @@ class CodepadGraphics {
         }
     }
 
-    [void] PrintToDC([IntPtr]$dc,[string]$Title,[CodepadPrintLayout]$Paper,[int]$FirstPage,[int]$LastPage,[string]$Output){
+    [void] PrintToDC([IntPtr]$dc,[string]$Title,[PowerPadPrintLayout]$Paper,[int]$FirstPage,[int]$LastPage,[string]$Output){
         $zero=[IntPtr]::Zero
         $info=$zero;$caption=$zero;$fontName=$zero;$rect=$zero;$font=$zero;$oldFont=$zero;$outputPath=$zero
         $printing=$false
         try{
-            [int]$dpiX=[CodepadGraphics]::GetDeviceCaps($dc,88)
-            [int]$dpiY=[CodepadGraphics]::GetDeviceCaps($dc,90)
-            [int]$physicalWidth=[CodepadGraphics]::GetDeviceCaps($dc,110)
-            [int]$physicalHeight=[CodepadGraphics]::GetDeviceCaps($dc,111)
+            [int]$dpiX=[PowerPadGraphics]::GetDeviceCaps($dc,88)
+            [int]$dpiY=[PowerPadGraphics]::GetDeviceCaps($dc,90)
+            [int]$physicalWidth=[PowerPadGraphics]::GetDeviceCaps($dc,110)
+            [int]$physicalHeight=[PowerPadGraphics]::GetDeviceCaps($dc,111)
             if($dpiX -le 0 -or $dpiY -le 0 -or $physicalWidth -le 0 -or $physicalHeight -le 0){throw [InvalidOperationException]::new('The printer did not report its paper dimensions.')}
             [double]$wide=$physicalWidth*96.0/$dpiX
             [double]$tall=$physicalHeight*96.0/$dpiY
@@ -3480,12 +3480,12 @@ class CodepadGraphics {
             [double]$scale=[Math]::Min($wide/$Paper.Width,$tall/$Paper.Height)
             [double]$xFactor=$scale*$dpiX/96.0
             [double]$yFactor=$scale*$dpiY/96.0
-            [double]$xStart=($physicalWidth-$Paper.Width*$xFactor)/2.0+$Paper.Margin*$xFactor-[CodepadGraphics]::GetDeviceCaps($dc,112)
-            [double]$yStart=($physicalHeight-$Paper.Height*$yFactor)/2.0+$Paper.Margin*$yFactor-[CodepadGraphics]::GetDeviceCaps($dc,113)
+            [double]$xStart=($physicalWidth-$Paper.Width*$xFactor)/2.0+$Paper.Margin*$xFactor-[PowerPadGraphics]::GetDeviceCaps($dc,112)
+            [double]$yStart=($physicalHeight-$Paper.Height*$yFactor)/2.0+$Paper.Margin*$yFactor-[PowerPadGraphics]::GetDeviceCaps($dc,113)
             [int]$left=[int][Math]::Round($xStart)
             [int]$right=[int][Math]::Round($xStart+($Paper.Width-2.0*$Paper.Margin)*$xFactor)
-            if($left -lt 0 -or $yStart -lt 0 -or $right -gt [CodepadGraphics]::GetDeviceCaps($dc,8) -or
-                $yStart+($Paper.Height-2.0*$Paper.Margin)*$yFactor -gt [CodepadGraphics]::GetDeviceCaps($dc,10)){
+            if($left -lt 0 -or $yStart -lt 0 -or $right -gt [PowerPadGraphics]::GetDeviceCaps($dc,8) -or
+                $yStart+($Paper.Height-2.0*$Paper.Margin)*$yFactor -gt [PowerPadGraphics]::GetDeviceCaps($dc,10)){
                 throw [InvalidOperationException]::new('The preview margins exceed the printer area. Increase the margins or select another paper size.')
             }
             [string[]]$rows=$Paper.Rows
@@ -3493,11 +3493,11 @@ class CodepadGraphics {
             if($LastPage -gt 0){$last=[Math]::Min($last,$LastPage)}
             if($FirstPage -lt 1 -or $FirstPage -gt $last){throw [InvalidOperationException]::new('The selected page range contains no pages.')}
             $fontName=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Paper.Family)
-            $font=[CodepadGraphics]::CreateFontW(-[int][Math]::Round($Paper.FontSize*$yFactor),0,0,0,400,0,0,0,1,0,0,0,0,$fontName)
+            $font=[PowerPadGraphics]::CreateFontW(-[int][Math]::Round($Paper.FontSize*$yFactor),0,0,0,400,0,0,0,1,0,0,0,0,$fontName)
             if($font -eq $zero){throw [InvalidOperationException]::new('The printer font could not be created.')}
-            $oldFont=[CodepadWindow]::SelectObject($dc,$font)
+            $oldFont=[PowerPadWindow]::SelectObject($dc,$font)
             if($oldFont -eq $zero -or $oldFont.ToInt64() -eq -1){throw [InvalidOperationException]::new('The printer font could not be selected.')}
-            $null=[CodepadGraphics]::SetBkMode($dc,1)
+            $null=[PowerPadGraphics]::SetBkMode($dc,1)
             $caption=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Title)
             $info=[Runtime.InteropServices.Marshal]::AllocHGlobal(40)
             [Runtime.InteropServices.Marshal]::Copy([byte[]]::new(40),0,$info,40)
@@ -3507,10 +3507,10 @@ class CodepadGraphics {
             $rect=[Runtime.InteropServices.Marshal]::AllocHGlobal(16)
             [Runtime.InteropServices.Marshal]::WriteInt32($rect,0,$left)
             [Runtime.InteropServices.Marshal]::WriteInt32($rect,8,$right)
-            if([CodepadGraphics]::StartDocW($dc,$info) -le 0){throw [InvalidOperationException]::new('The printer could not start the document.')}
+            if([PowerPadGraphics]::StartDocW($dc,$info) -le 0){throw [InvalidOperationException]::new('The printer could not start the document.')}
             $printing=$true
             for($page=$FirstPage;$page -le $last;$page++){
-                if([CodepadGraphics]::StartPage($dc) -le 0){throw [InvalidOperationException]::new('The printer could not start a page.')}
+                if([PowerPadGraphics]::StartPage($dc) -le 0){throw [InvalidOperationException]::new('The printer could not start a page.')}
                 [int]$begin=$Paper.FirstRow($page)
                 [int]$end=$Paper.EndRow($page)
                 for($i=$begin;$i -lt $end;$i++){
@@ -3520,17 +3520,17 @@ class CodepadGraphics {
                     [Runtime.InteropServices.Marshal]::WriteInt32($rect,12,[int][Math]::Round($rowTop+$Paper.RowHeight*$yFactor))
                     $characters=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($rows[$i])
                     try{
-                        if([CodepadGraphics]::DrawTextW($dc,$characters,$rows[$i].Length,$rect,0x8a0) -le 0){throw [InvalidOperationException]::new('The printer could not draw a text row.')}
+                        if([PowerPadGraphics]::DrawTextW($dc,$characters,$rows[$i].Length,$rect,0x8a0) -le 0){throw [InvalidOperationException]::new('The printer could not draw a text row.')}
                     }finally{[Runtime.InteropServices.Marshal]::FreeHGlobal($characters)}
                 }
-                if([CodepadGraphics]::EndPage($dc) -le 0){throw [InvalidOperationException]::new('The printer could not finish a page.')}
+                if([PowerPadGraphics]::EndPage($dc) -le 0){throw [InvalidOperationException]::new('The printer could not finish a page.')}
             }
-            if([CodepadGraphics]::EndDoc($dc) -le 0){throw [InvalidOperationException]::new('The printer could not finish the document.')}
+            if([PowerPadGraphics]::EndDoc($dc) -le 0){throw [InvalidOperationException]::new('The printer could not finish the document.')}
             $printing=$false
         }finally{
-            if($printing){$null=[CodepadGraphics]::AbortDoc($dc)}
-            if($oldFont -ne $zero -and $oldFont.ToInt64() -ne -1){$null=[CodepadWindow]::SelectObject($dc,$oldFont)}
-            if($font -ne $zero){$null=[CodepadWindow]::DeleteObject($font)}
+            if($printing){$null=[PowerPadGraphics]::AbortDoc($dc)}
+            if($oldFont -ne $zero -and $oldFont.ToInt64() -ne -1){$null=[PowerPadWindow]::SelectObject($dc,$oldFont)}
+            if($font -ne $zero){$null=[PowerPadWindow]::DeleteObject($font)}
             foreach($allocation in [IntPtr[]]@($rect,$fontName,$caption,$info,$outputPath)){
                 if($allocation -ne $zero){[Runtime.InteropServices.Marshal]::FreeHGlobal($allocation)}
             }
@@ -3540,7 +3540,7 @@ class CodepadGraphics {
     hidden [IntPtr]$scratch
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$brushes = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$formats = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
-    hidden [Collections.Generic.Dictionary[CodepadShape,IntPtr]]$geometries = [Collections.Generic.Dictionary[CodepadShape,IntPtr]]::new()
+    hidden [Collections.Generic.Dictionary[PowerPadShape,IntPtr]]$geometries = [Collections.Generic.Dictionary[PowerPadShape,IntPtr]]::new()
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$bitmaps = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
     hidden [Collections.Generic.Dictionary[string,IntPtr]]$gradientBrushes = [Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase)
     hidden [Collections.Generic.HashSet[IntPtr]]$layouts = [Collections.Generic.HashSet[IntPtr]]::new()
@@ -3679,7 +3679,7 @@ class CodepadGraphics {
         return [Runtime.InteropServices.Marshal]::ReadIntPtr([Runtime.InteropServices.Marshal]::ReadIntPtr($object), $slot * [IntPtr]::Size)
     }
     hidden static [void] ReleaseCom([IntPtr]$object) {
-        if ($object -ne [IntPtr]::Zero) { $null = [CodepadGraphics]::Release([CodepadGraphics]::Slot($object, 2), $object) }
+        if ($object -ne [IntPtr]::Zero) { $null = [PowerPadGraphics]::Release([PowerPadGraphics]::Slot($object, 2), $object) }
     }
     hidden static [void] Check([int]$Result) {
         if ($Result -lt 0) { throw ('Native graphics HRESULT 0x{0:X8}' -f ($Result -band 0xffffffffL)) }
@@ -3695,15 +3695,15 @@ class CodepadGraphics {
         [Runtime.InteropServices.Marshal]::Copy(([Guid]$Value).ToByteArray(), 0, [IntPtr]::Add($this.scratch, $Offset), 16)
     }
 
-    CodepadGraphics([IntPtr]$Hwnd, [int]$Width, [int]$Height, [single]$Dpi) {
+    PowerPadGraphics([IntPtr]$Hwnd, [int]$Width, [int]$Height, [single]$Dpi) {
         $this.scratch = [Runtime.InteropServices.Marshal]::AllocHGlobal(4096)
         for ($i = 0; $i -lt 4096; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
         $out = [IntPtr]::Add($this.scratch, 32)
         $this.Guid('06152247-6f50-465a-9245-118bfd3b6007', 0)
-        [CodepadGraphics]::Check([CodepadGraphics]::D2D1CreateFactory(0, $this.scratch, [IntPtr]::Zero, $out))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::D2D1CreateFactory(0, $this.scratch, [IntPtr]::Zero, $out))
         $this.factory = [Runtime.InteropServices.Marshal]::ReadIntPtr($out)
         $this.Guid('b859ee5a-d838-4b5b-a2e8-1adc7d93db48', 0)
-        [CodepadGraphics]::Check([CodepadGraphics]::DWriteCreateFactory(0, $this.scratch, $out))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::DWriteCreateFactory(0, $this.scratch, $out))
         $this.writeFactory = [Runtime.InteropServices.Marshal]::ReadIntPtr($out)
         $this.CreateTarget($Hwnd,$Width,$Height,$Dpi)
     }
@@ -3719,10 +3719,10 @@ class CodepadGraphics {
         [Runtime.InteropServices.Marshal]::WriteIntPtr($this.scratch, 32, $Hwnd)
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 40, $Width)
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 44, $Height)
-        [CodepadGraphics]::Check([CodepadGraphics]::CreateHwndRenderTarget([CodepadGraphics]::Slot($this.factory, 14), $this.factory, $this.scratch, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 64)))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::CreateHwndRenderTarget([PowerPadGraphics]::Slot($this.factory, 14), $this.factory, $this.scratch, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 64)))
         $this.target = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 64)
         # Grayscale text AA matches CSS antialiased more closely than ClearType.
-        [CodepadGraphics]::SetTextAntialiasMode([CodepadGraphics]::Slot($this.target, 34), $this.target, 2)
+        [PowerPadGraphics]::SetTextAntialiasMode([PowerPadGraphics]::Slot($this.target, 34), $this.target, 2)
     }
 
     hidden [IntPtr] Brush([string]$Color) {
@@ -3751,7 +3751,7 @@ class CodepadGraphics {
         }
         elseif ($Color -eq 'transparent') { $rgba[3] = 0 }
         $this.Floats($rgba)
-        [CodepadGraphics]::Check([CodepadGraphics]::CreateSolidColorBrush([CodepadGraphics]::Slot($this.target, 8), $this.target, $this.scratch, [IntPtr]::Zero, [IntPtr]::Add($this.scratch, 32)))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::CreateSolidColorBrush([PowerPadGraphics]::Slot($this.target, 8), $this.target, $this.scratch, [IntPtr]::Zero, [IntPtr]::Add($this.scratch, 32)))
         $brush = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 32)
         $this.brushes[$Color] = $brush
         return $brush
@@ -3759,49 +3759,49 @@ class CodepadGraphics {
 
     [void] Begin([string]$Color) { $this.Begin($Color, 1) }
     [void] Begin([string]$Color, [single]$Opacity) {
-        [CodepadGraphics]::BeginDraw([CodepadGraphics]::Slot($this.target, 48), $this.target)
+        [PowerPadGraphics]::BeginDraw([PowerPadGraphics]::Slot($this.target, 48), $this.target)
         # Clear requires a color pointer; brushes are not interchangeable.
         $null = $this.Brush($Color)
         $hex = $Color.TrimStart('#')
         $this.Floats([single[]]@(([Convert]::ToInt32($hex.Substring(0, 2), 16) / 255.0), ([Convert]::ToInt32($hex.Substring(2, 2), 16) / 255.0), ([Convert]::ToInt32($hex.Substring(4, 2), 16) / 255.0), $Opacity))
-        [CodepadGraphics]::Clear([CodepadGraphics]::Slot($this.target, 47), $this.target, $this.scratch)
+        [PowerPadGraphics]::Clear([PowerPadGraphics]::Slot($this.target, 47), $this.target, $this.scratch)
     }
     static [bool] TargetSucceeded([int]$Status) {
         if($Status -eq -2003238900){return $false} # D2DERR_RECREATE_TARGET, 0x8899000C
-        [CodepadGraphics]::Check($Status)
+        [PowerPadGraphics]::Check($Status)
         return $true
     }
 
     [bool]$TargetLost
     [void] End() {
-        $this.TargetLost=![CodepadGraphics]::TargetSucceeded([CodepadGraphics]::EndDraw([CodepadGraphics]::Slot($this.target, 49), $this.target, [IntPtr]::Zero, [IntPtr]::Zero))
+        $this.TargetLost=![PowerPadGraphics]::TargetSucceeded([PowerPadGraphics]::EndDraw([PowerPadGraphics]::Slot($this.target, 49), $this.target, [IntPtr]::Zero, [IntPtr]::Zero))
         if($this.TargetLost){return}
         # Drop cache references after submission; layouts retain brushes used for drawing effects.
         if($this.brushes.Count -gt 256){
-            foreach($brush in $this.brushes.Values){[CodepadGraphics]::ReleaseCom($brush)}
+            foreach($brush in $this.brushes.Values){[PowerPadGraphics]::ReleaseCom($brush)}
             $this.brushes.Clear()
         }
         if($this.bitmaps.Count -gt 64){
-            foreach($bitmap in $this.bitmaps.Values){[CodepadGraphics]::ReleaseCom($bitmap)}
+            foreach($bitmap in $this.bitmaps.Values){[PowerPadGraphics]::ReleaseCom($bitmap)}
             $this.bitmaps.Clear()
         }
         if($this.gradientBrushes.Count -gt 64){
-            foreach($brush in $this.gradientBrushes.Values){[CodepadGraphics]::ReleaseCom($brush)}
+            foreach($brush in $this.gradientBrushes.Values){[PowerPadGraphics]::ReleaseCom($brush)}
             $this.gradientBrushes.Clear()
         }
     }
 
     [void] RecreateTarget([IntPtr]$Hwnd,[int]$Width,[int]$Height,[single]$Dpi) {
         # Drawing effects on DirectWrite layouts retain brushes from the old target.
-        foreach($layout in $this.layouts){[CodepadGraphics]::ReleaseCom($layout)}
+        foreach($layout in $this.layouts){[PowerPadGraphics]::ReleaseCom($layout)}
         $this.layouts.Clear()
-        foreach($bitmap in $this.bitmaps.Values){[CodepadGraphics]::ReleaseCom($bitmap)}
+        foreach($bitmap in $this.bitmaps.Values){[PowerPadGraphics]::ReleaseCom($bitmap)}
         $this.bitmaps.Clear()
-        foreach($brush in $this.gradientBrushes.Values){[CodepadGraphics]::ReleaseCom($brush)}
+        foreach($brush in $this.gradientBrushes.Values){[PowerPadGraphics]::ReleaseCom($brush)}
         $this.gradientBrushes.Clear()
-        foreach($brush in $this.brushes.Values){[CodepadGraphics]::ReleaseCom($brush)}
+        foreach($brush in $this.brushes.Values){[PowerPadGraphics]::ReleaseCom($brush)}
         $this.brushes.Clear()
-        [CodepadGraphics]::ReleaseCom($this.target)
+        [PowerPadGraphics]::ReleaseCom($this.target)
         $this.target=[IntPtr]::Zero
         $this.CreateTarget($Hwnd,$Width,$Height,$Dpi)
     }
@@ -3809,9 +3809,9 @@ class CodepadGraphics {
     [void] Resize([int]$Width, [int]$Height, [single]$Dpi) {
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 0, [Math]::Max(1, $Width))
         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 4, [Math]::Max(1, $Height))
-        $this.TargetLost=![CodepadGraphics]::TargetSucceeded([CodepadGraphics]::ResizeTarget([CodepadGraphics]::Slot($this.target, 58), $this.target, $this.scratch))
+        $this.TargetLost=![PowerPadGraphics]::TargetSucceeded([PowerPadGraphics]::ResizeTarget([PowerPadGraphics]::Slot($this.target, 58), $this.target, $this.scratch))
         if($this.TargetLost){return}
-        [CodepadGraphics]::SetDpi([CodepadGraphics]::Slot($this.target, 51), $this.target, $Dpi, $Dpi)
+        [PowerPadGraphics]::SetDpi([PowerPadGraphics]::Slot($this.target, 51), $this.target, $Dpi, $Dpi)
     }
     [void] Fill([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color) { $this.Fill($X, $Y, $W, $H, $Color, 0) }
     [void] Fill([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color, [single]$Radius) {
@@ -3819,8 +3819,8 @@ class CodepadGraphics {
         if (-not $this.curved -and $Radius -lt 9) { $Radius = 0 }
         $brush = $this.Brush($Color)
         $this.Floats([single[]]@($X, $Y, ($X + $W), ($Y + $H), $Radius, $Radius))
-        if ($Radius -gt 0) { [CodepadGraphics]::FillRoundedRectangle([CodepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $brush) }
-        else { [CodepadGraphics]::FillRectangle([CodepadGraphics]::Slot($this.target, 17), $this.target, $this.scratch, $brush) }
+        if ($Radius -gt 0) { [PowerPadGraphics]::FillRoundedRectangle([PowerPadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $brush) }
+        else { [PowerPadGraphics]::FillRectangle([PowerPadGraphics]::Slot($this.target, 17), $this.target, $this.scratch, $brush) }
     }
     [void] Stroke([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color) { $this.Stroke($X, $Y, $W, $H, $Color, 0, 1) }
     [void] Stroke([single]$X, [single]$Y, [single]$W, [single]$H, [string]$Color, [single]$Radius) { $this.Stroke($X, $Y, $W, $H, $Color, $Radius, 1) }
@@ -3828,14 +3828,14 @@ class CodepadGraphics {
         if (-not $this.curved -and $Radius -lt 9) { $Radius = 0 }
         $brush = $this.Brush($Color)
         $this.Floats([single[]]@(($X + $Thickness / 2), ($Y + $Thickness / 2), ($X + $W - $Thickness / 2), ($Y + $H - $Thickness / 2), $Radius, $Radius))
-        if ($Radius -gt 0) { [CodepadGraphics]::DrawRoundedRectangle([CodepadGraphics]::Slot($this.target, 18), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
-        else { [CodepadGraphics]::DrawRectangle([CodepadGraphics]::Slot($this.target, 16), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
+        if ($Radius -gt 0) { [PowerPadGraphics]::DrawRoundedRectangle([PowerPadGraphics]::Slot($this.target, 18), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
+        else { [PowerPadGraphics]::DrawRectangle([PowerPadGraphics]::Slot($this.target, 16), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
     }
     [void] Clip([single]$X, [single]$Y, [single]$W, [single]$H) {
         $this.Floats([single[]]@($X, $Y, ($X + $W), ($Y + $H)))
-        [CodepadGraphics]::PushAxisAlignedClip([CodepadGraphics]::Slot($this.target, 45), $this.target, $this.scratch, 0)
+        [PowerPadGraphics]::PushAxisAlignedClip([PowerPadGraphics]::Slot($this.target, 45), $this.target, $this.scratch, 0)
     }
-    [void] Unclip() { [CodepadGraphics]::PopAxisAlignedClip([CodepadGraphics]::Slot($this.target, 46), $this.target) }
+    [void] Unclip() { [PowerPadGraphics]::PopAxisAlignedClip([PowerPadGraphics]::Slot($this.target, 46), $this.target) }
     [void] FourCorner([single]$X, [single]$Y, [single]$W, [single]$H, [string[]]$Colors) { $this.FourCorner($X, $Y, $W, $H, $Colors, 1) }
     [void] FourCorner([single]$X, [single]$Y, [single]$W, [single]$H, [string[]]$Colors, [single]$Opacity) {
         if ($W -le 0 -or $H -le 0) { return }
@@ -3852,17 +3852,17 @@ class CodepadGraphics {
             }
             [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $this.scratch, 16)
             [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 32, 87); [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 36, 1); $this.Floats([single[]]@(96, 96), 40)
-            [CodepadGraphics]::Check([CodepadGraphics]::CreateBitmap([CodepadGraphics]::Slot($this.target, 4), $this.target, [ulong]8589934594, $this.scratch, [uint]8, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 56)))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::CreateBitmap([PowerPadGraphics]::Slot($this.target, 4), $this.target, [ulong]8589934594, $this.scratch, [uint]8, [IntPtr]::Add($this.scratch, 32), [IntPtr]::Add($this.scratch, 56)))
             $this.bitmaps[$key] = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 56)
         }
         $this.Floats([single[]]@($X, $Y, ($X + $W), ($Y + $H)), 64); $this.Floats([single[]]@(0.5, 0.5, 1.5, 1.5), 80)
-        [CodepadGraphics]::DrawBitmap([CodepadGraphics]::Slot($this.target, 26), $this.target, $this.bitmaps[$key], [IntPtr]::Add($this.scratch, 64), [single]1, 1, [IntPtr]::Add($this.scratch, 80))
+        [PowerPadGraphics]::DrawBitmap([PowerPadGraphics]::Slot($this.target, 26), $this.target, $this.bitmaps[$key], [IntPtr]::Add($this.scratch, 64), [single]1, 1, [IntPtr]::Add($this.scratch, 80))
     }
     hidden [void] EnsureWicFactory() {
         if ($this.wicFactory -ne [IntPtr]::Zero) { return }
         $this.Guid('cacaf262-9370-4615-a13b-9f5539da4c0a', 0)
         $this.Guid('ec5ec8a9-c395-4314-9c77-54d7a935ff70', 16)
-        [CodepadGraphics]::Check([CodepadGraphics]::CoCreateInstance($this.scratch, [IntPtr]::Zero, [uint]1, [IntPtr]::Add($this.scratch, 16), [IntPtr]::Add($this.scratch, 40)))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::CoCreateInstance($this.scratch, [IntPtr]::Zero, [uint]1, [IntPtr]::Add($this.scratch, 16), [IntPtr]::Add($this.scratch, 40)))
         $this.wicFactory = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 40)
     }
     [bool] OpenSpelling([string]$Language) {
@@ -3874,68 +3874,68 @@ class CodepadGraphics {
             $this.Guid('7ab36653-1796-484b-bdfa-e74f1db7c1dc',0)
             $this.Guid('8e018a9d-2415-4677-bf08-794ea61f94bb',16)
             $out=[IntPtr]::Add($this.scratch,32)
-            [CodepadGraphics]::Check([CodepadGraphics]::CoCreateInstance($this.scratch,[IntPtr]::Zero,[uint]1,[IntPtr]::Add($this.scratch,16),$out))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::CoCreateInstance($this.scratch,[IntPtr]::Zero,[uint]1,[IntPtr]::Add($this.scratch,16),$out))
             $spellFactory=[Runtime.InteropServices.Marshal]::ReadIntPtr($out)
-            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($spellFactory,4),$spellFactory,$name,$out))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ComTwoPointers([PowerPadGraphics]::Slot($spellFactory,4),$spellFactory,$name,$out))
             if([Runtime.InteropServices.Marshal]::ReadInt32($out) -eq 0){$this.spellUnavailable=$true;return $false}
-            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($spellFactory,5),$spellFactory,$name,$out))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ComTwoPointers([PowerPadGraphics]::Slot($spellFactory,5),$spellFactory,$name,$out))
             $this.spellChecker=[Runtime.InteropServices.Marshal]::ReadIntPtr($out)
             return $this.spellChecker -ne [IntPtr]::Zero
         }catch{$this.spellUnavailable=$true;return $false}
-        finally{[CodepadGraphics]::ReleaseCom($spellFactory);[Runtime.InteropServices.Marshal]::FreeHGlobal($name)}
+        finally{[PowerPadGraphics]::ReleaseCom($spellFactory);[Runtime.InteropServices.Marshal]::FreeHGlobal($name)}
     }
-    [CodepadSpellingSpan[]] CheckSpelling([string]$Text) {
-        $spans=[Collections.Generic.List[CodepadSpellingSpan]]::new()
+    [PowerPadSpellingSpan[]] CheckSpelling([string]$Text) {
+        $spans=[Collections.Generic.List[PowerPadSpellingSpan]]::new()
         $textPointer=[Runtime.InteropServices.Marshal]::StringToHGlobalUni($Text)
         $errors=[IntPtr]::Zero
         try{
-            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($this.spellChecker,4),$this.spellChecker,$textPointer,$this.scratch))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ComTwoPointers([PowerPadGraphics]::Slot($this.spellChecker,4),$this.spellChecker,$textPointer,$this.scratch))
             $errors=[Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
             while($errors -ne [IntPtr]::Zero){
-                $next=[CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($errors,3),$errors,$this.scratch)
+                $next=[PowerPadGraphics]::ShellLinkString([PowerPadGraphics]::Slot($errors,3),$errors,$this.scratch)
                 if($next -eq 1){break}
-                [CodepadGraphics]::Check($next)
+                [PowerPadGraphics]::Check($next)
                 $item=[Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
                 if($item -eq [IntPtr]::Zero){break}
                 try{
-                    [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($item,3),$item,$this.scratch))
+                    [PowerPadGraphics]::Check([PowerPadGraphics]::ShellLinkString([PowerPadGraphics]::Slot($item,3),$item,$this.scratch))
                     $start=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
-                    [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($item,4),$item,$this.scratch))
+                    [PowerPadGraphics]::Check([PowerPadGraphics]::ShellLinkString([PowerPadGraphics]::Slot($item,4),$item,$this.scratch))
                     $length=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
-                    if($start -ge 0 -and $length -gt 0 -and $start -le $Text.Length-$length){$spans.Add([CodepadSpellingSpan]::new([uint]$start,[uint]$length))}
-                }finally{[CodepadGraphics]::ReleaseCom($item)}
+                    if($start -ge 0 -and $length -gt 0 -and $start -le $Text.Length-$length){$spans.Add([PowerPadSpellingSpan]::new([uint]$start,[uint]$length))}
+                }finally{[PowerPadGraphics]::ReleaseCom($item)}
             }
-        }finally{[CodepadGraphics]::ReleaseCom($errors);[Runtime.InteropServices.Marshal]::FreeHGlobal($textPointer)}
+        }finally{[PowerPadGraphics]::ReleaseCom($errors);[Runtime.InteropServices.Marshal]::FreeHGlobal($textPointer)}
         return $spans.ToArray()
     }
     [void] ExportIcon([IntPtr]$Handle, [string]$Path) {
         $this.EnsureWicFactory()
-        [CodepadGraphics]::Check([CodepadGraphics]::CreateBitmapFromHICON([CodepadGraphics]::Slot($this.wicFactory, 22), $this.wicFactory, $Handle, $this.scratch))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::CreateBitmapFromHICON([PowerPadGraphics]::Slot($this.wicFactory, 22), $this.wicFactory, $Handle, $this.scratch))
         $source = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
         $converter = [IntPtr]::Zero
         $pixels = [IntPtr]::Zero
         try {
-            [CodepadGraphics]::Check([CodepadGraphics]::CreateFormatConverter([CodepadGraphics]::Slot($this.wicFactory, 10), $this.wicFactory, $this.scratch))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::CreateFormatConverter([PowerPadGraphics]::Slot($this.wicFactory, 10), $this.wicFactory, $this.scratch))
             $converter = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
             # WIC 32bpp BGRA, with straight alpha as required by the ICO bitmap.
             $this.Guid('6fddc324-4e03-4bfe-b185-3d77768dc90f', 0)
-            [CodepadGraphics]::Check([CodepadGraphics]::InitializeConverter([CodepadGraphics]::Slot($converter, 8), $converter, $source, $this.scratch, 0, [IntPtr]::Zero, [double]0, 0))
-            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($converter, 3), $converter, $this.scratch, [IntPtr]::Add($this.scratch, 4)))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::InitializeConverter([PowerPadGraphics]::Slot($converter, 8), $converter, $source, $this.scratch, 0, [IntPtr]::Zero, [double]0, 0))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ComTwoPointers([PowerPadGraphics]::Slot($converter, 3), $converter, $this.scratch, [IntPtr]::Add($this.scratch, 4)))
             $width = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
             $height = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 4)
             if ($width -lt 1 -or $width -gt 256 -or $height -lt 1 -or $height -gt 256) { throw 'Unsupported icon size.' }
             $stride = $width * 4
             $length = $stride * $height
             $pixels = [Runtime.InteropServices.Marshal]::AllocHGlobal($length)
-            [CodepadGraphics]::Check([CodepadGraphics]::CopyIconPixels([CodepadGraphics]::Slot($converter, 7), $converter, [IntPtr]::Zero, [uint]$stride, [uint]$length, $pixels))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::CopyIconPixels([PowerPadGraphics]::Slot($converter, 7), $converter, [IntPtr]::Zero, [uint]$stride, [uint]$length, $pixels))
             $bytes = [byte[]]::new($length)
             [Runtime.InteropServices.Marshal]::Copy($pixels, $bytes, 0, $length)
-            [CodepadGraphics]::WriteIcon($Path, $width, $height, $bytes)
+            [PowerPadGraphics]::WriteIcon($Path, $width, $height, $bytes)
         }
         finally {
             [Runtime.InteropServices.Marshal]::FreeHGlobal($pixels)
-            [CodepadGraphics]::ReleaseCom($converter)
-            [CodepadGraphics]::ReleaseCom($source)
+            [PowerPadGraphics]::ReleaseCom($converter)
+            [PowerPadGraphics]::ReleaseCom($source)
         }
     }
     static [void] WriteIcon([string]$Path, [int]$Width, [int]$Height, [byte[]]$Pixels) {
@@ -3976,7 +3976,7 @@ class CodepadGraphics {
         if ([IO.File]::Exists($Path)) { $eventId = 0x2000 }
         $this.Guid('00021401-0000-0000-c000-000000000046', 0)
         $this.Guid('000214f9-0000-0000-c000-000000000046', 16)
-        [CodepadGraphics]::Check([CodepadGraphics]::CoCreateInstance($this.scratch, [IntPtr]::Zero, [uint]1, [IntPtr]::Add($this.scratch, 16), [IntPtr]::Add($this.scratch, 40)))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::CoCreateInstance($this.scratch, [IntPtr]::Zero, [uint]1, [IntPtr]::Add($this.scratch, 16), [IntPtr]::Add($this.scratch, 40)))
         $link = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 40)
         $persist = [IntPtr]::Zero
         $targetText = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Target)
@@ -3984,19 +3984,19 @@ class CodepadGraphics {
         $iconText = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Icon)
         $linkText = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Path)
         try {
-            [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($link, 20), $link, $targetText))
-            [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkString([CodepadGraphics]::Slot($link, 11), $link, $argsText))
-            [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkIcon([CodepadGraphics]::Slot($link, 17), $link, $iconText, 0))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ShellLinkString([PowerPadGraphics]::Slot($link, 20), $link, $targetText))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ShellLinkString([PowerPadGraphics]::Slot($link, 11), $link, $argsText))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ShellLinkIcon([PowerPadGraphics]::Slot($link, 17), $link, $iconText, 0))
             $this.Guid('0000010b-0000-0000-c000-000000000046', 0)
-            [CodepadGraphics]::Check([CodepadGraphics]::ComTwoPointers([CodepadGraphics]::Slot($link, 0), $link, $this.scratch, [IntPtr]::Add($this.scratch, 40)))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ComTwoPointers([PowerPadGraphics]::Slot($link, 0), $link, $this.scratch, [IntPtr]::Add($this.scratch, 40)))
             $persist = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 40)
-            [CodepadGraphics]::Check([CodepadGraphics]::ShellLinkIcon([CodepadGraphics]::Slot($persist, 6), $persist, $linkText, 1))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::ShellLinkIcon([PowerPadGraphics]::Slot($persist, 6), $persist, $linkText, 1))
             # SHCNE_CREATE or SHCNE_UPDATEITEM, scoped to this Unicode shortcut path.
-            [CodepadWindow]::SHChangeNotify($eventId, [uint]5, $linkText, [IntPtr]::Zero)
+            [PowerPadWindow]::SHChangeNotify($eventId, [uint]5, $linkText, [IntPtr]::Zero)
         }
         finally {
-            [CodepadGraphics]::ReleaseCom($persist)
-            [CodepadGraphics]::ReleaseCom($link)
+            [PowerPadGraphics]::ReleaseCom($persist)
+            [PowerPadGraphics]::ReleaseCom($link)
             [Runtime.InteropServices.Marshal]::FreeHGlobal($linkText)
             [Runtime.InteropServices.Marshal]::FreeHGlobal($iconText)
             [Runtime.InteropServices.Marshal]::FreeHGlobal($argsText)
@@ -4007,49 +4007,49 @@ class CodepadGraphics {
         $cacheKey = 'icon:' + $Key
         if (-not $this.bitmaps.ContainsKey($cacheKey)) {
             $this.EnsureWicFactory()
-            [CodepadGraphics]::Check([CodepadGraphics]::CreateBitmapFromHICON([CodepadGraphics]::Slot($this.wicFactory, 22), $this.wicFactory, $Handle, $this.scratch))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::CreateBitmapFromHICON([PowerPadGraphics]::Slot($this.wicFactory, 22), $this.wicFactory, $Handle, $this.scratch))
             $source = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
             $converter = [IntPtr]::Zero
             try {
-                [CodepadGraphics]::Check([CodepadGraphics]::CreateFormatConverter([CodepadGraphics]::Slot($this.wicFactory, 10), $this.wicFactory, $this.scratch)); $converter = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
+                [PowerPadGraphics]::Check([PowerPadGraphics]::CreateFormatConverter([PowerPadGraphics]::Slot($this.wicFactory, 10), $this.wicFactory, $this.scratch)); $converter = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
                 $this.Guid('6fddc324-4e03-4bfe-b185-3d77768dc910', 0)
-                [CodepadGraphics]::Check([CodepadGraphics]::InitializeConverter([CodepadGraphics]::Slot($converter, 8), $converter, $source, $this.scratch, 0, [IntPtr]::Zero, [double]0, 0))
-                [CodepadGraphics]::Check([CodepadGraphics]::CreateBitmapFromWicBitmap([CodepadGraphics]::Slot($this.target, 5), $this.target, $converter, [IntPtr]::Zero, [IntPtr]::Add($this.scratch, 32)))
+                [PowerPadGraphics]::Check([PowerPadGraphics]::InitializeConverter([PowerPadGraphics]::Slot($converter, 8), $converter, $source, $this.scratch, 0, [IntPtr]::Zero, [double]0, 0))
+                [PowerPadGraphics]::Check([PowerPadGraphics]::CreateBitmapFromWicBitmap([PowerPadGraphics]::Slot($this.target, 5), $this.target, $converter, [IntPtr]::Zero, [IntPtr]::Add($this.scratch, 32)))
                 $this.bitmaps[$cacheKey] = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 32)
             }
-            finally { [CodepadGraphics]::ReleaseCom($converter); [CodepadGraphics]::ReleaseCom($source) }
+            finally { [PowerPadGraphics]::ReleaseCom($converter); [PowerPadGraphics]::ReleaseCom($source) }
         }
         $this.Floats([single[]]@($X, $Y, ($X + $Size), ($Y + $Size)))
-        [CodepadGraphics]::DrawBitmap([CodepadGraphics]::Slot($this.target, 26), $this.target, $this.bitmaps[$cacheKey], $this.scratch, [single]1, 1, [IntPtr]::Zero)
+        [PowerPadGraphics]::DrawBitmap([PowerPadGraphics]::Slot($this.target, 26), $this.target, $this.bitmaps[$cacheKey], $this.scratch, [single]1, 1, [IntPtr]::Zero)
     }
     hidden [IntPtr] GradientBrush([string]$Key, [single[]]$Stops) {
         $cached = [IntPtr]::Zero
         if ($this.gradientBrushes.TryGetValue($Key, [ref]$cached)) { return $cached }
         $this.Floats($Stops)
-        [CodepadGraphics]::Check([CodepadGraphics]::CreateGradientStopCollection([CodepadGraphics]::Slot($this.target, 9), $this.target, $this.scratch, [uint]($Stops.Length / 5), 0, 0, [IntPtr]::Add($this.scratch, 2048)))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::CreateGradientStopCollection([PowerPadGraphics]::Slot($this.target, 9), $this.target, $this.scratch, [uint]($Stops.Length / 5), 0, 0, [IntPtr]::Add($this.scratch, 2048)))
         $collection = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 2048)
         try {
             $this.Floats([single[]]@(0, 0, 1, 1))
-            [CodepadGraphics]::Check([CodepadGraphics]::CreateLinearGradientBrush([CodepadGraphics]::Slot($this.target, 10), $this.target, $this.scratch, [IntPtr]::Zero, $collection, [IntPtr]::Add($this.scratch, 2048)))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::CreateLinearGradientBrush([PowerPadGraphics]::Slot($this.target, 10), $this.target, $this.scratch, [IntPtr]::Zero, $collection, [IntPtr]::Add($this.scratch, 2048)))
             $this.gradientBrushes[$Key] = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch, 2048)
         }
-        finally { [CodepadGraphics]::ReleaseCom($collection) }
+        finally { [PowerPadGraphics]::ReleaseCom($collection) }
         return $this.gradientBrushes[$Key]
     }
     [void] ColorSpectrum([single]$X, [single]$Y, [single]$Size) {
         $hue = $this.GradientBrush('picker-hue', [single[]]@(0, 1, 0, 0, 1, (1 / 6), 1, 1, 0, 1, (2 / 6), 0, 1, 0, 1, 0.5, 0, 1, 1, 1, (4 / 6), 0, 0, 1, 1, (5 / 6), 1, 0, 1, 1, 1, 1, 0, 0, 1))
         $white = $this.GradientBrush('picker-saturation', [single[]]@(0, 1, 1, 1, 0, 1, 1, 1, 1, 1))
-        [CodepadGraphics]::SetPoint([CodepadGraphics]::Slot($hue, 8), $hue, [CodepadGraphics]::Point($X, $Y)); [CodepadGraphics]::SetPoint([CodepadGraphics]::Slot($hue, 9), $hue, [CodepadGraphics]::Point(($X + $Size), $Y))
-        [CodepadGraphics]::SetPoint([CodepadGraphics]::Slot($white, 8), $white, [CodepadGraphics]::Point($X, $Y)); [CodepadGraphics]::SetPoint([CodepadGraphics]::Slot($white, 9), $white, [CodepadGraphics]::Point($X, ($Y + $Size)))
+        [PowerPadGraphics]::SetPoint([PowerPadGraphics]::Slot($hue, 8), $hue, [PowerPadGraphics]::Point($X, $Y)); [PowerPadGraphics]::SetPoint([PowerPadGraphics]::Slot($hue, 9), $hue, [PowerPadGraphics]::Point(($X + $Size), $Y))
+        [PowerPadGraphics]::SetPoint([PowerPadGraphics]::Slot($white, 8), $white, [PowerPadGraphics]::Point($X, $Y)); [PowerPadGraphics]::SetPoint([PowerPadGraphics]::Slot($white, 9), $white, [PowerPadGraphics]::Point($X, ($Y + $Size)))
         $this.Floats([single[]]@($X, $Y, ($X + $Size), ($Y + $Size), 4, 4))
-        [CodepadGraphics]::FillRoundedRectangle([CodepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $hue)
-        [CodepadGraphics]::FillRoundedRectangle([CodepadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $white)
+        [PowerPadGraphics]::FillRoundedRectangle([PowerPadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $hue)
+        [PowerPadGraphics]::FillRoundedRectangle([PowerPadGraphics]::Slot($this.target, 19), $this.target, $this.scratch, $white)
     }
     [void] Circle([single]$X, [single]$Y, [single]$Radius, [string]$Color) { $this.Circle($X, $Y, $Radius, $Color, 0) }
     [void] Circle([single]$X, [single]$Y, [single]$Radius, [string]$Color, [single]$Thickness) {
         $brush = $this.Brush($Color); $this.Floats([single[]]@($X, $Y, $Radius, $Radius))
-        if ($Thickness -gt 0) { [CodepadGraphics]::DrawEllipse([CodepadGraphics]::Slot($this.target, 20), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
-        else { [CodepadGraphics]::FillEllipse([CodepadGraphics]::Slot($this.target, 21), $this.target, $this.scratch, $brush) }
+        if ($Thickness -gt 0) { [PowerPadGraphics]::DrawEllipse([PowerPadGraphics]::Slot($this.target, 20), $this.target, $this.scratch, $brush, $Thickness, [IntPtr]::Zero) }
+        else { [PowerPadGraphics]::FillEllipse([PowerPadGraphics]::Slot($this.target, 21), $this.target, $this.scratch, $brush) }
     }
 
     [IntPtr] Layout([string]$Text, [string]$Family, [single]$Size, [single]$Width) { return $this.Layout($Text, $Family, $Size, $Width, $false, 400, $false, 0) }
@@ -4062,20 +4062,20 @@ class CodepadGraphics {
             $familyPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Family)
             $localePtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni('en-us')
             try {
-                [CodepadGraphics]::Check([CodepadGraphics]::CreateTextFormat([CodepadGraphics]::Slot($this.writeFactory, 15), $this.writeFactory, $familyPtr, [IntPtr]::Zero, $Weight, ([int]$Italic * 2), 5, $Size, $localePtr, $this.scratch))
+                [PowerPadGraphics]::Check([PowerPadGraphics]::CreateTextFormat([PowerPadGraphics]::Slot($this.writeFactory, 15), $this.writeFactory, $familyPtr, [IntPtr]::Zero, $Weight, ([int]$Italic * 2), 5, $Size, $localePtr, $this.scratch))
                 $format = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
                 $wrapping = 1
                 if ($Wrap) { $wrapping = 0 }
-                [CodepadGraphics]::Check([CodepadGraphics]::SetFormatInteger([CodepadGraphics]::Slot($format, 5), $format, $wrapping))
-                if ($LineHeight -gt 0) { [CodepadGraphics]::Check([CodepadGraphics]::SetLineSpacing([CodepadGraphics]::Slot($format, 10), $format, 1, $LineHeight, ($Size * 0.95))) }
-                [CodepadGraphics]::Check([CodepadGraphics]::SetFormatSingle([CodepadGraphics]::Slot($format, 8), $format, ($Size * 0.55 * 4)))
+                [PowerPadGraphics]::Check([PowerPadGraphics]::SetFormatInteger([PowerPadGraphics]::Slot($format, 5), $format, $wrapping))
+                if ($LineHeight -gt 0) { [PowerPadGraphics]::Check([PowerPadGraphics]::SetLineSpacing([PowerPadGraphics]::Slot($format, 10), $format, 1, $LineHeight, ($Size * 0.95))) }
+                [PowerPadGraphics]::Check([PowerPadGraphics]::SetFormatSingle([PowerPadGraphics]::Slot($format, 8), $format, ($Size * 0.55 * 4)))
                 $this.formats[$key] = $format
             }
             finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($familyPtr); [Runtime.InteropServices.Marshal]::FreeHGlobal($localePtr) }
         }
         $textPtr = [Runtime.InteropServices.Marshal]::StringToHGlobalUni($Text)
         try {
-            [CodepadGraphics]::Check([CodepadGraphics]::CreateTextLayout([CodepadGraphics]::Slot($this.writeFactory, 18), $this.writeFactory, $textPtr, [uint]$Text.Length, $this.formats[$key], [single][Math]::Max(1, $Width), [single]1000000, $this.scratch))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::CreateTextLayout([PowerPadGraphics]::Slot($this.writeFactory, 18), $this.writeFactory, $textPtr, [uint]$Text.Length, $this.formats[$key], [single][Math]::Max(1, $Width), [single]1000000, $this.scratch))
             $layout = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
             $null = $this.layouts.Add($layout)
             return $layout
@@ -4083,90 +4083,90 @@ class CodepadGraphics {
         finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($textPtr) }
     }
     [void] ReadRightToLeft([IntPtr]$Layout) {
-        [CodepadGraphics]::Check([CodepadGraphics]::SetFormatInteger([CodepadGraphics]::Slot($Layout, 6), $Layout, 1))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::SetFormatInteger([PowerPadGraphics]::Slot($Layout, 6), $Layout, 1))
     }
-    [void] ReleaseLayout([IntPtr]$Layout) { if ($this.layouts.Remove($Layout)) { [CodepadGraphics]::ReleaseCom($Layout) } }
+    [void] ReleaseLayout([IntPtr]$Layout) { if ($this.layouts.Remove($Layout)) { [PowerPadGraphics]::ReleaseCom($Layout) } }
     [void] ScaleAt([single]$Scale,[single]$X,[single]$Y){
         $this.Floats([single[]]@($Scale,0,0,$Scale,($X*(1-$Scale)),($Y*(1-$Scale))))
-        [CodepadGraphics]::SetTransform([CodepadGraphics]::Slot($this.target,30),$this.target,$this.scratch)
+        [PowerPadGraphics]::SetTransform([PowerPadGraphics]::Slot($this.target,30),$this.target,$this.scratch)
     }
 
     [void] DrawLayout([IntPtr]$Layout, [single]$X, [single]$Y, [string]$Color) {
         $brush = $this.Brush($Color)
-        [CodepadGraphics]::DrawTextLayout([CodepadGraphics]::Slot($this.target, 28), $this.target, [CodepadGraphics]::Point($X, $Y), $Layout, $brush, 4)
+        [PowerPadGraphics]::DrawTextLayout([PowerPadGraphics]::Slot($this.target, 28), $this.target, [PowerPadGraphics]::Point($X, $Y), $Layout, $brush, 4)
     }
     [void] SetLayoutTabWidth([IntPtr]$Layout,[single]$Width){
-        [CodepadGraphics]::Check([CodepadGraphics]::SetFormatSingle([CodepadGraphics]::Slot($Layout,8),$Layout,$Width))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::SetFormatSingle([PowerPadGraphics]::Slot($Layout,8),$Layout,$Width))
     }
 
     [void] SetLayoutColor([IntPtr]$Layout, [uint]$Start, [uint]$Length, [string]$Color) {
         $range = ([ulong]$Length -shl 32) -bor [ulong]$Start
         $brush = $this.Brush($Color)
-        [CodepadGraphics]::Check([CodepadGraphics]::SetDrawingEffect([CodepadGraphics]::Slot($Layout, 38), $Layout, $brush, $range))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::SetDrawingEffect([PowerPadGraphics]::Slot($Layout, 38), $Layout, $brush, $range))
     }
     [bool] HasLayoutColor([IntPtr]$Layout, [uint]$Position) {
-        [CodepadGraphics]::Check([CodepadGraphics]::GetLayoutRangeValue([CodepadGraphics]::Slot($Layout, 53), $Layout, $Position, $this.scratch, [IntPtr]::Zero))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::GetLayoutRangeValue([PowerPadGraphics]::Slot($Layout, 53), $Layout, $Position, $this.scratch, [IntPtr]::Zero))
         $effect = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
-        [CodepadGraphics]::ReleaseCom($effect)
+        [PowerPadGraphics]::ReleaseCom($effect)
         return $effect -ne [IntPtr]::Zero
     }
     [void] SetInlineFormat([IntPtr]$Layout,[uint]$Start,[uint]$Length,[bool]$Bold,[bool]$Italic,[bool]$Strike){
         $range=([ulong]$Length -shl 32) -bor [ulong]$Start
         $weight=if($Bold){700}else{400}
         $style=if($Italic){2}else{0}
-        [CodepadGraphics]::Check([CodepadGraphics]::SetLayoutRangeInteger([CodepadGraphics]::Slot($Layout,32),$Layout,$weight,$range))
-        [CodepadGraphics]::Check([CodepadGraphics]::SetLayoutRangeInteger([CodepadGraphics]::Slot($Layout,33),$Layout,$style,$range))
-        [CodepadGraphics]::Check([CodepadGraphics]::SetLayoutRangeInteger([CodepadGraphics]::Slot($Layout,37),$Layout,[int]$Strike,$range))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::SetLayoutRangeInteger([PowerPadGraphics]::Slot($Layout,32),$Layout,$weight,$range))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::SetLayoutRangeInteger([PowerPadGraphics]::Slot($Layout,33),$Layout,$style,$range))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::SetLayoutRangeInteger([PowerPadGraphics]::Slot($Layout,37),$Layout,[int]$Strike,$range))
     }
     [int] InlineFormat([IntPtr]$Layout,[uint]$Position){
-        [CodepadGraphics]::Check([CodepadGraphics]::GetLayoutRangeValue([CodepadGraphics]::Slot($Layout,47),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::GetLayoutRangeValue([PowerPadGraphics]::Slot($Layout,47),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
         $weight=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
-        [CodepadGraphics]::Check([CodepadGraphics]::GetLayoutRangeValue([CodepadGraphics]::Slot($Layout,48),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::GetLayoutRangeValue([PowerPadGraphics]::Slot($Layout,48),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
         $style=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
-        [CodepadGraphics]::Check([CodepadGraphics]::GetLayoutRangeValue([CodepadGraphics]::Slot($Layout,52),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::GetLayoutRangeValue([PowerPadGraphics]::Slot($Layout,52),$Layout,$Position,$this.scratch,[IntPtr]::Zero))
         $strike=[Runtime.InteropServices.Marshal]::ReadInt32($this.scratch)
         return [int]($weight -ge 700) -bor ([int]($style -eq 2) -shl 1) -bor ([int]($strike -ne 0) -shl 2)
     }
-    [CodepadTextMetrics] Metrics([IntPtr]$Layout) {
-        [CodepadGraphics]::Check([CodepadGraphics]::GetMetrics([CodepadGraphics]::Slot($Layout, 60), $Layout, $this.scratch))
-        $metrics = [CodepadTextMetrics]::new()
+    [PowerPadTextMetrics] Metrics([IntPtr]$Layout) {
+        [PowerPadGraphics]::Check([PowerPadGraphics]::GetMetrics([PowerPadGraphics]::Slot($Layout, 60), $Layout, $this.scratch))
+        $metrics = [PowerPadTextMetrics]::new()
         $metrics.Width = $this.ReadFloat(8); $metrics.TrailingWidth = $this.ReadFloat(12); $metrics.Height = $this.ReadFloat(16)
         $metrics.Lines = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 32)
         return $metrics
     }
-    [CodepadCaret] Caret([IntPtr]$Layout, [uint]$Position) { return $this.Caret($Layout, $Position, $false) }
-    [CodepadCaret] Caret([IntPtr]$Layout, [uint]$Position, [bool]$Trailing) {
-        [CodepadGraphics]::Check([CodepadGraphics]::HitTestTextPosition([CodepadGraphics]::Slot($Layout, 65), $Layout, $Position, [int]$Trailing, $this.scratch, [IntPtr]::Add($this.scratch, 4), [IntPtr]::Add($this.scratch, 16)))
-        $caret = [CodepadCaret]::new()
+    [PowerPadCaret] Caret([IntPtr]$Layout, [uint]$Position) { return $this.Caret($Layout, $Position, $false) }
+    [PowerPadCaret] Caret([IntPtr]$Layout, [uint]$Position, [bool]$Trailing) {
+        [PowerPadGraphics]::Check([PowerPadGraphics]::HitTestTextPosition([PowerPadGraphics]::Slot($Layout, 65), $Layout, $Position, [int]$Trailing, $this.scratch, [IntPtr]::Add($this.scratch, 4), [IntPtr]::Add($this.scratch, 16)))
+        $caret = [PowerPadCaret]::new()
         $caret.X = $this.ReadFloat(0); $caret.Y = $this.ReadFloat(4); $caret.Width = $this.ReadFloat(32); $caret.Height = $this.ReadFloat(36)
         return $caret
     }
-    [CodepadHit] HitText([IntPtr]$Layout, [single]$X, [single]$Y) {
-        [CodepadGraphics]::Check([CodepadGraphics]::HitTestPoint([CodepadGraphics]::Slot($Layout, 64), $Layout, $X, $Y, $this.scratch, [IntPtr]::Add($this.scratch, 4), [IntPtr]::Add($this.scratch, 16)))
+    [PowerPadHit] HitText([IntPtr]$Layout, [single]$X, [single]$Y) {
+        [PowerPadGraphics]::Check([PowerPadGraphics]::HitTestPoint([PowerPadGraphics]::Slot($Layout, 64), $Layout, $X, $Y, $this.scratch, [IntPtr]::Add($this.scratch, 4), [IntPtr]::Add($this.scratch, 16)))
         $start = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 16)
         $length = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch, 20)
-        $hit = [CodepadHit]::new()
+        $hit = [PowerPadHit]::new()
         $hit.Trailing = [Runtime.InteropServices.Marshal]::ReadInt32($this.scratch) -ne 0
         $hit.Position = $start
         if ($hit.Trailing) { $hit.Position = $start + $length }
         $hit.ClusterStart = $start
         return $hit
     }
-    [CodepadRect[]] Selection([IntPtr]$Layout, [int]$Start, [int]$Length) {
-        if ($Length -le 0) { return [CodepadRect[]]::new(0) }
+    [PowerPadRect[]] Selection([IntPtr]$Layout, [int]$Start, [int]$Length) {
+        if ($Length -le 0) { return [PowerPadRect[]]::new(0) }
         $countPtr = [Runtime.InteropServices.Marshal]::AllocHGlobal(4)
         [Runtime.InteropServices.Marshal]::WriteInt32($countPtr, 0)
         try {
-            $result = [CodepadGraphics]::HitTestTextRange([CodepadGraphics]::Slot($Layout, 66), $Layout, [uint]$Start, [uint]$Length, [single]0, [single]0, [IntPtr]::Zero, [uint]0, $countPtr)
+            $result = [PowerPadGraphics]::HitTestTextRange([PowerPadGraphics]::Slot($Layout, 66), $Layout, [uint]$Start, [uint]$Length, [single]0, [single]0, [IntPtr]::Zero, [uint]0, $countPtr)
             $count = [Runtime.InteropServices.Marshal]::ReadInt32($countPtr)
-            if ($count -eq 0) { [CodepadGraphics]::Check($result); return [CodepadRect[]]::new(0) }
+            if ($count -eq 0) { [PowerPadGraphics]::Check($result); return [PowerPadRect[]]::new(0) }
             $memory = [Runtime.InteropServices.Marshal]::AllocHGlobal($count * 36)
             try {
-                [CodepadGraphics]::Check([CodepadGraphics]::HitTestTextRange([CodepadGraphics]::Slot($Layout, 66), $Layout, [uint]$Start, [uint]$Length, [single]0, [single]0, $memory, [uint]$count, $countPtr))
-                $rects = [CodepadRect[]]::new($count)
+                [PowerPadGraphics]::Check([PowerPadGraphics]::HitTestTextRange([PowerPadGraphics]::Slot($Layout, 66), $Layout, [uint]$Start, [uint]$Length, [single]0, [single]0, $memory, [uint]$count, $countPtr))
+                $rects = [PowerPadRect[]]::new($count)
                 for ($i = 0; $i -lt $count; $i++) {
                     $values = [single[]]::new(4); [Runtime.InteropServices.Marshal]::Copy([IntPtr]::Add($memory, $i * 36 + 8), $values, 0, 4)
-                    $rect = [CodepadRect]::new(); $rect.X = $values[0]; $rect.Y = $values[1]; $rect.Width = $values[2]; $rect.Height = $values[3]
+                    $rect = [PowerPadRect]::new(); $rect.X = $values[0]; $rect.Y = $values[1]; $rect.Width = $values[2]; $rect.Height = $values[3]
                     $rects[$i] = $rect
                 }
                 return $rects
@@ -4186,72 +4186,72 @@ class CodepadGraphics {
     # SVG endpoint arcs map directly to D2D1_ARC_SEGMENT; no raster fallback.
     # A shape's Direct2D path geometry, built once per shape: its figures filled nonzero (D2D1_FILL_MODE_WINDING),
     # each begun filled and ended closed or open.
-    hidden [IntPtr] Geometry([CodepadShape]$Shape) {
+    hidden [IntPtr] Geometry([PowerPadShape]$Shape) {
         $cached = [IntPtr]::Zero
         if ($this.geometries.TryGetValue($Shape, [ref]$cached)) { return $cached }
-        [CodepadGraphics]::Check([CodepadGraphics]::CreatePathGeometry([CodepadGraphics]::Slot($this.factory, 10), $this.factory, $this.scratch))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::CreatePathGeometry([PowerPadGraphics]::Slot($this.factory, 10), $this.factory, $this.scratch))
         $geometry = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
-        [CodepadGraphics]::Check([CodepadGraphics]::OpenSink([CodepadGraphics]::Slot($geometry, 17), $geometry, $this.scratch))
+        [PowerPadGraphics]::Check([PowerPadGraphics]::OpenSink([PowerPadGraphics]::Slot($geometry, 17), $geometry, $this.scratch))
         $sink = [Runtime.InteropServices.Marshal]::ReadIntPtr($this.scratch)
-        $line = [CodepadGraphics]::Slot($sink, 10)
+        $line = [PowerPadGraphics]::Slot($sink, 10)
         try {
-            [CodepadGraphics]::SetFillMode([CodepadGraphics]::Slot($sink, 3), $sink, 1)
+            [PowerPadGraphics]::SetFillMode([PowerPadGraphics]::Slot($sink, 3), $sink, 1)
             foreach ($figure in $Shape.Figures) {
-                [CodepadGraphics]::BeginFigure([CodepadGraphics]::Slot($sink, 5), $sink, [CodepadGraphics]::Point($figure.StartX, $figure.StartY), 0)
+                [PowerPadGraphics]::BeginFigure([PowerPadGraphics]::Slot($sink, 5), $sink, [PowerPadGraphics]::Point($figure.StartX, $figure.StartY), 0)
                 foreach ($segment in $figure.Segments) {
-                    if ($segment.Kind -eq [CodepadSegmentKind]::Line) { [CodepadGraphics]::AddLine($line, $sink, [CodepadGraphics]::Point($segment.X, $segment.Y)) }
-                    elseif ($segment.Kind -eq [CodepadSegmentKind]::Cubic) {
+                    if ($segment.Kind -eq [PowerPadSegmentKind]::Line) { [PowerPadGraphics]::AddLine($line, $sink, [PowerPadGraphics]::Point($segment.X, $segment.Y)) }
+                    elseif ($segment.Kind -eq [PowerPadSegmentKind]::Cubic) {
                         $this.Floats([single[]]@($segment.X1, $segment.Y1, $segment.X2, $segment.Y2, $segment.X, $segment.Y))
-                        [CodepadGraphics]::AddSegment([CodepadGraphics]::Slot($sink, 11), $sink, $this.scratch)
+                        [PowerPadGraphics]::AddSegment([PowerPadGraphics]::Slot($sink, 11), $sink, $this.scratch)
                     }
-                    elseif ($segment.Kind -eq [CodepadSegmentKind]::Quadratic) {
+                    elseif ($segment.Kind -eq [PowerPadSegmentKind]::Quadratic) {
                         $this.Floats([single[]]@($segment.X1, $segment.Y1, $segment.X, $segment.Y))
-                        [CodepadGraphics]::AddSegment([CodepadGraphics]::Slot($sink, 12), $sink, $this.scratch)
+                        [PowerPadGraphics]::AddSegment([PowerPadGraphics]::Slot($sink, 12), $sink, $this.scratch)
                     }
                     else {
                         # D2D1_ARC_SEGMENT: point, size, rotation, then the sweep direction and the arc size.
                         $this.Floats([single[]]@($segment.X, $segment.Y, $segment.X1, $segment.Y1, $segment.Rotation))
                         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 20, $(if ($segment.Clockwise) { 1 } else { 0 }))
                         [Runtime.InteropServices.Marshal]::WriteInt32($this.scratch, 24, $(if ($segment.Large) { 1 } else { 0 }))
-                        [CodepadGraphics]::AddSegment([CodepadGraphics]::Slot($sink, 14), $sink, $this.scratch)
+                        [PowerPadGraphics]::AddSegment([PowerPadGraphics]::Slot($sink, 14), $sink, $this.scratch)
                     }
                 }
-                [CodepadGraphics]::EndFigure([CodepadGraphics]::Slot($sink, 8), $sink, $(if ($figure.Closed) { 1 } else { 0 }))
+                [PowerPadGraphics]::EndFigure([PowerPadGraphics]::Slot($sink, 8), $sink, $(if ($figure.Closed) { 1 } else { 0 }))
             }
-            [CodepadGraphics]::Check([CodepadGraphics]::CloseSink([CodepadGraphics]::Slot($sink, 9), $sink))
+            [PowerPadGraphics]::Check([PowerPadGraphics]::CloseSink([PowerPadGraphics]::Slot($sink, 9), $sink))
             $this.geometries[$Shape] = $geometry
             return $geometry
         }
-        catch { [CodepadGraphics]::ReleaseCom($geometry); throw }
-        finally { [CodepadGraphics]::ReleaseCom($sink) }
+        catch { [PowerPadGraphics]::ReleaseCom($geometry); throw }
+        finally { [PowerPadGraphics]::ReleaseCom($sink) }
     }
-    [void] Icon([CodepadIcon]$Icon, [single]$X, [single]$Y, [single]$Size, [string]$Color) { $this.Icon($Icon, $X, $Y, $Size, $Color, 0) }
+    [void] Icon([PowerPadIcon]$Icon, [single]$X, [single]$Y, [single]$Size, [string]$Color) { $this.Icon($Icon, $X, $Y, $Size, $Color, 0) }
     # Draws an icon at (X, Y), Size wide, its shapes without a colour of their own in Color; turned 180 degrees when
     # asked.
-    [void] Icon([CodepadIcon]$Icon, [single]$X, [single]$Y, [single]$Size, [string]$Color, [double]$Rotation) {
+    [void] Icon([PowerPadIcon]$Icon, [single]$X, [single]$Y, [single]$Size, [string]$Color, [double]$Rotation) {
         $scale = $Size / $Icon.Width
         foreach ($shape in $Icon.Shapes) {
             $geometry = $this.Geometry($shape)
             $fill = $Color
             if ($shape.Fill.Length -gt 0) { $fill = $shape.Fill }
             $brush = $this.Brush($fill)
-            [CodepadGraphics]::SetOpacity([CodepadGraphics]::Slot($brush, 4), $brush, $shape.Opacity)
+            [PowerPadGraphics]::SetOpacity([PowerPadGraphics]::Slot($brush, 4), $brush, $shape.Opacity)
             if ($Rotation -eq 180) { $this.Floats([single[]]@(-$scale, 0, 0, -$scale, ($X + $Size), ($Y + $Size))) } else { $this.Floats([single[]]@($scale, 0, 0, $scale, $X, $Y)) }
-            [CodepadGraphics]::SetTransform([CodepadGraphics]::Slot($this.target, 30), $this.target, $this.scratch)
-            [CodepadGraphics]::FillGeometry([CodepadGraphics]::Slot($this.target, 23), $this.target, $geometry, $brush, [IntPtr]::Zero)
-            [CodepadGraphics]::SetOpacity([CodepadGraphics]::Slot($brush, 4), $brush, [single]1)
+            [PowerPadGraphics]::SetTransform([PowerPadGraphics]::Slot($this.target, 30), $this.target, $this.scratch)
+            [PowerPadGraphics]::FillGeometry([PowerPadGraphics]::Slot($this.target, 23), $this.target, $geometry, $brush, [IntPtr]::Zero)
+            [PowerPadGraphics]::SetOpacity([PowerPadGraphics]::Slot($brush, 4), $brush, [single]1)
         }
-        $this.Floats([single[]]@(1, 0, 0, 1, 0, 0)); [CodepadGraphics]::SetTransform([CodepadGraphics]::Slot($this.target, 30), $this.target, $this.scratch)
+        $this.Floats([single[]]@(1, 0, 0, 1, 0, 0)); [PowerPadGraphics]::SetTransform([PowerPadGraphics]::Slot($this.target, 30), $this.target, $this.scratch)
     }
     [void] CornerStyle([bool]$Curved) { $this.curved = $Curved }
     [void] Dispose() {
-        foreach ($layout in [IntPtr[]]@($this.layouts)) { [CodepadGraphics]::ReleaseCom($layout) }; $this.layouts.Clear()
-        foreach ($item in $this.geometries.Values) { [CodepadGraphics]::ReleaseCom($item) }
-        foreach ($item in $this.bitmaps.Values) { [CodepadGraphics]::ReleaseCom($item) }
-        foreach ($item in $this.gradientBrushes.Values) { [CodepadGraphics]::ReleaseCom($item) }
-        foreach ($item in $this.formats.Values) { [CodepadGraphics]::ReleaseCom($item) }
-        foreach ($item in $this.brushes.Values) { [CodepadGraphics]::ReleaseCom($item) }
-        foreach ($item in [IntPtr[]]@($this.target, $this.writeFactory, $this.factory, $this.wicFactory, $this.spellChecker)) { [CodepadGraphics]::ReleaseCom($item) }
+        foreach ($layout in [IntPtr[]]@($this.layouts)) { [PowerPadGraphics]::ReleaseCom($layout) }; $this.layouts.Clear()
+        foreach ($item in $this.geometries.Values) { [PowerPadGraphics]::ReleaseCom($item) }
+        foreach ($item in $this.bitmaps.Values) { [PowerPadGraphics]::ReleaseCom($item) }
+        foreach ($item in $this.gradientBrushes.Values) { [PowerPadGraphics]::ReleaseCom($item) }
+        foreach ($item in $this.formats.Values) { [PowerPadGraphics]::ReleaseCom($item) }
+        foreach ($item in $this.brushes.Values) { [PowerPadGraphics]::ReleaseCom($item) }
+        foreach ($item in [IntPtr[]]@($this.target, $this.writeFactory, $this.factory, $this.wicFactory, $this.spellChecker)) { [PowerPadGraphics]::ReleaseCom($item) }
         [Runtime.InteropServices.Marshal]::FreeHGlobal($this.scratch)
     }
 }
@@ -4260,7 +4260,7 @@ function Invoke-Graphics.Windows {
 [CmdletBinding()]
 param([Parameter(Mandatory)][IntPtr]$Hwnd, [int]$Width, [int]$Height, [single]$Dpi = 96)
 if ($MyInvocation.InvocationName -eq '.') { throw 'Invoke Graphics.Windows.ps1 with &.' }
-[CodepadGraphics]::new($Hwnd, $Width, $Height, $Dpi)
+[PowerPadGraphics]::new($Hwnd, $Width, $Height, $Dpi)
 }
 
 # Folded from tests\Graphics.Smoke.ps1
@@ -4272,15 +4272,15 @@ $root=Split-Path $(Join-Path $PSScriptRoot 'tests')
 $native=Invoke-Native
 $window=$null;$graphics=$null
 try{
-    $window=Invoke-Window.Windows -Width 960 -Height 540 -Title 'Codepad PS graphics smoke'
+    $window=Invoke-Window.Windows -Width 960 -Height 540 -Title 'PowerPad PS graphics smoke'
     $info=$window.Info()
     $graphics=Invoke-Graphics.Windows -Hwnd $window.Handle() -Width $info.Width -Height $info.Height -Dpi $info.Dpi
     $window.Show()
     $graphics.Begin('#1f1f1f')
     $graphics.Fill(0,78,960,434,'#282828',0)
-    $graphics.Text('Codepad • direct PowerShell',40,12,500,'#ffffff',13,'Segoe UI',400)
+    $graphics.Text('PowerPad • direct PowerShell',40,12,500,'#ffffff',13,'Segoe UI',400)
     $i=0
-    foreach($icon in [CodepadIcons]::All().Values){$graphics.Icon($icon,(20+($i%12)*52),(100+[Math]::Floor($i/12)*52),20,'#ffffff',0);$i++}
+    foreach($icon in [PowerPadIcons]::All().Values){$graphics.Icon($icon,(20+($i%12)*52),(100+[Math]::Floor($i/12)*52),20,'#ffffff',0);$i++}
     $layout=$graphics.Layout("Alpha`tβeta`nSecond line 😀",'Consolas',([single](11*96/72)),500,$true,400,$false,([single](11*96/72*1.45)))
     $metrics=$graphics.Metrics($layout)
     $graphics.DrawLayout($layout,20,300,'#ffffff')
@@ -4318,7 +4318,7 @@ try{
         $graphics.ReleaseLayout($colored)
         $graphics.ReleaseLayout($plain)
     }
-    $mapped=[CodepadInlineLine]::Map('**_~~Hello~~_** end')
+    $mapped=[PowerPadInlineLine]::Map('**_~~Hello~~_** end')
     if($mapped.Text -cne 'Hello end' -or $mapped.Styles[0] -ne 7 -or $mapped.Styles[4] -ne 7 -or $mapped.Styles[5] -ne 0 -or
         $mapped.SourceAtVisible[0] -ne 5 -or $mapped.VisibleAtSource[13] -ne 5){
         throw 'Markdown projection did not preserve text and nested-style offsets.'
@@ -4356,46 +4356,46 @@ try{
         if($underline.Count -eq 0){throw 'A spelling range could not be mapped to layout geometry.'}
         $spelling='verified'
     }
-    $tokens=[Collections.Generic.List[CodepadSourceSpan]]::new()
-    $state=[CodepadCLexer]::Scan('/* a comment',0,$null)
-    $state=[CodepadCLexer]::Scan('continued */ int value = 42;',$state,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[0].Kind -ne [CodepadTokenKind]::Comment -or $tokens[1].Kind -ne [CodepadTokenKind]::Type -or $tokens[2].Kind -ne [CodepadTokenKind]::Number){
+    $tokens=[Collections.Generic.List[PowerPadSourceSpan]]::new()
+    $state=[PowerPadCLexer]::Scan('/* a comment',0,$null)
+    $state=[PowerPadCLexer]::Scan('continued */ int value = 42;',$state,$tokens)
+    if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[0].Kind -ne [PowerPadTokenKind]::Comment -or $tokens[1].Kind -ne [PowerPadTokenKind]::Type -or $tokens[2].Kind -ne [PowerPadTokenKind]::Number){
         throw 'C lexer did not resume after a multiline comment.'
     }
     $tokens.Clear()
-    $state=[CodepadCLexer]::Scan('#define VALUE \',0,$null)
-    $state=[CodepadCLexer]::Scan('identifier',$state,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 1 -or $tokens[0].Kind -ne [CodepadTokenKind]::Directive){throw 'C lexer lost continued directive state.'}
+    $state=[PowerPadCLexer]::Scan('#define VALUE \',0,$null)
+    $state=[PowerPadCLexer]::Scan('identifier',$state,$tokens)
+    if($state -ne 0 -or $tokens.Count -ne 1 -or $tokens[0].Kind -ne [PowerPadTokenKind]::Directive){throw 'C lexer lost continued directive state.'}
     $tokens.Clear()
-    $state=[CodepadCLexer]::Scan('"/* string, not comment */" // comment',0,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 2 -or $tokens[0].Kind -ne [CodepadTokenKind]::String -or $tokens[1].Kind -ne [CodepadTokenKind]::Comment){
+    $state=[PowerPadCLexer]::Scan('"/* string, not comment */" // comment',0,$tokens)
+    if($state -ne 0 -or $tokens.Count -ne 2 -or $tokens[0].Kind -ne [PowerPadTokenKind]::String -or $tokens[1].Kind -ne [PowerPadTokenKind]::Comment){
         throw 'C lexer misclassified a quoted comment delimiter.'
     }
     foreach($opening in @('@"',"@'")){
         $tokens.Clear()
-        $state=[CodepadPowerShellLexer]::Scan(('$value = '+$opening),0,$null)
-        $bodyState=[CodepadPowerShellLexer]::Scan('<# stays inside the here-string',$state,$tokens)
-        if($state -lt 2 -or $state -gt 3 -or $bodyState -ne $state -or $tokens.Count -ne 1 -or $tokens[0].Kind -ne [CodepadTokenKind]::String){
+        $state=[PowerPadPowerShellLexer]::Scan(('$value = '+$opening),0,$null)
+        $bodyState=[PowerPadPowerShellLexer]::Scan('<# stays inside the here-string',$state,$tokens)
+        if($state -lt 2 -or $state -gt 3 -or $bodyState -ne $state -or $tokens.Count -ne 1 -or $tokens[0].Kind -ne [PowerPadTokenKind]::String){
             throw 'PowerShell lexer lost here-string state.'
         }
         $closing=[string]$opening[1]+'@'
         $tokens.Clear()
-        $state=[CodepadPowerShellLexer]::Scan(($closing+'; return $script:value'),$bodyState,$tokens)
-        if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[1].Kind -ne [CodepadTokenKind]::Keyword -or $tokens[2].Kind -ne [CodepadTokenKind]::Variable){
+        $state=[PowerPadPowerShellLexer]::Scan(($closing+'; return $script:value'),$bodyState,$tokens)
+        if($state -ne 0 -or $tokens.Count -ne 3 -or $tokens[1].Kind -ne [PowerPadTokenKind]::Keyword -or $tokens[2].Kind -ne [PowerPadTokenKind]::Variable){
             throw 'PowerShell lexer did not resume after a here-string.'
         }
     }
     $tokens.Clear()
-    $state=[CodepadPowerShellLexer]::Scan('<# opening comment',0,$null)
-    $state=[CodepadPowerShellLexer]::Scan('comment #> if ($x -eq 42) {}',$state,$tokens)
-    if($state -ne 0 -or $tokens.Count -ne 9 -or $tokens[0].Kind -ne [CodepadTokenKind]::Comment -or $tokens[4].Kind -ne [CodepadTokenKind]::Operator){
+    $state=[PowerPadPowerShellLexer]::Scan('<# opening comment',0,$null)
+    $state=[PowerPadPowerShellLexer]::Scan('comment #> if ($x -eq 42) {}',$state,$tokens)
+    if($state -ne 0 -or $tokens.Count -ne 9 -or $tokens[0].Kind -ne [PowerPadTokenKind]::Comment -or $tokens[4].Kind -ne [PowerPadTokenKind]::Operator){
         throw 'PowerShell lexer did not resume after a block comment.'
     }
     $tokens.Clear()
-    $null=[CodepadPowerShellLexer]::Scan('-CLT -icontains -cnotmatch -isplit',0,$tokens)
+    $null=[PowerPadPowerShellLexer]::Scan('-CLT -icontains -cnotmatch -isplit',0,$tokens)
     if($tokens.Count -ne 4){throw 'PowerShell lexer missed a case-specific operator.'}
     foreach($token in $tokens){
-        if($token.Kind -ne [CodepadTokenKind]::Operator -or $token.Length -lt 4){
+        if($token.Kind -ne [PowerPadTokenKind]::Operator -or $token.Length -lt 4){
             throw 'PowerShell operator identity or extent is incorrect.'
         }
     }
@@ -4407,11 +4407,11 @@ try{
 }finally{if($graphics){$graphics.Dispose()};if($window){$window.Dispose()};$native.Dispose()}
 }
 
-# Window behaviour Windows 11 provides to every top-level window, observed on Codepad running as its own process and
+# Window behaviour Windows 11 provides to every top-level window, observed on PowerPad running as its own process and
 # driven from outside as Windows and a person drive it: each backdrop as DWM reports it; the title bar and caption
 # buttons following the edge during a live resize; the minimum size under a drag; the maximize button as Snap Layouts
 # finds it; maximize filling the work area; restore and minimize returning the window; Win+Left, Win+Up and Win+Down.
-# The mouse is moved and pressed during the resize. Keys are sent only while Codepad is the foreground window.
+# The mouse is moved and pressed during the resize. Keys are sent only while PowerPad is the foreground window.
 function Invoke-Window.Verify {
 [CmdletBinding()]
 param([switch]$Interactive)
@@ -4471,7 +4471,7 @@ function Chord([byte[]]$Keys){foreach($k in $Keys){$key.DynamicInvoke($k,[byte]0
 $expectedBackdrop=@{mica=2;acrylic=3;reverseMica=4}
 try{
     foreach($material in 'mica','acrylic','reverseMica'){
-        $process=Start-Process -FilePath ([Environment]::ProcessPath) -ArgumentList @('-NoProfile','-STA','-File',('"'+[IO.Path]::Join($PSScriptRoot,'Start Codepad from Source.ps1')+'"'),'-NoSession','-NoAnimation','-RunSeconds','90','-Backdrop',$material) -WindowStyle Hidden -PassThru
+        $process=Start-Process -FilePath ([Environment]::ProcessPath) -ArgumentList @('-NoProfile','-STA','-File',('"'+[IO.Path]::Join($PSScriptRoot,'Start PowerPad from Source.ps1')+'"'),'-NoSession','-NoAnimation','-RunSeconds','90','-Backdrop',$material) -WindowStyle Hidden -PassThru
         try{
             $until=[DateTime]::UtcNow.AddSeconds(90)
             $hwnd=[IntPtr]::Zero
@@ -4482,7 +4482,7 @@ try{
                 if($candidate -ne [IntPtr]::Zero){
                     $length=$getClassName.DynamicInvoke($candidate,$scratch,128)
                     $class=[Runtime.InteropServices.Marshal]::PtrToStringUni($scratch,$length)
-                    if($class.StartsWith([CodepadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)){$hwnd=$candidate}
+                    if($class.StartsWith([PowerPadIdentity]::WindowClassPrefix(),[StringComparison]::Ordinal)){$hwnd=$candidate}
                 }
             }
             if($hwnd -eq [IntPtr]::Zero){Record "$material window" 'a window' 'none' $false;continue}
@@ -4552,8 +4552,8 @@ try{
             $null=$show.DynamicInvoke($hwnd,9);Start-Sleep -Milliseconds 600
             $after=Rect $hwnd;Record 'restore after minimize returns the window' ($before -join ',') ($after -join ',') ((-not $isIconic.DynamicInvoke($hwnd)) -and (Near $after $before))
             if($Interactive){
-                # Snap with the keyboard, only while Codepad is the foreground window.
-                if($foreground.DynamicInvoke() -ne $hwnd){Record 'Win+Left, Win+Up, Win+Down' 'Codepad in the foreground' 'another window was in the foreground; no keys sent' $null}
+                # Snap with the keyboard, only while PowerPad is the foreground window.
+                if($foreground.DynamicInvoke() -ne $hwnd){Record 'Win+Left, Win+Up, Win+Down' 'PowerPad in the foreground' 'another window was in the foreground; no keys sent' $null}
                 else{
                     $before=Rect $hwnd
                     Chord @(0x5B,0x25)
@@ -4565,7 +4565,7 @@ try{
                         Chord @(0x5B,0x26);Record 'Win+Up maximizes the snapped window' $true $isZoomed.DynamicInvoke($hwnd) ($isZoomed.DynamicInvoke($hwnd) -eq $true)
                         Chord @(0x5B,0x28);Chord @(0x5B,0x28)
                         $after=Rect $hwnd;Record 'Win+Down twice returns the window from snap' ($before -join ',') ($after -join ',') (Near $after $before)
-                    }else{Record 'Win+Up, Win+Down' 'Codepad in the foreground' 'another window was in the foreground after Snap Assist; no keys sent' $null}
+                    }else{Record 'Win+Up, Win+Down' 'PowerPad in the foreground' 'another window was in the foreground after Snap Assist; no keys sent' $null}
                 }
             }else{Record 'keyboard snapping' 'interactive desktop opt-in' 'skipped' $null}
         }finally{
@@ -4581,24 +4581,24 @@ try{
 # Folded from src\Services.Windows.ps1
 
 
-if($MyInvocation.InvocationName -eq '.'){throw 'Invoke Codepad.ps1 with &, not dot-sourcing.'}
+if($MyInvocation.InvocationName -eq '.'){throw 'Invoke PowerPad.ps1 with &, not dot-sourcing.'}
 $ErrorActionPreference='Stop'
 if(-not $IsWindows){throw 'This direct Windows implementation requires PowerShell 7 on Windows.'}
-# Codepad's own conformance checks: the document model, and the native window, Direct2D and DirectWrite.
+# PowerPad's own conformance checks: the document model, and the native window, Direct2D and DirectWrite.
 if($VerifyModel){Invoke-Model.Verify;return}
 if($VerifyWindow){Invoke-Window.Verify -Interactive:$InteractiveWindowVerification;return}
-if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Launch with pwsh -STA -File Codepad.ps1.'}
+if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Launch with pwsh -STA -File PowerPad.ps1.'}
 if($VerifyGraphics){if($RunSeconds -gt 0){Invoke-Graphics.Smoke -Seconds $RunSeconds}else{Invoke-Graphics.Smoke};return}
 
 # Document core: a piece table. The original text is read-only, typed text is appended to an add buffer, and the
 # document is a list of pieces referring into the two. Edits split and replace pieces and are recorded in a journal;
 # undo and redo walk the journal. Saving streams the pieces out in order. Lowered by PSC; CoreLib only.
-class CodepadPiece {
+class PowerPadPiece {
     [int] $Buffer
     [int] $Start
     [int] $Length
     [int] $LineBreaks
-    CodepadPiece([int] $buffer, [int] $start, [int] $length, [int] $lineBreaks) {
+    PowerPadPiece([int] $buffer, [int] $start, [int] $length, [int] $lineBreaks) {
         $this.Buffer = $buffer
         $this.Start = $start
         $this.Length = $length
@@ -4606,20 +4606,20 @@ class CodepadPiece {
     }
 }
 
-class CodepadEdit {
+class PowerPadEdit {
     [int] $Position
-    [CodepadPiece[]] $Removed
-    [CodepadPiece[]] $Inserted
+    [PowerPadPiece[]] $Removed
+    [PowerPadPiece[]] $Inserted
     # Edits sharing a group undo and redo together (a burst of typing).
     [int] $Group
-    CodepadEdit([int] $position, [CodepadPiece[]] $removed, [CodepadPiece[]] $inserted) {
+    PowerPadEdit([int] $position, [PowerPadPiece[]] $removed, [PowerPadPiece[]] $inserted) {
         $this.Position = $position
         $this.Removed = $removed
         $this.Inserted = $inserted
     }
 }
 
-class CodepadDocument {
+class PowerPadDocument {
     [string]$Title
     [string]$Path
     [bool]$Markdown
@@ -4630,7 +4630,7 @@ class CodepadDocument {
     [string]$SavedLineEnding = 'Windows (CRLF)'
     [bool]$SavedKnown = $true
     [string]$FileDigest
-    [Collections.Generic.List[CodepadViewport]]$Views = [Collections.Generic.List[CodepadViewport]]::new()
+    [Collections.Generic.List[PowerPadViewport]]$Views = [Collections.Generic.List[PowerPadViewport]]::new()
 
     # Buffer 0 is the original text, buffer 1 the append-only add buffer.
     [char[]] $Original
@@ -4638,24 +4638,24 @@ class CodepadDocument {
     hidden [Collections.Generic.List[int]]$AddedBreaks = [Collections.Generic.List[int]]::new()
     [char[]] $Added
     [int] $AddedLength
-    [System.Collections.Generic.List[CodepadPiece]] $Pieces
-    [System.Collections.Generic.List[CodepadEdit]] $Journal
+    [System.Collections.Generic.List[PowerPadPiece]] $Pieces
+    [System.Collections.Generic.List[PowerPadEdit]] $Journal
     [int] $JournalPosition
-    hidden [CodepadEdit] $SavedEdit
+    hidden [PowerPadEdit] $SavedEdit
     [int] $Length
     [int] $Revision
-    [CodepadLexicalCache]$LexicalCache
-    [CodepadMinimap]$Map
+    [PowerPadLexicalCache]$LexicalCache
+    [PowerPadMinimap]$Map
     # The group the next recorded edit joins; BeginGroup starts a new one.
     [int] $Group
     static [int] $ChunkLength = 65536
 
-    CodepadDocument([string] $text) {
+    PowerPadDocument([string] $text) {
         $this.Original = $text.ToCharArray()
         $this.Added = [char[]]::new(4096)
         $this.AddedLength = 0
-        $this.Pieces = [System.Collections.Generic.List[CodepadPiece]]::new()
-        $this.Journal = [System.Collections.Generic.List[CodepadEdit]]::new()
+        $this.Pieces = [System.Collections.Generic.List[PowerPadPiece]]::new()
+        $this.Journal = [System.Collections.Generic.List[PowerPadEdit]]::new()
         $this.JournalPosition = 0
         $this.Revision = 0
         $this.Group = 0
@@ -4664,8 +4664,8 @@ class CodepadDocument {
         while($newline -ge 0){$this.OriginalBreaks.Add($newline);$newline=$this.NextBreak(0,$newline+1,$total)}
         [int] $at = 0
         while ($at -lt $total) {
-            [int] $take = [Math]::Min([CodepadDocument]::ChunkLength, $total - $at)
-            $this.Pieces.Add([CodepadPiece]::new(0, $at, $take, $this.CountBreaks(0, $at, $take)))
+            [int] $take = [Math]::Min([PowerPadDocument]::ChunkLength, $total - $at)
+            $this.Pieces.Add([PowerPadPiece]::new(0, $at, $take, $this.CountBreaks(0, $at, $take)))
             $at = $at + $take
         }
         $this.Length = $total
@@ -4685,8 +4685,8 @@ class CodepadDocument {
     }
 
     [int] CountBreaks([int] $buffer, [int] $start, [int] $length) {
-        if($buffer -eq 0){return [CodepadDocument]::BreakInsertionPoint($this.OriginalBreaks,$start+$length)-[CodepadDocument]::BreakInsertionPoint($this.OriginalBreaks,$start)}
-        return [CodepadDocument]::BreakInsertionPoint($this.AddedBreaks,$start+$length)-[CodepadDocument]::BreakInsertionPoint($this.AddedBreaks,$start)
+        if($buffer -eq 0){return [PowerPadDocument]::BreakInsertionPoint($this.OriginalBreaks,$start+$length)-[PowerPadDocument]::BreakInsertionPoint($this.OriginalBreaks,$start)}
+        return [PowerPadDocument]::BreakInsertionPoint($this.AddedBreaks,$start+$length)-[PowerPadDocument]::BreakInsertionPoint($this.AddedBreaks,$start)
     }
 
     hidden static [int] BreakInsertionPoint([Collections.Generic.List[int]]$Offsets,[int]$Position){
@@ -4716,13 +4716,13 @@ class CodepadDocument {
     [int] SplitAt([int] $position) {
         [int] $offset = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [CodepadPiece] $piece = $this.Pieces[$index]
+            [PowerPadPiece] $piece = $this.Pieces[$index]
             if ($position -eq $offset) { return $index }
             if ($position -lt $offset + $piece.Length) {
                 [int] $leftLength = $position - $offset
                 [int] $leftBreaks = $this.CountBreaks($piece.Buffer, $piece.Start, $leftLength)
-                [CodepadPiece] $left = [CodepadPiece]::new($piece.Buffer, $piece.Start, $leftLength, $leftBreaks)
-                [CodepadPiece] $right = [CodepadPiece]::new($piece.Buffer, $piece.Start + $leftLength, $piece.Length - $leftLength, $piece.LineBreaks - $leftBreaks)
+                [PowerPadPiece] $left = [PowerPadPiece]::new($piece.Buffer, $piece.Start, $leftLength, $leftBreaks)
+                [PowerPadPiece] $right = [PowerPadPiece]::new($piece.Buffer, $piece.Start + $leftLength, $piece.Length - $leftLength, $piece.LineBreaks - $leftBreaks)
                 $this.Pieces[$index] = $left
                 $this.Pieces.Insert($index + 1, $right)
                 return $index + 1
@@ -4740,7 +4740,7 @@ class CodepadDocument {
     }
 
     # Replaces removeLength characters at position with the given pieces; returns the pieces removed.
-    [CodepadPiece[]] ReplacePieces([int] $position, [int] $removeLength, [CodepadPiece[]] $insert) {
+    [PowerPadPiece[]] ReplacePieces([int] $position, [int] $removeLength, [PowerPadPiece[]] $insert) {
         if ($position -lt 0 -or $removeLength -lt 0 -or $position + $removeLength -gt $this.Length) { throw [System.ArgumentOutOfRangeException]::new('position') }
         [int]$lexStart=0
         [int]$oldSuffix=0
@@ -4750,7 +4750,7 @@ class CodepadDocument {
         }
         [int] $first = $this.SplitAt($position)
         [int] $last = $this.SplitAt($position + $removeLength)
-        [CodepadPiece[]] $removed = $this.Pieces.GetRange($first, $last - $first).ToArray()
+        [PowerPadPiece[]] $removed = $this.Pieces.GetRange($first, $last - $first).ToArray()
         $this.Pieces.RemoveRange($first, $last - $first)
         for ([int] $i = 0; $i -lt $insert.Length; $i++) { $this.Pieces.Insert($first + $i, $insert[$i]) }
         [int] $insertedLength = 0
@@ -4764,15 +4764,15 @@ class CodepadDocument {
             if($null -ne $this.Map){$this.Map.RefreshFrom($lexStart,$this.LineCount(),$this.Revision)}
         }
         foreach($view in $this.Views){
-            $view.Anchor=[CodepadDocument]::TransformPosition($view.Anchor,$position,$removeLength,$insertedLength)
-            $view.Focus=[CodepadDocument]::TransformPosition($view.Focus,$position,$removeLength,$insertedLength)
+            $view.Anchor=[PowerPadDocument]::TransformPosition($view.Anchor,$position,$removeLength,$insertedLength)
+            $view.Focus=[PowerPadDocument]::TransformPosition($view.Focus,$position,$removeLength,$insertedLength)
             $view.LastEditEnd=-1
             $view.Find.Stale=$true
         }
         return $removed
     }
 
-    [void] Record([CodepadEdit] $edit) {
+    [void] Record([PowerPadEdit] $edit) {
         if ($this.JournalPosition -lt $this.Journal.Count) { $this.Journal.RemoveRange($this.JournalPosition, $this.Journal.Count - $this.JournalPosition) }
         $edit.Group = $this.Group
         $this.Journal.Add($edit)
@@ -4784,31 +4784,31 @@ class CodepadDocument {
     [void] Insert([int] $position, [string] $text) {
         if ($text.Length -eq 0) { return }
         [int] $start = $this.AppendText($text)
-        [CodepadPiece[]] $inserted = [CodepadPiece[]]::new(1)
-        $inserted[0] = [CodepadPiece]::new(1, $start, $text.Length, $this.CountBreaks(1, $start, $text.Length))
-        [CodepadPiece[]] $removed = $this.ReplacePieces($position, 0, $inserted)
-        $this.Record([CodepadEdit]::new($position, $removed, $inserted))
+        [PowerPadPiece[]] $inserted = [PowerPadPiece[]]::new(1)
+        $inserted[0] = [PowerPadPiece]::new(1, $start, $text.Length, $this.CountBreaks(1, $start, $text.Length))
+        [PowerPadPiece[]] $removed = $this.ReplacePieces($position, 0, $inserted)
+        $this.Record([PowerPadEdit]::new($position, $removed, $inserted))
     }
 
     [void] Delete([int] $position, [int] $length) {
         if ($length -eq 0) { return }
-        [CodepadPiece[]] $none = [CodepadPiece[]]::new(0)
-        [CodepadPiece[]] $removed = $this.ReplacePieces($position, $length, $none)
-        $this.Record([CodepadEdit]::new($position, $removed, $none))
+        [PowerPadPiece[]] $none = [PowerPadPiece[]]::new(0)
+        [PowerPadPiece[]] $removed = $this.ReplacePieces($position, $length, $none)
+        $this.Record([PowerPadEdit]::new($position, $removed, $none))
     }
 
     [void] Replace([int] $position, [int] $length, [string] $text) {
-        [CodepadPiece[]] $inserted = [CodepadPiece[]]::new(0)
+        [PowerPadPiece[]] $inserted = [PowerPadPiece[]]::new(0)
         if ($text.Length -gt 0) {
             [int] $start = $this.AppendText($text)
-            $inserted = [CodepadPiece[]]::new(1)
-            $inserted[0] = [CodepadPiece]::new(1, $start, $text.Length, $this.CountBreaks(1, $start, $text.Length))
+            $inserted = [PowerPadPiece[]]::new(1)
+            $inserted[0] = [PowerPadPiece]::new(1, $start, $text.Length, $this.CountBreaks(1, $start, $text.Length))
         }
-        [CodepadPiece[]] $removed = $this.ReplacePieces($position, $length, $inserted)
-        $this.Record([CodepadEdit]::new($position, $removed, $inserted))
+        [PowerPadPiece[]] $removed = $this.ReplacePieces($position, $length, $inserted)
+        $this.Record([PowerPadEdit]::new($position, $removed, $inserted))
     }
 
-    [int] PiecesLength([CodepadPiece[]] $pieces) {
+    [int] PiecesLength([PowerPadPiece[]] $pieces) {
         [int] $total = 0
         for ([int] $i = 0; $i -lt $pieces.Length; $i++) { $total = $total + $pieces[$i].Length }
         return $total
@@ -4821,11 +4821,11 @@ class CodepadDocument {
         [int] $undoing = $this.Journal[$this.JournalPosition - 1].Group
         while ($this.JournalPosition -gt 0 -and $this.Journal[$this.JournalPosition - 1].Group -eq $undoing) {
             $this.JournalPosition = $this.JournalPosition - 1
-            [CodepadEdit] $edit = $this.Journal[$this.JournalPosition]
-            [CodepadPiece[]] $ignored = $this.ReplacePieces($edit.Position, $this.PiecesLength($edit.Inserted), $edit.Removed)
+            [PowerPadEdit] $edit = $this.Journal[$this.JournalPosition]
+            [PowerPadPiece[]] $ignored = $this.ReplacePieces($edit.Position, $this.PiecesLength($edit.Inserted), $edit.Removed)
         }
         # The group's first edit, now at the journal position, holds where the restored text ends.
-        [CodepadEdit] $earliest = $this.Journal[$this.JournalPosition]
+        [PowerPadEdit] $earliest = $this.Journal[$this.JournalPosition]
         return $earliest.Position + $this.PiecesLength($earliest.Removed)
     }
 
@@ -4835,17 +4835,17 @@ class CodepadDocument {
         if ($this.JournalPosition -eq $this.Journal.Count) { return -1 }
         [int] $redoing = $this.Journal[$this.JournalPosition].Group
         while ($this.JournalPosition -lt $this.Journal.Count -and $this.Journal[$this.JournalPosition].Group -eq $redoing) {
-            [CodepadEdit] $edit = $this.Journal[$this.JournalPosition]
-            [CodepadPiece[]] $ignored = $this.ReplacePieces($edit.Position, $this.PiecesLength($edit.Removed), $edit.Inserted)
+            [PowerPadEdit] $edit = $this.Journal[$this.JournalPosition]
+            [PowerPadPiece[]] $ignored = $this.ReplacePieces($edit.Position, $this.PiecesLength($edit.Removed), $edit.Inserted)
             $this.JournalPosition = $this.JournalPosition + 1
         }
         # The group's last edit, just before the journal position, holds where the inserted text ends.
-        [CodepadEdit] $latest = $this.Journal[$this.JournalPosition - 1]
+        [PowerPadEdit] $latest = $this.Journal[$this.JournalPosition - 1]
         return $latest.Position + $this.PiecesLength($latest.Inserted)
     }
 
-    [CodepadMatch[]] FindLiteral([string]$Query,[StringComparison]$Comparison){
-        $matches=[Collections.Generic.List[CodepadMatch]]::new()
+    [PowerPadMatch[]] FindLiteral([string]$Query,[StringComparison]$Comparison){
+        $matches=[Collections.Generic.List[PowerPadMatch]]::new()
         $queryLength=$Query.Length
         if($queryLength -eq 0 -or $queryLength -gt $this.Length){return $matches.ToArray()}
         # Keep enough suffix to match across any number of pieces, even when an edit splits a surrogate pair.
@@ -4870,7 +4870,7 @@ class CodepadDocument {
                 while($next -le $used-$queryLength){
                     $index=$window.IndexOf($Query,$next,$Comparison)
                     if($index -lt 0){break}
-                    $match=[CodepadMatch]::new()
+                    $match=[PowerPadMatch]::new()
                     $match.Start=$basePosition+$index
                     $match.End=$match.Start+$queryLength
                     $matches.Add($match)
@@ -4890,7 +4890,7 @@ class CodepadDocument {
     [char] At([int] $position) {
         [int] $offset = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [CodepadPiece] $piece = $this.Pieces[$index]
+            [PowerPadPiece] $piece = $this.Pieces[$index]
             if ($position -lt $offset + $piece.Length) { return $this.CharAt($piece.Buffer, $piece.Start + ($position - $offset)) }
             $offset = $offset + $piece.Length
         }
@@ -4911,7 +4911,7 @@ class CodepadDocument {
         $starts.Add(0)
         [int] $offset = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [CodepadPiece] $piece = $this.Pieces[$index]
+            [PowerPadPiece] $piece = $this.Pieces[$index]
             if ($piece.LineBreaks -gt 0) {
                 [int] $end = $piece.Start + $piece.Length
                 [int] $at = $this.NextBreak($piece.Buffer, $piece.Start, $end)
@@ -4930,7 +4930,7 @@ class CodepadDocument {
         $this.Dirty = -not $this.SavedKnown -or $this.Modified() -or $this.LineEnding -cne $this.SavedLineEnding
     }
 
-    hidden [CodepadEdit] CurrentEdit() {
+    hidden [PowerPadEdit] CurrentEdit() {
         if($this.JournalPosition -eq 0){return $null}
         return $this.Journal[$this.JournalPosition-1]
     }
@@ -4962,11 +4962,11 @@ class CodepadDocument {
         [int] $offset = 0
         [int] $seen = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [CodepadPiece] $piece = $this.Pieces[$index]
+            [PowerPadPiece] $piece = $this.Pieces[$index]
             if ($seen + $piece.LineBreaks -ge $line) {
                 [Collections.Generic.List[int]]$breaks=$this.OriginalBreaks
                 if($piece.Buffer -ne 0){$breaks=$this.AddedBreaks}
-                $slot=[CodepadDocument]::BreakInsertionPoint($breaks,$piece.Start)+$line-$seen-1
+                $slot=[PowerPadDocument]::BreakInsertionPoint($breaks,$piece.Start)+$line-$seen-1
                 return $offset+$breaks[$slot]-$piece.Start+1
             }
             $seen = $seen + $piece.LineBreaks
@@ -4988,7 +4988,7 @@ class CodepadDocument {
         [int] $offset = 0
         [int] $line = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
-            [CodepadPiece] $piece = $this.Pieces[$index]
+            [PowerPadPiece] $piece = $this.Pieces[$index]
             if ($position -lt $offset + $piece.Length) {
                 [int] $end = $piece.Start + ($position - $offset)
                 return $line + $this.CountBreaks($piece.Buffer, $piece.Start, $end - $piece.Start)
@@ -5006,7 +5006,7 @@ class CodepadDocument {
         [int] $offset = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
             if ($written -eq $length) { break }
-            [CodepadPiece] $piece = $this.Pieces[$index]
+            [PowerPadPiece] $piece = $this.Pieces[$index]
             [int] $pieceEnd = $offset + $piece.Length
             if ($pieceEnd -gt $position) {
                 [int] $from = [Math]::Max($position, $offset)
@@ -5046,7 +5046,7 @@ class CodepadDocument {
 
 }
 
-function Invoke-CodepadComparison {
+function Invoke-PowerPadComparison {
 param(
     [string] $UIAutomationTestDataDirectory = (Join-Path $PSScriptRoot 'UIAutomation-TestData'),
     [switch] $KeepProbeOpen,
@@ -5079,7 +5079,7 @@ New-Item -ItemType Directory -Path $UIAutomationTestDataDirectory -Force | Out-N
 function New-NativeDelegateType {
     param([string] $Name, [type] $ReturnType, [type[]] $ParameterTypes)
     if (-not $script:NativeModule) {
-        $assemblyName = [Reflection.AssemblyName]::new('CodepadComparisonNative')
+        $assemblyName = [Reflection.AssemblyName]::new('PowerPadComparisonNative')
         $assembly = [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly(
             $assemblyName, [Reflection.Emit.AssemblyBuilderAccess]::Run)
         $script:NativeModule = $assembly.DefineDynamicModule('Interop')
@@ -5111,12 +5111,12 @@ function Resolve-ComparisonFile([string]$OverrideName,[string[]]$Candidates,[swi
 
 function Get-ComparisonTypeScript([string]$Root) {
     $nodeCommand = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $node = Resolve-ComparisonFile 'CODEPAD_NODE_EXE' @($nodeCommand | Select-Object -ExpandProperty Source)
+    $node = Resolve-ComparisonFile 'POWERPAD_NODE_EXE' @($nodeCommand | Select-Object -ExpandProperty Source)
     $candidates = [Collections.Generic.List[string]]::new()
     $candidates.Add((Join-Path $Root 'node_modules/typescript/lib/tsc.js'))
     $tscCommand = Get-Command tsc.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($tscCommand) { $candidates.Add((Join-Path (Split-Path $tscCommand.Source -Parent) 'node_modules/typescript/lib/tsc.js')) }
-    if (!$env:CODEPAD_TSC_JS) {
+    if (!$env:POWERPAD_TSC_JS) {
         $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
         if ([IO.File]::Exists($vswhere)) {
             foreach ($installation in @(& $vswhere -products '*' -property installationPath)) {
@@ -5128,7 +5128,7 @@ function Get-ComparisonTypeScript([string]$Root) {
             }
         }
     }
-    $compiler = Resolve-ComparisonFile 'CODEPAD_TSC_JS' $candidates.ToArray()
+    $compiler = Resolve-ComparisonFile 'POWERPAD_TSC_JS' $candidates.ToArray()
     $api = Join-Path (Split-Path $compiler -Parent) 'typescript.js'
     if (![IO.File]::Exists($api)) { throw "TypeScript API module missing beside $compiler." }
     return [pscustomobject]@{ Node = $node; Compiler = $compiler; Api = $api }
@@ -5145,7 +5145,7 @@ function Get-ComparisonShellHeader {
             Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending
         foreach ($version in $versions) { $candidates.Add((Join-Path $version.FullName 'um/shellapi.h')) }
     }
-    return Resolve-ComparisonFile 'CODEPAD_SHELLAPI_H' $candidates.ToArray() -Optional
+    return Resolve-ComparisonFile 'POWERPAD_SHELLAPI_H' $candidates.ToArray() -Optional
 }
 
 function Connect-EdgePage {
@@ -5157,8 +5157,8 @@ function Connect-EdgePage {
             if ($root) { Join-Path $root 'Microsoft/Edge/Application/msedge.exe' }
         }
     )
-    $edgePath = Resolve-ComparisonFile 'CODEPAD_EDGE_EXE' $edgeCandidates
-    $profileDirectory = Join-Path $env:TEMP ('notepad-ps1-edge-' + [guid]::NewGuid().ToString('N'))
+    $edgePath = Resolve-ComparisonFile 'POWERPAD_EDGE_EXE' $edgeCandidates
+    $profileDirectory = Join-Path $env:TEMP ('powerpad-ps1-edge-' + [guid]::NewGuid().ToString('N'))
     $url = [uri]$HtmlPath
     $edge = Start-Process -FilePath $edgePath -ArgumentList @(
         '--headless=new', '--no-first-run', '--no-default-browser-check',
@@ -5190,7 +5190,7 @@ function Close-EdgePage {
     if ($Connection.PSObject.Properties['Socket']) { $Connection.Socket.Dispose() }
     if ($Connection.PSObject.Properties['Profile']) {
         $profile = [string]$Connection.Profile
-        if ($profile.StartsWith((Join-Path $env:TEMP 'notepad-ps1-edge-'), [StringComparison]::OrdinalIgnoreCase)) {
+        if ($profile.StartsWith((Join-Path $env:TEMP 'powerpad-ps1-edge-'), [StringComparison]::OrdinalIgnoreCase)) {
             $children = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
                 Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile, [StringComparison]::OrdinalIgnoreCase) })
             foreach ($child in $children) { Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -5235,8 +5235,8 @@ function Get-CdpValue {
 
 function Get-BrowserAppState {
     param($Connection)
-    $prototype = Invoke-Cdp $Connection 'Runtime.evaluate' @{ expression = 'window.CodepadApp.prototype' }
-    if (-not $prototype.result.objectId) { throw 'CodepadApp prototype is unavailable.' }
+    $prototype = Invoke-Cdp $Connection 'Runtime.evaluate' @{ expression = 'window.PowerPadApp.prototype' }
+    if (-not $prototype.result.objectId) { throw 'PowerPadApp prototype is unavailable.' }
     $instances = Invoke-Cdp $Connection 'Runtime.queryObjects' @{ prototypeObjectId = $prototype.result.objectId }
     $state = Invoke-Cdp $Connection 'Runtime.callFunctionOn' @{
         objectId = $instances.objects.objectId
@@ -5275,8 +5275,8 @@ function Save-BrowserState {
     param($Connection, [string] $Name, [string] $Directory)
     $snapshot = Get-CdpValue $Connection @'
 (() => ({
-  markup: document.querySelector('#notepad-root')?.outerHTML ?? '',
-  stylesheet: document.getElementById('notepad-fluent-styles')?.textContent ?? '',
+  markup: document.querySelector('#powerpad-root')?.outerHTML ?? '',
+  stylesheet: document.getElementById('powerpad-fluent-styles')?.textContent ?? '',
   theme: document.documentElement.dataset.theme,
   editorValue: document.querySelector('textarea')?.value ?? '',
   selectionStart: document.querySelector('textarea')?.selectionStart ?? null,
@@ -5289,7 +5289,7 @@ function Save-BrowserState {
     $appState = Get-BrowserAppState $Connection
     $capture = Invoke-Cdp $Connection 'Page.captureScreenshot' @{ format = 'png'; captureBeyondViewport = $false }
     $coverageResult = Invoke-Cdp $Connection 'Profiler.takePreciseCoverage'
-    $coverage = @($coverageResult.result | Where-Object { $_.url -like '*notepad*' } |
+    $coverage = @($coverageResult.result | Where-Object { $_.url -like '*powerpad*' } |
         ForEach-Object {
             [pscustomobject]@{
                 Url = $_.url
@@ -5387,7 +5387,7 @@ $script:MouseEventType = New-NativeDelegateType 'MouseEventCall' ([void]) ([type
 $script:GetCursorType = New-NativeDelegateType 'GetCursorCall' ([bool]) ([type[]]@([IntPtr]))
 $script:SystemMetricsType = New-NativeDelegateType 'SystemMetricsCall' ([int]) ([type[]]@([int]))
 $script:SendInputType = New-NativeDelegateType 'SendInputCall' ([uint32]) ([type[]]@([uint32], [IntPtr], [int]))
-# Virtual-key codes used to drive Windows Notepad during comparison (winuser.h).
+# Virtual-key codes used to drive Windows PowerPad during comparison (winuser.h).
 $script:VirtualKey = @{ Back = 0x08; Control = 0x11; Escape = 0x1B; D0 = 0x30; A = 0x41; F = 0x46; N = 0x4E; S = 0x53; Y = 0x59; Z = 0x5A; OemPlus = 0xBB }
 
 function Invoke-ComSlot {
@@ -5564,7 +5564,7 @@ function Get-NativeAppWindowHandle {
                 try {
                     $pidValue = Get-UiaProperty $child 30002
                     $nameValue = Get-UiaProperty $child 30005
-                    if ($pidValue -eq $ProcessId -and $nameValue -eq ([CodepadIdentity]::Name())) {
+                    if ($pidValue -eq $ProcessId -and $nameValue -eq ([PowerPadIdentity]::Name())) {
                         return [IntPtr](Get-UiaProperty $child 30020)
                     }
                     $next = Get-ComElementOut $walker 6 $child
@@ -5683,7 +5683,7 @@ function Get-CubicGlyphEvidence {
     param($RealEvidence)
     [void][Reflection.Assembly]::Load('PresentationCore')
     $systemFontPath = (Join-Path ([Environment]::GetFolderPath('Fonts')) 'SegoeIcons.ttf')
-    $appFontPath = Join-Path (Split-Path $RealEvidence.Metadata.NotepadPath -Parent) 'Assets\NotepadIcons.ttf'
+    $appFontPath = Join-Path (Split-Path $RealEvidence.Metadata.PowerPadPath -Parent) 'Assets\NotepadIcons.ttf'
     $systemFont = [Windows.Media.GlyphTypeface]::new([uri]$systemFontPath)
     $appFont = [Windows.Media.GlyphTypeface]::new([uri]$appFontPath)
     $observed = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
@@ -5759,7 +5759,7 @@ function Get-CubicGlyphEvidence {
             GlyphIndex = $glyphIndex
             FontPath = $fontPath
             FontSHA256 = $fontHash
-            NotepadSHA256 = $RealEvidence.Metadata.NotepadSHA256
+            PowerPadSHA256 = $RealEvidence.Metadata.PowerPadSHA256
             ObservedState = $observation.State
             ObservedImage = $observation.Image
             EmSize = 16
@@ -5846,7 +5846,7 @@ if ($VerifyNativeFeatures) {
     $livePath=Join-Path $UIAutomationTestDataDirectory 'native-feature-replay-live.json'
     if(Test-Path $livePath){Remove-Item -LiteralPath $livePath}
     $startupErrors=Join-Path $UIAutomationTestDataDirectory 'native-feature-startup.stderr.log'
-    $nativeReplay=Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList @('-NoProfile','-STA','-File',('"'+(Join-Path $PSScriptRoot 'Start Codepad from Source.ps1')+'"'),'-NoSession','-Width','1000','-Height','720','-RunSeconds','120','-DiagnosticPath',('"'+$livePath+'"')) -WindowStyle Hidden -RedirectStandardError $startupErrors -PassThru
+    $nativeReplay=Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList @('-NoProfile','-STA','-File',('"'+(Join-Path $PSScriptRoot 'Start PowerPad from Source.ps1')+'"'),'-NoSession','-Width','1000','-Height','720','-RunSeconds','120','-DiagnosticPath',('"'+$livePath+'"')) -WindowStyle Hidden -RedirectStandardError $startupErrors -PassThru
     $replayStates=[Collections.Generic.List[object]]::new();$replayChecks=[Collections.Generic.List[object]]::new()
     $replayRoot=[IntPtr]::Zero;$replayWalker=[IntPtr]::Zero;$replayUia=[IntPtr]::Zero;$replayUnknown=[IntPtr]::Zero
     # SendMessage virtualizes mouse coordinates when the sender and target use different DPI contexts.
@@ -6104,7 +6104,7 @@ if ($VerifyNativeFeatures) {
         Click-Replay 'format-table';Click-Replay 'flyout-table-add-column'
         $changedTable=(Read-Replay).Session.Tabs[-1].Text
         $newRows=$changedTable.Split([char]10)
-        $structure=$newRows.Length -eq 4 -and ([CodepadTableRow]::Parse($newRows[0])).Pipes.Length -eq 4
+        $structure=$newRows.Length -eq 4 -and ([PowerPadTableRow]::Parse($newRows[0])).Pipes.Length -eq 4
         $replayChecks.Add([pscustomobject]@{Property='Table menu adds a row and a column';Expected='4 source rows × 3 columns';Observed=$changedTable;Verdict=if($structure){'TRUE'}else{'FALSE'}})
         Click-Replay 'menu-btn-edit';Click-Replay 'flyout-edit-0'
         Click-Replay 'menu-btn-edit';Click-Replay 'flyout-edit-0'
@@ -6224,18 +6224,18 @@ if ($VerifyNativeFeatures) {
         Click-Replay ('tab-'+$originalTab.Id)
         $inactive=@((Read-Replay).Nodes | Where-Object Id -eq 'editor-area-right').Count -eq 0
         $replayChecks.Add([pscustomobject]@{Property='Inactive split has no hit regions';Expected=$true;Observed=$inactive;Verdict=if($inactive){'TRUE'}else{'FALSE'}})
-        [pscustomobject]@{Machine=$env:COMPUTERNAME;WindowsBuild=[Environment]::OSVersion.Version.ToString();TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'Codepad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()} | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay.clixml')
+        [pscustomobject]@{Machine=$env:COMPUTERNAME;WindowsBuild=[Environment]::OSVersion.Version.ToString();TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'PowerPad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()} | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay.clixml')
         $replayChecks | Format-Table -AutoSize
         if(@($replayChecks|Where-Object Verdict -eq 'FALSE').Count){throw 'The native feature replay found a defect.'}
     }finally{
         if($previousReplayDpi -ne [IntPtr]::Zero){$null=$setReplayDpi.DynamicInvoke($previousReplayDpi)}
-        [pscustomobject]@{TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'Codepad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()}|Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay-last-attempt.clixml')
+        [pscustomobject]@{TimeUtc=[DateTime]::UtcNow;SourceSHA256=(Get-FileHash (Join-Path $PSScriptRoot 'PowerPad.ps1') -Algorithm SHA256).Hash;States=$replayStates.ToArray();Checks=$replayChecks.ToArray()}|Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'native-feature-replay-last-attempt.clixml')
         foreach($pointer in @($replayRoot,$replayWalker,$replayUia,$replayUnknown)){if($pointer -ne [IntPtr]::Zero){[void][Runtime.InteropServices.Marshal]::Release($pointer)}}
         $nativeReplay.Refresh();if(-not $nativeReplay.HasExited){$nativeReplay.Kill()}
     }
     return
 }
-$realCachePath = Join-Path $UIAutomationTestDataDirectory 'real-notepad.clixml'
+$realCachePath = Join-Path $UIAutomationTestDataDirectory 'real-powerpad.clixml'
 $useCachedReal = $false
 if (-not $RefreshReal -and (Test-Path $realCachePath)) {
     try {
@@ -6244,8 +6244,8 @@ if (-not $RefreshReal -and (Test-Path $realCachePath)) {
         $systemDpi = [int]$getSystemDpi.DynamicInvoke([object[]]@())
         $cacheContextMatches = $cachedReal.Metadata.Machine -eq $env:COMPUTERNAME -and
             $cachedReal.Metadata.WindowsBuild -eq [Environment]::OSVersion.Version.ToString() -and
-            (Test-Path $cachedReal.Metadata.NotepadPath) -and
-            $cachedReal.Metadata.NotepadSHA256 -eq (Get-FileHash $cachedReal.Metadata.NotepadPath -Algorithm SHA256).Hash -and
+            (Test-Path $cachedReal.Metadata.PowerPadPath) -and
+            $cachedReal.Metadata.PowerPadSHA256 -eq (Get-FileHash $cachedReal.Metadata.PowerPadPath -Algorithm SHA256).Hash -and
             $cachedReal.Metadata.Dpi -eq $systemDpi -and
             $cachedReal.Metadata.DisplayCount -eq (Get-MonitorCount)
         $cachePairsIntact = $cachedReal.States.Count -ge 15
@@ -6264,7 +6264,7 @@ if (-not $RefreshReal -and (Test-Path $realCachePath)) {
 if ($useCachedReal) {
     [pscustomobject]@{ Bearing='real notepad.exe'; Status='CACHED'; CapturedUtc=$cachedReal.Metadata.TimeUtc; PairedStates=$cachedReal.States.Count }
 } else {
-$probeFile = Join-Path $env:TEMP ('notepad-ps1-probe-' + [guid]::NewGuid().ToString('N') + '.txt')
+$probeFile = Join-Path $env:TEMP ('powerpad-ps1-probe-' + [guid]::NewGuid().ToString('N') + '.txt')
 [IO.File]::WriteAllText($probeFile, '')
 $alias = (Get-Command notepad.exe).Source
 $broker = Start-Process -FilePath $alias -ArgumentList ('"' + $probeFile + '"') -PassThru
@@ -6304,7 +6304,7 @@ try {
             try { $null = Invoke-ComSlot $editor 3 $script:ComNoArgType @() }
             finally { [void][Runtime.InteropServices.Marshal]::Release($editor) }
             $realCommands = @(
-                [pscustomobject]@{ Name='typed'; Text='Codepad comparison sample'; Chord=$null },
+                [pscustomobject]@{ Name='typed'; Text='PowerPad comparison sample'; Chord=$null },
                 [pscustomobject]@{ Name='selected'; Text=$null; Chord=[uint16[]]@($vk.Control, $vk.A) },
                 [pscustomobject]@{ Name='undo'; Text=$null; Chord=[uint16[]]@($vk.Control, $vk.Z) },
                 [pscustomobject]@{ Name='redo'; Text=$null; Chord=[uint16[]]@($vk.Control, $vk.Y) }
@@ -6315,7 +6315,7 @@ try {
                 $states.Add((Capture-RealState $root $walker $probe.MainWindowHandle $command.Name $UIAutomationTestDataDirectory))
             }
             Send-KeyboardInput -Chord $vk.Control, $vk.S
-            # Saving can move keyboard focus away from the editor in recent Codepad builds.
+            # Saving can move keyboard focus away from the editor in recent PowerPad builds.
             [void]$foreground.DynamicInvoke([object[]]@([IntPtr]$probe.MainWindowHandle))
             $editor = Find-UiaElement $root $walker 'Text editor'
             if ($editor -eq [IntPtr]::Zero) { throw 'The probe editor was lost after save.' }
@@ -6404,9 +6404,9 @@ try {
                 Metadata = [pscustomobject]@{
                     Machine = $env:COMPUTERNAME
                     WindowsBuild = [Environment]::OSVersion.Version.ToString()
-                    NotepadPath = $exe
-                    NotepadVersion = (Get-Item $exe).VersionInfo.FileVersion
-                    NotepadSHA256 = (Get-FileHash $exe -Algorithm SHA256).Hash
+                    PowerPadPath = $exe
+                    PowerPadVersion = (Get-Item $exe).VersionInfo.FileVersion
+                    PowerPadSHA256 = (Get-FileHash $exe -Algorithm SHA256).Hash
                     TimeUtc = [datetime]::UtcNow
                     Dpi = $dpi
                     DisplayCount = Get-MonitorCount
@@ -6417,7 +6417,7 @@ try {
                 }
                 States = $states.ToArray()
             }
-            $observation | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'real-notepad.clixml')
+            $observation | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'real-powerpad.clixml')
             $states | Select-Object Name,Width,Height,ImageSHA256
         } finally {
             if ($walker -ne [IntPtr]::Zero) { [void][Runtime.InteropServices.Marshal]::Release($walker) }
@@ -6438,13 +6438,13 @@ try {
 }
 }
 
-$realEvidence = Import-Clixml (Join-Path $UIAutomationTestDataDirectory 'real-notepad.clixml')
+$realEvidence = Import-Clixml (Join-Path $UIAutomationTestDataDirectory 'real-powerpad.clixml')
 $iconEvidence = @(Get-CubicGlyphEvidence $realEvidence)
 $iconEvidence | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'fluent-glyph-cubics.clixml')
 [pscustomobject]@{ Glyphs = $iconEvidence.Count; Cubics = @($iconEvidence | ForEach-Object { $_.Cubics.Count } | Measure-Object -Sum).Sum; FontSHA256 = if ($iconEvidence.Count) { $iconEvidence[0].FontSHA256 } else { $null } }
 
 if (-not $SkipBrowser) {
-    $originalPath = Join-Path $PSScriptRoot 'reference\notepad.html'
+    $originalPath = Join-Path $PSScriptRoot 'reference\powerpad.html'
     $typeScript = if ($BuildTypeScript -or $BuildDesign) { Get-ComparisonTypeScript $PSScriptRoot }
     $browser = Connect-EdgePage $originalPath
     try {
@@ -6455,17 +6455,17 @@ if (-not $SkipBrowser) {
         }
         Start-BrowserCoverage $browser
         if ($ExtractTypeScript) {
-            if (Test-Path (Join-Path $PSScriptRoot 'reference\notepad.ts')) {
+            if (Test-Path (Join-Path $PSScriptRoot 'reference\powerpad.ts')) {
                 throw 'The typed TypeScript source already exists; extraction would overwrite it.'
             }
             $scriptText = Get-CdpValue $browser "document.querySelector('script').textContent"
-            [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'reference\notepad.ts'), $scriptText, [Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'reference\powerpad.ts'), $scriptText, [Text.UTF8Encoding]::new($false))
         }
         if ($BuildTypeScript) {
             $compiler = $typeScript.Compiler
             $node = $typeScript.Node
-            $tsSource = Join-Path $PSScriptRoot 'reference\notepad.ts'
-            $compiled = Join-Path $PSScriptRoot 'reference\notepad.compiled.js'
+            $tsSource = Join-Path $PSScriptRoot 'reference\powerpad.ts'
+            $compiled = Join-Path $PSScriptRoot 'reference\powerpad.compiled.js'
             $compileArguments = @('--strict','--target','es2022','--lib','dom,es2022','--sourceMap','--inlineSources','--outFile',$compiled,$tsSource)
             $diagnostics = @(& $node $compiler @compileArguments 2>&1 | ForEach-Object ToString)
             if ($LASTEXITCODE -ne 0) { throw 'Strict TypeScript compilation failed.' }
@@ -6630,7 +6630,7 @@ const diagnostics = ts.getPreEmitDiagnostics(program).concat(emitted.diagnostics
 if (diagnostics.length) { process.stderr.write(diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText,'\n')).join('\n')); process.exit(1); }
 process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath }));
 '@
-            $traceFile = Join-Path $PSScriptRoot 'reference\notepad.trace.js'
+            $traceFile = Join-Path $PSScriptRoot 'reference\powerpad.trace.js'
             $traceResultJson = & $node -e $traceCompiler $tsSource $traceFile $typeScript.Api
             if ($LASTEXITCODE -ne 0) { throw 'Expression trace compilation failed.' }
             $traceCompilerResult = $traceResultJson | ConvertFrom-Json -Depth 20
@@ -6638,23 +6638,23 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
             $builtHtml = Get-CdpValue $browser @'
 (() => {
   const root = document.documentElement.cloneNode(true);
-  root.querySelector('#notepad-fluent-styles')?.remove();
-  root.querySelector('#notepad-root').replaceChildren();
+  root.querySelector('#powerpad-fluent-styles')?.remove();
+  root.querySelector('#powerpad-root').replaceChildren();
   const script = root.querySelector('script');
   script.textContent = '';
-  script.src = 'notepad.compiled.js';
+  script.src = 'powerpad.compiled.js';
   return '<!DOCTYPE html>\n' + root.outerHTML;
 })()
 '@
-            [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'reference\notepad.build.html'), $builtHtml, [Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'reference\powerpad.build.html'), $builtHtml, [Text.UTF8Encoding]::new($false))
             $traceHtml = Get-CdpValue $browser @'
 (() => {
   const root = document.documentElement.cloneNode(true);
-  root.querySelector('#notepad-fluent-styles')?.remove();
-  root.querySelector('#notepad-root').replaceChildren();
+  root.querySelector('#powerpad-fluent-styles')?.remove();
+  root.querySelector('#powerpad-root').replaceChildren();
   const script = root.querySelector('script');
   script.textContent = '';
-  script.src = 'notepad.trace.js';
+  script.src = 'powerpad.trace.js';
   const bootstrap = document.createElement('script');
   bootstrap.textContent = `
     window.__npTraceRecords = new Map();
@@ -6686,11 +6686,11 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
   return '<!DOCTYPE html>\n' + root.outerHTML;
 })()
 '@
-            [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'reference\notepad.trace.html'), $traceHtml, [Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'reference\powerpad.trace.html'), $traceHtml, [Text.UTF8Encoding]::new($false))
         }
         if ($BuildDesign) {
-            $designSource = Join-Path $PSScriptRoot 'reference\notepad.design.ts'
-            $designOutput = Join-Path $PSScriptRoot 'reference\notepad.design.js'
+            $designSource = Join-Path $PSScriptRoot 'reference\powerpad.design.ts'
+            $designOutput = Join-Path $PSScriptRoot 'reference\powerpad.design.js'
             $compiler = $typeScript.Compiler
             $node = $typeScript.Node
             $designDiagnostics = @(& $node $compiler --strict --target es2022 --lib dom,es2022 --sourceMap --inlineSources --outFile $designOutput $designSource 2>&1 | ForEach-Object ToString)
@@ -6711,8 +6711,8 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
                 ($designSemanticsJson | ConvertFrom-Json -Depth 100) |
                     Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'design-node-semantics.clixml')
             }
-            # The corrected reference page is generated beside the original (reference\notepad.html), never over it.
-            $currentReference = Join-Path $PSScriptRoot 'reference\notepad.design.html'
+            # The corrected reference page is generated beside the original (reference\powerpad.html), never over it.
+            $currentReference = Join-Path $PSScriptRoot 'reference\powerpad.design.html'
             if (Test-Path $currentReference) {
                 # A previously generated reference may be updated, but an unrecognized edit is preserved.
                 $currentHash = (Get-FileHash $currentReference -Algorithm SHA256).Hash
@@ -6724,13 +6724,13 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
             $designHtml = Get-CdpValue $browser @'
 (() => {
   const root = document.documentElement.cloneNode(true);
-  root.querySelector('#notepad-fluent-styles')?.remove();
-  const appRoot = root.querySelector('#notepad-root');
+  root.querySelector('#powerpad-fluent-styles')?.remove();
+  const appRoot = root.querySelector('#powerpad-root');
   appRoot.before(document.createComment('MansfieldPlumbing feature additions in the corrected reference: window backdrop, corner style, and whole-document Copy with a text-or-file setting.'));
   appRoot.replaceChildren();
   const script = root.querySelector('script');
   script.textContent = '';
-  script.src = 'notepad.design.js';
+  script.src = 'powerpad.design.js';
   return '<!DOCTYPE html>\n' + root.outerHTML;
 })()
 '@
@@ -6749,7 +6749,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
                 button = 'left'; clickCount = 1
             }
         }
-        $null = Invoke-Cdp $browser 'Input.insertText' @{ text = 'Codepad comparison sample' }
+        $null = Invoke-Cdp $browser 'Input.insertText' @{ text = 'PowerPad comparison sample' }
         $states.Add((Save-BrowserState $browser 'original-typed' $UIAutomationTestDataDirectory))
         Add-BrowserReplayStates $browser 'original' $UIAutomationTestDataDirectory $states
         $browserEvidence = [pscustomobject]@{
@@ -6768,7 +6768,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
         Close-EdgePage $browser
     }
     if ($BuildTypeScript) {
-        $built = Connect-EdgePage (Join-Path $PSScriptRoot 'reference\notepad.build.html')
+        $built = Connect-EdgePage (Join-Path $PSScriptRoot 'reference\powerpad.build.html')
         try {
             $null = Invoke-Cdp $built 'Page.enable'
             $null = Invoke-Cdp $built 'Runtime.enable'
@@ -6787,7 +6787,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
                     button = 'left'; clickCount = 1
                 }
             }
-            $null = Invoke-Cdp $built 'Input.insertText' @{ text = 'Codepad comparison sample' }
+            $null = Invoke-Cdp $built 'Input.insertText' @{ text = 'PowerPad comparison sample' }
             $builtStates.Add((Save-BrowserState $built 'built-typed' $UIAutomationTestDataDirectory))
             Add-BrowserReplayStates $built 'built' $UIAutomationTestDataDirectory $builtStates
             $builtStates.ToArray() | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'built-edge.clixml')
@@ -6848,7 +6848,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
         }
     }
     if ($BuildTypeScript) {
-        $traced = Connect-EdgePage (Join-Path $PSScriptRoot 'reference\notepad.trace.html')
+        $traced = Connect-EdgePage (Join-Path $PSScriptRoot 'reference\powerpad.trace.html')
         $traced | Add-Member -NotePropertyName Trace -NotePropertyValue $true
         try {
             $null = Invoke-Cdp $traced 'Page.enable'
@@ -6860,7 +6860,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
             $traceStates = [Collections.Generic.List[object]]::new()
             $traceStates.Add((Save-BrowserState $traced 'trace-empty' $UIAutomationTestDataDirectory))
             Click-CdpSelector $traced 'textarea'
-            $null = Invoke-Cdp $traced 'Input.insertText' @{ text = 'Codepad comparison sample' }
+            $null = Invoke-Cdp $traced 'Input.insertText' @{ text = 'PowerPad comparison sample' }
             $traceStates.Add((Save-BrowserState $traced 'trace-typed' $UIAutomationTestDataDirectory))
             Add-BrowserReplayStates $traced 'trace' $UIAutomationTestDataDirectory $traceStates
             $traceStates.ToArray() | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'trace-edge.clixml')
@@ -6914,7 +6914,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
         }
     }
     $designHashRecord = Join-Path $UIAutomationTestDataDirectory 'generated-reference-hash.clixml'
-    $designPath = Join-Path $PSScriptRoot 'reference\notepad.design.html'
+    $designPath = Join-Path $PSScriptRoot 'reference\powerpad.design.html'
     if ((Test-Path $designHashRecord) -and
         (Get-FileHash $designPath -Algorithm SHA256).Hash -eq (Import-Clixml $designHashRecord).SHA256) {
         $designBrowser = Connect-EdgePage $designPath
@@ -6928,13 +6928,13 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
             $designStates = [Collections.Generic.List[object]]::new()
             $designStates.Add((Save-BrowserState $designBrowser 'design-empty' $UIAutomationTestDataDirectory))
             Click-CdpSelector $designBrowser 'textarea'
-            $null = Invoke-Cdp $designBrowser 'Input.insertText' @{ text='Codepad comparison sample' }
+            $null = Invoke-Cdp $designBrowser 'Input.insertText' @{ text='PowerPad comparison sample' }
             $designStates.Add((Save-BrowserState $designBrowser 'design-typed' $UIAutomationTestDataDirectory))
             Add-BrowserReplayStates $designBrowser 'design' $UIAutomationTestDataDirectory $designStates
             [pscustomobject]@{
                 Metadata = [pscustomobject]@{
                     ReferenceSHA256 = (Get-FileHash $designPath -Algorithm SHA256).Hash
-                    SourceSHA256 = (Get-FileHash (Join-Path $PSScriptRoot 'reference\notepad.design.ts') -Algorithm SHA256).Hash
+                    SourceSHA256 = (Get-FileHash (Join-Path $PSScriptRoot 'reference\powerpad.design.ts') -Algorithm SHA256).Hash
                     TimeUtc = [datetime]::UtcNow
                 }
                 States = $designStates.ToArray()
@@ -6991,7 +6991,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
                 Button = $fileModeButton
                 DialogTitle = $fileModeDialog.title
                 BrowserPreviewNotice = $fileModeDialog.text
-                Verdict = if ($fileModeState.settings.copyMode -eq 'file' -and $fileModeButton -eq 'Copy whole document as .txt file' -and $fileModeDialog.text -like '*native Codepad-PS1 renderer*') { 'TRUE' } else { 'FALSE' }
+                Verdict = if ($fileModeState.settings.copyMode -eq 'file' -and $fileModeButton -eq 'Copy whole document as .txt file' -and $fileModeDialog.text -like '*native PowerPad-PS1 renderer*') { 'TRUE' } else { 'FALSE' }
             }
             $fileModeResult | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'design-copy-file-mode-probe.clixml')
             @($copyTextCapture, $copyFileCapture) | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'design-copy-captures.clixml')
@@ -7003,7 +7003,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
 }
 
 $nativeProcess = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList @(
-    '-NoProfile', '-STA', '-File', ('"' + (Join-Path $PSScriptRoot 'Start Codepad from Source.ps1') + '"'),
+    '-NoProfile', '-STA', '-File', ('"' + (Join-Path $PSScriptRoot 'Start PowerPad from Source.ps1') + '"'),
     '-NoSession', '-NoAnimation', '-RunSeconds', '15', '-Width', '768', '-Height', '478'
 ) -PassThru
 try {
@@ -7011,16 +7011,16 @@ try {
     for ($attempt = 0; $attempt -lt 100; $attempt++) {
         Start-Sleep -Milliseconds 100
         $nativeProcess.Refresh()
-        if ($nativeProcess.HasExited) { throw "Codepad.ps1 exited with $($nativeProcess.ExitCode)." }
+        if ($nativeProcess.HasExited) { throw "PowerPad.ps1 exited with $($nativeProcess.ExitCode)." }
         $nativeHandle = Get-NativeAppWindowHandle $nativeProcess.Id
         if ($nativeHandle -ne [IntPtr]::Zero) { break }
     }
-    if ($nativeHandle -eq [IntPtr]::Zero) { throw 'Codepad.ps1 did not expose its native app window through UIA.' }
+    if ($nativeHandle -eq [IntPtr]::Zero) { throw 'PowerPad.ps1 did not expose its native app window through UIA.' }
     $nativeImage = Join-Path $UIAutomationTestDataDirectory 'ps1-empty.png'
     Save-WindowImage $nativeHandle $nativeImage 768 478
     $nativeEvidence = [pscustomobject]@{
         Metadata = [pscustomobject]@{
-            SourceSHA256 = (Get-FileHash (Join-Path $PSScriptRoot 'Codepad.ps1') -Algorithm SHA256).Hash
+            SourceSHA256 = (Get-FileHash (Join-Path $PSScriptRoot 'PowerPad.ps1') -Algorithm SHA256).Hash
             TimeUtc = [datetime]::UtcNow
             WidthRequested = 768
             HeightRequested = 478
@@ -7073,7 +7073,7 @@ $rows | Format-Table -AutoSize
 }
 if ($Compare) {
     if ([string]::IsNullOrEmpty($UIAutomationTestDataDirectory)) { $UIAutomationTestDataDirectory = Join-Path $PSScriptRoot 'UIAutomation-TestData' }
-    Invoke-CodepadComparison -UIAutomationTestDataDirectory $UIAutomationTestDataDirectory -RefreshReal:$RefreshReal -SkipBrowser:$SkipBrowser -KeepProbeOpen:$KeepProbeOpen -ExtractTypeScript:$ExtractTypeScript -BuildTypeScript:$BuildTypeScript -BuildDesign:$BuildDesign -VerifyNativeFeatures:$VerifyNativeFeatures -CatalogIcons:$CatalogIcons
+    Invoke-PowerPadComparison -UIAutomationTestDataDirectory $UIAutomationTestDataDirectory -RefreshReal:$RefreshReal -SkipBrowser:$SkipBrowser -KeepProbeOpen:$KeepProbeOpen -ExtractTypeScript:$ExtractTypeScript -BuildTypeScript:$BuildTypeScript -BuildDesign:$BuildDesign -VerifyNativeFeatures:$VerifyNativeFeatures -CatalogIcons:$CatalogIcons
     return
 }
 # The user's settings, one typed property per setting, named as the saved JSON names them. Get and Set reach a
@@ -7348,7 +7348,7 @@ class FluentTheme {
     }
 }
 
-class CodepadSettings {
+class PowerPadSettings {
     [string]$theme
     [string]$fontFamily
     [string]$fontStyle
@@ -7494,16 +7494,16 @@ class CodepadSettings {
             'backgroundOpacity' { $this.backgroundOpacity = $Value; return }
             'gradientEnabled' { $this.gradientEnabled = $Value; return }
             'gradientStrength' { $this.gradientStrength = $Value; return }
-            'colors' { $this.colors = [CodepadSettings]::ColorTable($Value); return }
+            'colors' { $this.colors = [PowerPadSettings]::ColorTable($Value); return }
             'editorSchemeDark' { $this.editorSchemeDark = [string]$Value; return }
             'editorSchemeLight' { $this.editorSchemeLight = [string]$Value; return }
             'terminalScheme' { $this.terminalScheme = [string]$Value; return }
             'syntaxTheme' { $this.syntaxTheme = [string]$Value; return }
             'syntaxPreview' {
-                $language=[CodepadLexerProvider]::Language([string]$Value)
+                $language=[PowerPadLexerProvider]::Language([string]$Value)
                 if($null -eq $language){
-                    foreach($entry in [CodepadLexerProvider]::Languages()){
-                        if([CodepadLanguage]::ContainsName($entry.Extensions,[string]$Value)){$language=$entry;break}
+                    foreach($entry in [PowerPadLexerProvider]::Languages()){
+                        if([PowerPadLanguage]::ContainsName($entry.Extensions,[string]$Value)){$language=$entry;break}
                     }
                 }
                 if($null -ne $language){$this.syntaxPreview=$language.Id}
@@ -7520,8 +7520,8 @@ class CodepadSettings {
         throw [ArgumentException]::new("No setting is named '$Name'.")
     }
 
-    [CodepadColorScheme] TerminalAppearance([string]$Name){
-        $scheme=[CodepadColorScheme]::ResolveTerminal($Name,$this.ansiColors)
+    [PowerPadColorScheme] TerminalAppearance([string]$Name){
+        $scheme=[PowerPadColorScheme]::ResolveTerminal($Name,$this.ansiColors)
         if($Name -eq 'custom'){
             if($this.colors['terminalForeground']){$scheme.Foreground=$this.colors['terminalForeground']}
             if($this.colors['terminalBackground']){$scheme.Background=$this.colors['terminalBackground']}
@@ -7531,7 +7531,7 @@ class CodepadSettings {
         return $scheme
     }
 
-    [CodepadColorScheme] EditorAppearance([bool]$Light,[CodepadColorScheme]$Profile){
+    [PowerPadColorScheme] EditorAppearance([bool]$Light,[PowerPadColorScheme]$Profile){
         if($null -eq $Profile){return $null}
         $name=$this.editorSchemeDark
         if($Light){$name=$this.editorSchemeLight}
@@ -7539,7 +7539,7 @@ class CodepadSettings {
         return $this.TerminalAppearance($name)
     }
 
-    [string[]] EditorSyntax([bool]$Light,[CodepadColorScheme]$Profile,[CodepadColorScheme]$Appearance){
+    [string[]] EditorSyntax([bool]$Light,[PowerPadColorScheme]$Profile,[PowerPadColorScheme]$Appearance){
         if($null -ne $Appearance -and ![object]::ReferenceEquals($Appearance,$Profile)){
             $background=$Appearance.Background
             $red=[Convert]::ToInt32($background.Substring(1,2),16)
@@ -7551,16 +7551,16 @@ class CodepadSettings {
         return $this.ResolveSyntax($Light,$Profile)
     }
 
-    [string[]] EditorSyntax([bool]$Light,[CodepadColorScheme]$Profile){
+    [string[]] EditorSyntax([bool]$Light,[PowerPadColorScheme]$Profile){
         return $this.EditorSyntax($Light,$Profile,$this.EditorAppearance($Light,$Profile))
     }
 
     # Slots 8–14 are lexical classifications shared by the editor and minimap.
-    [string[]] ResolveSyntax([bool]$Light,[CodepadColorScheme]$LegacyProfile){
+    [string[]] ResolveSyntax([bool]$Light,[PowerPadColorScheme]$LegacyProfile){
         $palette=[string[]]::new(16)
         [string]$packed=switch($this.syntaxTheme){
-            'codepad-dark' {'#9DA8BA|#FF8994|#A5DB9F|#F0CE8B|#9DBBFF|#D5A8F0|#98DEE7'}
-            'codepad-light' {'#626B79|#B42943|#28652A|#745208|#2959A5|#803277|#246970'}
+            'powerpad-dark' {'#9DA8BA|#FF8994|#A5DB9F|#F0CE8B|#9DBBFF|#D5A8F0|#98DEE7'}
+            'powerpad-light' {'#626B79|#B42943|#28652A|#745208|#2959A5|#803277|#246970'}
             'vs-dark' {'#6A9955|#569CD6|#CE9178|#B5CEA8|#9CDCFE|#C586C0|#4EC9B0'}
             'vs-light' {'#008000|#0000FF|#A31515|#098658|#001080|#AF00DB|#267F99'}
             'custom' {$this.syntaxCustom}
@@ -7576,8 +7576,8 @@ class CodepadSettings {
     }
 
     # An independent copy: the colour table and the ANSI colours are copied, not shared.
-    [CodepadSettings] Copy() {
-        $copy = [CodepadSettings]::new()
+    [PowerPadSettings] Copy() {
+        $copy = [PowerPadSettings]::new()
         foreach ($name in $this.SettingNames()) {
             $value = $this.Get($name)
             if ($value -is [string[]]) { $value = ([string[]]$value).Clone() }
@@ -7601,22 +7601,22 @@ class CodepadSettings {
     # Writes config.ini: every setting, the ones that differ from -Defaults as key=value and the rest commented out
     # as ;key=value, so the file shows every setting while only changes take effect. The colour table and the ANSI
     # colours have sections of their own, entry by entry.
-    [void] WriteIni([IO.TextWriter]$Writer, [CodepadSettings]$Defaults) {
-        $Writer.WriteLine('; Codepad settings. Lines starting with ; are defaults; remove the ; to change one.')
-        $Writer.WriteLine('[Codepad]')
+    [void] WriteIni([IO.TextWriter]$Writer, [PowerPadSettings]$Defaults) {
+        $Writer.WriteLine('; PowerPad settings. Lines starting with ; are defaults; remove the ; to change one.')
+        $Writer.WriteLine('[PowerPad]')
         foreach ($name in $this.SettingNames()) {
             if ($name -in 'colors', 'ansiColors') { continue }
-            $value = [CodepadSettings]::IniText($this.Get($name))
-            $prefix = if ($name -notin 'syntaxTheme','terminalScheme' -and [string]::Equals($value, [CodepadSettings]::IniText($Defaults.Get($name)), [StringComparison]::Ordinal)) { ';' } else { '' }
+            $value = [PowerPadSettings]::IniText($this.Get($name))
+            $prefix = if ($name -notin 'syntaxTheme','terminalScheme' -and [string]::Equals($value, [PowerPadSettings]::IniText($Defaults.Get($name)), [StringComparison]::Ordinal)) { ';' } else { '' }
             $Writer.WriteLine($prefix + $name + '=' + $value)
         }
         $Writer.WriteLine()
         $Writer.WriteLine('[Colors]')
         # The Settings page's roles in its order, then any other role the table holds (one added by hand), by name.
         $roles = [Collections.Generic.List[string]]::new()
-        foreach ($role in [CodepadSettings]::ColorRoles()) { if ($this.colors.ContainsKey($role)) { $roles.Add($role) } }
+        foreach ($role in [PowerPadSettings]::ColorRoles()) { if ($this.colors.ContainsKey($role)) { $roles.Add($role) } }
         $others = [Collections.Generic.List[string]]::new()
-        foreach ($role in $this.colors.Keys) { if ($role -notin [CodepadSettings]::ColorRoles()) { $others.Add($role) } }
+        foreach ($role in $this.colors.Keys) { if ($role -notin [PowerPadSettings]::ColorRoles()) { $others.Add($role) } }
         $others.Sort([StringComparer]::OrdinalIgnoreCase)
         $roles.AddRange($others)
         foreach ($role in $roles) {
@@ -7665,7 +7665,7 @@ class CodepadSettings {
                 if ($index -lt $this.ansiColors.Length -and [Text.RegularExpressions.Regex]::IsMatch($value,'^#[0-9a-fA-F]{6}$')) { $this.ansiColors[$index] = $value; $legacyAnsi=$true }
                 continue
             }
-            if (($section -ne 'Codepad' -and $section -ne 'Notepad') -or $key -notin $this.SettingNames() -or $key -in 'colors', 'ansiColors') { continue }
+            if (($section -notin 'PowerPad', 'Codepad', 'Notepad') -or $key -notin $this.SettingNames() -or $key -in 'colors', 'ansiColors') { continue }
             if($key -eq 'syntaxTheme'){$hasSyntaxSelection=$true}
             if($key -eq 'terminalScheme'){$hasTerminalSelection=$true}
             $current = $this.Get($key)
@@ -7680,28 +7680,30 @@ class CodepadSettings {
         }
     }
 }
-# Codepad's icons, typed geometry built once.
-[Collections.Generic.Dictionary[string,CodepadIcon]]$icons=[CodepadIcons]::All()
-[CodepadSettings]$settings=[CodepadSettings]::new()
+# PowerPad's icons, typed geometry built once.
+[Collections.Generic.Dictionary[string,PowerPadIcon]]$icons=[PowerPadIcons]::All()
+[PowerPadSettings]$settings=[PowerPadSettings]::new()
 $settings.theme='dark';$settings.fontFamily='Consolas';$settings.fontStyle='Regular';$settings.fontSize='11';$settings.wordWrap=$true;$settings.formatting=$true
 $settings.openingFiles='newTab';$settings.startupOption='continueSession';$settings.recentFilesEnabled=$false;$settings.spellCheck=$true;$settings.showStatusBar=$true;$settings.zoom=100
 $settings.backdrop='solid';$settings.entranceAnimation='fade';$settings.cornerStyle='curved';$settings.copyAsFile=$false
 $settings.backgroundOpacity=85;$settings.gradientEnabled=$false;$settings.gradientStrength=30
-$settings.colors=[CodepadSettings]::ColorTable(@{foreground='';tabs='';cursor='';selectionBackground='';topLeft='#272727';topRight='#272727';bottomLeft='#272727';bottomRight='#272727';chrome='';terminalForeground='';terminalBackground='';terminalCursor='';terminalSelection=''})
+$settings.colors=[PowerPadSettings]::ColorTable(@{foreground='';tabs='';cursor='';selectionBackground='';topLeft='#272727';topRight='#272727';bottomLeft='#272727';bottomRight='#272727';chrome='';terminalForeground='';terminalBackground='';terminalCursor='';terminalSelection=''})
 $settings.ansiColors=@('#0C0C0C','#C50F1F','#13A10E','#C19C00','#0037DA','#881798','#3A96DD','#CCCCCC','#767676','#E74856','#16C60C','#F9F1A5','#3B78FF','#B4009E','#61D6D6','#F2F2F2')
 $settings.windowIcon='default'
-$store=[CodepadIdentity]::Storage()
+$store=[PowerPadIdentity]::Storage()
 if(!$NoSession){
     $legacyStore=[IO.Path]::Join([Environment]::GetFolderPath('LocalApplicationData'),'NotepadPS1')
     $previousStore=[IO.Path]::Join([Environment]::GetFolderPath('LocalApplicationData'),'MansfieldPlumbing','Notepad')
+    $formerStore=[IO.Path]::Join([Environment]::GetFolderPath('LocalApplicationData'),'MansfieldPlumbing','Codepad')
     try{
-        [CodepadIdentity]::Migrate($previousStore,$store)
-        [CodepadIdentity]::Migrate($legacyStore,$store)
+        [PowerPadIdentity]::Migrate($formerStore,$store)
+        [PowerPadIdentity]::Migrate($previousStore,$store)
+        [PowerPadIdentity]::Migrate($legacyStore,$store)
     }
-    catch{[Console]::Error.WriteLine('Could not migrate legacy Notepad data: '+$_.Exception.Message)}
+    catch{[Console]::Error.WriteLine('Could not migrate legacy PowerPad data: '+$_.Exception.Message)}
 }
 # Settings live in config.ini beside the program; the open tabs in session.bin in the user's application data.
-[CodepadSettings]$defaultSettings=$settings.Copy()
+[PowerPadSettings]$defaultSettings=$settings.Copy()
 [string]$configPath=[IO.Path]::Join($PSScriptRoot,'config.ini')
 [string]$userConfigPath=[IO.Path]::Join($store,'config.ini')
 [string]$configReadPath=$configPath
@@ -7712,16 +7714,16 @@ $sessionPath=[IO.Path]::Join($store,'session.bin')
 $recentPath=[IO.Path]::Join($store,'recent.txt')
 # Where the window was left, beside the session.
 $placementPath=[IO.Path]::Join($store,'window.bin')
-[CodepadPlacement]$placement=$null
+[PowerPadPlacement]$placement=$null
 if(-not $NoSession -and -not $SeparateWindow -and [IO.Path]::Exists($placementPath)){
-    try{$placementReader=[IO.BinaryReader]::new([IO.File]::OpenRead($placementPath));try{$placement=[CodepadPlacement]::Read($placementReader)}finally{$placementReader.Dispose()}}catch{}
+    try{$placementReader=[IO.BinaryReader]::new([IO.File]::OpenRead($placementPath));try{$placement=[PowerPadPlacement]::Read($placementReader)}finally{$placementReader.Dispose()}}catch{}
 }
 if(-not $NoSession -and [IO.Path]::Exists($configReadPath)){
     try{$configReader=[IO.StreamReader]::new($configReadPath);try{$settings.ReadIni($configReader)}finally{$configReader.Dispose()}}catch{}
 }
 if($Backdrop){$settings.backdrop=$Backdrop};if($CornerStyle){$settings.cornerStyle=$CornerStyle}
-[CodepadModel]$model=Invoke-Model -Settings $settings
-[CodepadModelState]$state=$model.State()
+[PowerPadModel]$model=Invoke-Model -Settings $settings
+[PowerPadModelState]$state=$model.State()
 if(-not $NoSession -and -not $SeparateWindow -and !$DetachedSession -and $settings.startupOption -eq 'continueSession' -and [IO.Path]::Exists($sessionPath)){
     try{$sessionReader=[IO.BinaryReader]::new([IO.File]::OpenRead($sessionPath));try{$model.ReadSession($sessionReader)}finally{$sessionReader.Dispose()}}catch{}
 }
@@ -7740,10 +7742,10 @@ if(-not $state.Tabs.Count){$null=$model.NewTab()}
 function Read-PdfImport {
     [OutputType([string])]
     param([string]$Path)
-    throw 'PDF text import is available through Start Codepad from Source.ps1.'
+    throw 'PDF text import is available through Start PowerPad from Source.ps1.'
 }
 
-function Open-DocumentPath([CodepadModel]$Model,[string]$Path){
+function Open-DocumentPath([PowerPadModel]$Model,[string]$Path){
     if([IO.Path]::GetExtension($Path) -ieq '.pdf'){
         $text=Read-PdfImport $Path
         $title=[IO.Path]::GetFileNameWithoutExtension($Path)+' (PDF text).txt'
@@ -7760,32 +7762,32 @@ if($Path){
         if($state.Tabs[0].Document.Length -eq 0 -and $state.Tabs.Count -eq 2){$model.CloseTab($state.Tabs[0].Id)}
     }catch{$startupOpenError=$_.Exception.Message}
 }
-[CodepadWindow]$window=$null;[CodepadGraphics]$graphics=$null
+[PowerPadWindow]$window=$null;[PowerPadGraphics]$graphics=$null
 # A choice in a dropdown: the text shown and the setting value it stands for.
-class CodepadOption {
+class PowerPadOption {
     [string]$Text
     [string]$Value
 }
 # A choice made in a dropdown: the setting it is for and the value chosen.
-class CodepadSettingChoice {
+class PowerPadSettingChoice {
     [string]$Key
     [string]$Value
 }
 # An open dropdown: the setting it chooses, its choices, and the control it hangs from.
-class CodepadDropdown {
+class PowerPadDropdown {
     [string]$Key
-    [CodepadOption[]]$Options
+    [PowerPadOption[]]$Options
     [double[]]$Rect
     [string]$Id
 }
 # A modal dialog button: the command it runs and that command's data (a tab id, or none).
-class CodepadModalButton {
+class PowerPadModalButton {
     [string]$Text
     [FluentAction]$Action
     [Nullable[int]]$Data
     [bool]$Primary
 }
-class CodepadPowerShell {
+class PowerPadPowerShell {
     [Diagnostics.Process]$Process
     [Threading.Tasks.Task[string]]$OutputRead
     [Threading.Tasks.Task[string]]$ErrorRead
@@ -7876,11 +7878,11 @@ class CodepadPowerShell {
 }
 
 # A modal dialog. Markdown is $null unless the dialog previews a document.
-class CodepadModal {
+class PowerPadModal {
     [string]$LanguageTarget
     [string]$Title
     [string]$Message
-    [CodepadModalButton[]]$Buttons
+    [PowerPadModalButton[]]$Buttons
     [bool]$PowerShell
     [bool]$Link
     [string]$LinkText
@@ -7888,7 +7890,7 @@ class CodepadModal {
     [int]$LinkEnd
     [bool]$Input
     [string]$Value
-    [CodepadPrintLayout]$PrintLayout
+    [PowerPadPrintLayout]$PrintLayout
     [string]$PrintTitle
     [string]$PrintText
     [string]$PrintSelection
@@ -7900,7 +7902,7 @@ class CodepadModal {
     [string]$Markdown
 }
 # The canvas color picker: the color in HSV and RGB, the text in its inputs, and where it is drawn.
-class CodepadColorPicker {
+class PowerPadColorPicker {
     [string]$Role
     [int]$Ansi
     [double]$H
@@ -7924,7 +7926,7 @@ class CodepadColorPicker {
 }
 # A hit-test node: a rectangle drawn this frame, the command it runs and that command's data, the cursor over it, the
 # frame that drew it, and the clip it was drawn under ($null when unclipped).
-class CodepadHitNode {
+class PowerPadHitNode {
     [string]$Id
     [double[]]$Rect
     [FluentAction]$Action
@@ -7933,20 +7935,20 @@ class CodepadHitNode {
     [int]$Generation
     [double[]]$Clip
     # A shallow copy: the copy shares Rect, Clip and Data with this node.
-    [CodepadHitNode] Copy() {
-        return [CodepadHitNode]@{Id=$this.Id;Rect=$this.Rect;Action=$this.Action;Data=$this.Data;Cursor=$this.Cursor;Generation=$this.Generation;Clip=$this.Clip}
+    [PowerPadHitNode] Copy() {
+        return [PowerPadHitNode]@{Id=$this.Id;Rect=$this.Rect;Action=$this.Action;Data=$this.Data;Cursor=$this.Cursor;Generation=$this.Generation;Clip=$this.Clip}
     }
 }
 # An icon the window can show: a Windows system icon (standard, LoadIconW) or shell stock icon (stock), and its key.
-class CodepadIconChoice {
+class PowerPadIconChoice {
     [string]$Key
     [string]$Kind
     [int]$Id
-    CodepadIconChoice([string]$Kind, [int]$Id) { $this.Kind = $Kind; $this.Id = $Id; $this.Key = $Kind + ':' + $Id }
+    PowerPadIconChoice([string]$Kind, [int]$Id) { $this.Kind = $Kind; $this.Id = $Id; $this.Key = $Kind + ':' + $Id }
 }
 # A menu row: a command (Action, with its Data) shown as Text with its Shortcut; or a separator; or a submenu, which
 # Submenu names and Rows fills. Checked is $null on a row that shows no check mark.
-class CodepadMenuRow {
+class PowerPadMenuRow {
     [string]$Text
     [FluentAction]$Action
     [object]$Data
@@ -7954,9 +7956,9 @@ class CodepadMenuRow {
     [double]$FontSize = 13
     [string]$Glyph
     [string]$Submenu
-    [CodepadMenuRow[]]$Rows
-    static [CodepadMenuRow[]] Workspace([bool]$Wrap,[bool]$Minimap,[bool]$Console,[bool]$Split){
-        [CodepadMenuRow[]]$entries=@(
+    [PowerPadMenuRow[]]$Rows
+    static [PowerPadMenuRow[]] Workspace([bool]$Wrap,[bool]$Minimap,[bool]$Console,[bool]$Split){
+        [PowerPadMenuRow[]]$entries=@(
             @{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=$Wrap},
             @{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$Minimap},
             @{Text='Console';Action=[FluentAction]::OpenPowerShell;Checked=$Console},
@@ -7970,14 +7972,14 @@ class CodepadMenuRow {
 }
 # A card on the Settings page: a section heading, or a setting shown with a toggle, a choice, a button, the opacity
 # slider or an accordion that opens more below it.
-class CodepadSettingCard {
+class PowerPadSettingCard {
     [string]$Section
     [string]$Title
     [string]$Subtitle
     [string]$Icon
     [string]$Key
     [bool]$Toggle
-    [CodepadOption[]]$Select
+    [PowerPadOption[]]$Select
     [double]$SelectWidth
     [string]$Accordion
     [FluentAction]$Button
@@ -7985,34 +7987,34 @@ class CodepadSettingCard {
     [bool]$Slider
 }
 # A font setting's row in the Font accordion: its label, the setting, the choices and the dropdown's width.
-class CodepadFontRow {
+class PowerPadFontRow {
     [string]$Label
     [string]$Key
     [string[]]$Options
     [double]$Width
 }
 # A status-bar item: its hit-test id, text, width and the command it runs ('none' for none).
-class CodepadStatusItem {
+class PowerPadStatusItem {
     [string]$Id
     [string]$Text
     [double]$Width
     [FluentAction]$Action
 }
 # A button on the find bar: its hit region's id, its icon and the action it asks for.
-class CodepadFindButton {
+class PowerPadFindButton {
     [string]$Id
     [string]$Icon
     [FluentAction]$Action
 }
 # A menu-bar button: the menu it opens, its text and width.
-class CodepadMenuEntry {
+class PowerPadMenuEntry {
     [string]$Name
     [string]$Text
     [double]$Width
 }
 # One line of the document as the editor's gate drew it this frame: its line number, where it starts in the text,
 # its length without the line break, its top in window coordinates, its laid-out height and its text layout.
-enum CodepadTokenKind {
+enum PowerPadTokenKind {
     Unknown
     Comment
     Directive
@@ -8024,31 +8026,31 @@ enum CodepadTokenKind {
     Operator
     Delimiter
 }
-class CodepadSourceSpan {
+class PowerPadSourceSpan {
     [int]$Start
     [int]$Length
-    [CodepadTokenKind]$Kind
-    CodepadSourceSpan([int]$Start,[int]$Length,[CodepadTokenKind]$Kind){
+    [PowerPadTokenKind]$Kind
+    PowerPadSourceSpan([int]$Start,[int]$Length,[PowerPadTokenKind]$Kind){
         $this.Start=$Start;$this.Length=$Length;$this.Kind=$Kind
     }
 }
 
-class CodepadLexerWord {
+class PowerPadLexerWord {
     [string]$Text
-    [CodepadTokenKind]$Kind
-    CodepadLexerWord([string]$Text,[CodepadTokenKind]$Kind){$this.Text=$Text;$this.Kind=$Kind}
+    [PowerPadTokenKind]$Kind
+    PowerPadLexerWord([string]$Text,[PowerPadTokenKind]$Kind){$this.Text=$Text;$this.Kind=$Kind}
 }
 
-class CodepadLexerWords {
-    hidden [Collections.Generic.Dictionary[int,Collections.Generic.List[CodepadLexerWord]]]$Buckets =
-        [Collections.Generic.Dictionary[int,Collections.Generic.List[CodepadLexerWord]]]::new()
+class PowerPadLexerWords {
+    hidden [Collections.Generic.Dictionary[int,Collections.Generic.List[PowerPadLexerWord]]]$Buckets =
+        [Collections.Generic.Dictionary[int,Collections.Generic.List[PowerPadLexerWord]]]::new()
     hidden [bool]$IgnoreCase
     hidden [StringComparison]$Comparison = [StringComparison]::Ordinal
 
-    CodepadLexerWords([string[]]$Keywords,[string[]]$Secondary,[CodepadTokenKind]$SecondaryKind,[bool]$IgnoreCase){
+    PowerPadLexerWords([string[]]$Keywords,[string[]]$Secondary,[PowerPadTokenKind]$SecondaryKind,[bool]$IgnoreCase){
         $this.IgnoreCase=$IgnoreCase
         if($IgnoreCase){$this.Comparison=[StringComparison]::OrdinalIgnoreCase}
-        $this.Add($Keywords,[CodepadTokenKind]::Keyword)
+        $this.Add($Keywords,[PowerPadTokenKind]::Keyword)
         $this.Add($Secondary,$SecondaryKind)
     }
 
@@ -8057,27 +8059,27 @@ class CodepadLexerWords {
         return ($Length -shl 16) -bor [int]$First
     }
 
-    hidden [void] Add([string[]]$Words,[CodepadTokenKind]$Kind){
+    hidden [void] Add([string[]]$Words,[PowerPadTokenKind]$Kind){
         foreach($word in $Words){
             $key=$this.Key($word[0],$word.Length)
-            if(!$this.Buckets.ContainsKey($key)){$this.Buckets[$key]=[Collections.Generic.List[CodepadLexerWord]]::new()}
-            $this.Buckets[$key].Add([CodepadLexerWord]::new($word,$Kind))
+            if(!$this.Buckets.ContainsKey($key)){$this.Buckets[$key]=[Collections.Generic.List[PowerPadLexerWord]]::new()}
+            $this.Buckets[$key].Add([PowerPadLexerWord]::new($word,$Kind))
         }
     }
 
-    [CodepadTokenKind] Classify([string]$Text,[int]$Start,[int]$Length){
+    [PowerPadTokenKind] Classify([string]$Text,[int]$Start,[int]$Length){
         $key=$this.Key($Text[$Start],$Length)
-        if(!$this.Buckets.ContainsKey($key)){return [CodepadTokenKind]::Unknown}
+        if(!$this.Buckets.ContainsKey($key)){return [PowerPadTokenKind]::Unknown}
         $bucket=$this.Buckets[$key]
         for($i=0;$i -lt $bucket.Count;$i++){
             $word=$bucket[$i]
             if([string]::Compare($Text,$Start,$word.Text,0,$Length,$this.Comparison) -eq 0){return $word.Kind}
         }
-        return [CodepadTokenKind]::Unknown
+        return [PowerPadTokenKind]::Unknown
     }
 }
 
-class CodepadDelimitedGrammar {
+class PowerPadDelimitedGrammar {
     [char]$CommentStart
     [char]$LineComment
     [char]$BlockComment
@@ -8089,51 +8091,51 @@ class CodepadDelimitedGrammar {
     [bool]$TemplateQuotes
     [bool]$VerbatimQuotes
     [bool]$Comments = $true
-    [CodepadLexerWords]$Words
+    [PowerPadLexerWords]$Words
 }
 
-class CodepadDelimitedLexer {
+class PowerPadDelimitedLexer {
     # Markup state is carried between lines. Quoted values retain their delimiter as the state.
-    static [int] ScanMarkup([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+    static [int] ScanMarkup([string]$Text,[int]$State,[Collections.Generic.List[PowerPadSourceSpan]]$Spans){
         [int]$i=0
         [int]$length=$Text.Length
         while($i -lt $length){
             [int]$start=$i
-            [CodepadTokenKind]$kind=[CodepadTokenKind]::Unknown
+            [PowerPadTokenKind]$kind=[PowerPadTokenKind]::Unknown
             [char]$character=$Text[$i]
             if($State -eq 2 -or ($State -eq 0 -and $character -eq '<' -and $i+4 -le $length -and [string]::CompareOrdinal($Text,$i,'<!--',0,4) -eq 0)){
                 if($State -ne 2){$i+=4;$State=2}
                 [int]$close=$Text.IndexOf('-->',$i,[StringComparison]::Ordinal)
                 if($close -lt 0){$i=$length}else{$i=$close+3;$State=0}
-                $kind=[CodepadTokenKind]::Comment
+                $kind=[PowerPadTokenKind]::Comment
             }elseif($State -eq 34 -or $State -eq 39 -or ($State -eq 1 -and ($character -eq [char]34 -or $character -eq [char]39))){
                 if($State -eq 1){$State=[int]$character;$i++}
                 [int]$end=$Text.IndexOf([char]$State,$i)
                 if($end -lt 0){$i=$length}else{$i=$end+1;$State=1}
-                $kind=[CodepadTokenKind]::String
+                $kind=[PowerPadTokenKind]::String
             }elseif($State -eq 0 -and $character -eq '<' -and $i+1 -lt $length){
                 [char]$next=$Text[$i+1]
                 $i++
                 if([char]::IsLetter($next) -or $next -eq '/' -or $next -eq '!' -or $next -eq '?'){
                     if(![char]::IsLetter($next)){$i++}
-                    while($i -lt $length -and [CodepadDelimitedLexer]::IsMarkupName($Text[$i])){$i++}
-                    $State=1;$kind=[CodepadTokenKind]::Keyword
+                    while($i -lt $length -and [PowerPadDelimitedLexer]::IsMarkupName($Text[$i])){$i++}
+                    $State=1;$kind=[PowerPadTokenKind]::Keyword
                 }
             }elseif($State -eq 1 -and $character -eq '>'){
-                $i++;$State=0;$kind=[CodepadTokenKind]::Keyword
-            }elseif($State -eq 1 -and [CodepadDelimitedLexer]::IsMarkupName($character)){
+                $i++;$State=0;$kind=[PowerPadTokenKind]::Keyword
+            }elseif($State -eq 1 -and [PowerPadDelimitedLexer]::IsMarkupName($character)){
                 $i++
-                while($i -lt $length -and [CodepadDelimitedLexer]::IsMarkupName($Text[$i])){$i++}
-                $kind=[CodepadTokenKind]::Type
+                while($i -lt $length -and [PowerPadDelimitedLexer]::IsMarkupName($Text[$i])){$i++}
+                $kind=[PowerPadTokenKind]::Type
             }elseif($State -eq 0 -and $character -eq '&'){
                 $i++
                 [int]$limit=[Math]::Min($length,$i+32)
                 if($i -lt $limit -and $Text[$i] -eq '#'){$i++}
                 [int]$name=$i
                 while($i -lt $limit -and [char]::IsLetterOrDigit($Text[$i])){$i++}
-                if($i -gt $name -and $i -lt $length -and $Text[$i] -eq ';'){$i++;$kind=[CodepadTokenKind]::Variable}
+                if($i -gt $name -and $i -lt $length -and $Text[$i] -eq ';'){$i++;$kind=[PowerPadTokenKind]::Variable}
             }else{$i++}
-            if($null -ne $Spans -and $kind -ne [CodepadTokenKind]::Unknown){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$kind))}
+            if($null -ne $Spans -and $kind -ne [PowerPadTokenKind]::Unknown){$Spans.Add([PowerPadSourceSpan]::new($start,$i-$start,$kind))}
         }
         return $State
     }
@@ -8142,7 +8144,7 @@ class CodepadDelimitedLexer {
         return [char]::IsLetterOrDigit($Character) -or $Character -eq '-' -or $Character -eq '_' -or $Character -eq ':' -or $Character -eq '.'
     }
 
-    static [int] Scan([CodepadDelimitedGrammar]$Grammar,[string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+    static [int] Scan([PowerPadDelimitedGrammar]$Grammar,[string]$Text,[int]$State,[Collections.Generic.List[PowerPadSourceSpan]]$Spans){
         $i=0
         $length=$Text.Length
         $block=($State -band 1) -ne 0
@@ -8159,14 +8161,14 @@ class CodepadDelimitedLexer {
             $c=$Text[$i]
             $next=[char]0
             if($i+1 -lt $length){$next=$Text[$i+1]}
-            $kind=[CodepadTokenKind]::Unknown
+            $kind=[PowerPadTokenKind]::Unknown
             if($block -or ($quote -eq 0 -and $c -eq $Grammar.CommentStart -and $next -eq $Grammar.BlockComment -and $Grammar.Comments)){
                 if(!$block){$i+=2;$block=$true}
                 $close=$Text.IndexOf($Grammar.BlockEnd,$i,[StringComparison]::Ordinal)
                 if($close -lt 0){$i=$length}else{$i=$close+2;$block=$false}
-                $kind=[CodepadTokenKind]::Comment
+                $kind=[PowerPadTokenKind]::Comment
             }elseif($quote -eq 0 -and $c -eq $Grammar.CommentStart -and $next -eq $Grammar.LineComment -and $Grammar.Comments){
-                $i=$length;$kind=[CodepadTokenKind]::Comment
+                $i=$length;$kind=[PowerPadTokenKind]::Comment
             }elseif($quote -ne 0 -or $c -eq '"' -or ($c -eq "'" -and $Grammar.SingleQuotes) -or
                     ($c -eq [char]96 -and $Grammar.TemplateQuotes) -or ($c -eq '@' -and $next -eq '"' -and $Grammar.VerbatimQuotes)){
                 if($quote -eq 0){
@@ -8180,11 +8182,11 @@ class CodepadDelimitedLexer {
                     if($verbatim -and $i -lt $length -and $Text[$i] -eq '"'){$i++;continue}
                     $quote=0;$verbatim=$false;break
                 }
-                $kind=[CodepadTokenKind]::String
+                $kind=[PowerPadTokenKind]::String
             }elseif([char]::IsLetter($c) -or $c -eq '_'){
                 $i++
                 while($i -lt $length -and ([char]::IsLetterOrDigit($Text[$i]) -or $Text[$i] -eq '_')){$i++}
-                if($directive){$kind=[CodepadTokenKind]::Directive}
+                if($directive){$kind=[PowerPadTokenKind]::Directive}
                 elseif($null -ne $Spans){
                     $kind=$Grammar.Words.Classify($Text,$start,$i-$start)
                 }
@@ -8196,13 +8198,13 @@ class CodepadDelimitedLexer {
                     if(($ch -eq '+' -or $ch -eq '-') -and ($Text[$i-1] -eq 'e' -or $Text[$i-1] -eq 'E' -or $Text[$i-1] -eq 'p' -or $Text[$i-1] -eq 'P')){$i++;continue}
                     break
                 }
-                $kind=[CodepadTokenKind]::Number
+                $kind=[PowerPadTokenKind]::Number
             }else{
                 $i++
-                if($directive -and ![char]::IsWhiteSpace($c)){$kind=[CodepadTokenKind]::Directive}
-                elseif($null -ne $Spans -and '()[]{}'.IndexOf($c) -ge 0){$kind=[CodepadTokenKind]::Delimiter}
+                if($directive -and ![char]::IsWhiteSpace($c)){$kind=[PowerPadTokenKind]::Directive}
+                elseif($null -ne $Spans -and '()[]{}'.IndexOf($c) -ge 0){$kind=[PowerPadTokenKind]::Delimiter}
             }
-            if($null -ne $Spans -and $kind -ne [CodepadTokenKind]::Unknown){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$kind))}
+            if($null -ne $Spans -and $kind -ne [PowerPadTokenKind]::Unknown){$Spans.Add([PowerPadSourceSpan]::new($start,$i-$start,$kind))}
         }
         $continued=$Grammar.ContinuedLines -and $Text.EndsWith('\',[StringComparison]::Ordinal)
         $exit=0
@@ -8214,39 +8216,39 @@ class CodepadDelimitedLexer {
     }
 }
 
-class CodepadCLexer {
-    hidden static [CodepadDelimitedGrammar]$Grammar = [CodepadDelimitedGrammar]@{
+class PowerPadCLexer {
+    hidden static [PowerPadDelimitedGrammar]$Grammar = [PowerPadDelimitedGrammar]@{
         CommentStart=[char]47
         LineComment=[char]47
         BlockComment=[char]42
         BlockEnd='*/'
-        Words=[CodepadLexerWords]::new([string[]]@('if','else','for','while','do','switch','case','default','break','continue','goto','return','struct','union','enum','typedef','static','extern','const','volatile','restrict','inline','sizeof','auto','register'),[string[]]@('void','char','short','int','long','float','double','signed','unsigned','bool','_Bool','size_t','intptr_t','uintptr_t','int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t'),[CodepadTokenKind]::Type,$false)
+        Words=[PowerPadLexerWords]::new([string[]]@('if','else','for','while','do','switch','case','default','break','continue','goto','return','struct','union','enum','typedef','static','extern','const','volatile','restrict','inline','sizeof','auto','register'),[string[]]@('void','char','short','int','long','float','double','signed','unsigned','bool','_Bool','size_t','intptr_t','uintptr_t','int8_t','int16_t','int32_t','int64_t','uint8_t','uint16_t','uint32_t','uint64_t'),[PowerPadTokenKind]::Type,$false)
     }
 
-    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
-        return [CodepadDelimitedLexer]::Scan([CodepadCLexer]::Grammar,$Text,$State,$Spans)
+    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[PowerPadSourceSpan]]$Spans){
+        return [PowerPadDelimitedLexer]::Scan([PowerPadCLexer]::Grammar,$Text,$State,$Spans)
     }
 }
 
-class CodepadJsonLexer {
-    hidden static [CodepadDelimitedGrammar]$Grammar=[CodepadDelimitedGrammar]@{
+class PowerPadJsonLexer {
+    hidden static [PowerPadDelimitedGrammar]$Grammar=[PowerPadDelimitedGrammar]@{
         Comments=$false
         DirectiveMarker=[char]0
         SingleQuotes=$false
         ContinuedLines=$false
         SignedNumbers=$true
-        Words=[CodepadLexerWords]::new([string[]]@('true','false','null'),[string[]]::new(0),[CodepadTokenKind]::Type,$false)
+        Words=[PowerPadLexerWords]::new([string[]]@('true','false','null'),[string[]]::new(0),[PowerPadTokenKind]::Type,$false)
     }
 
-    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
-        return [CodepadDelimitedLexer]::Scan([CodepadJsonLexer]::Grammar,$Text,0,$Spans)
+    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[PowerPadSourceSpan]]$Spans){
+        return [PowerPadDelimitedLexer]::Scan([PowerPadJsonLexer]::Grammar,$Text,0,$Spans)
     }
 }
 
-class CodepadPowerShellLexer {
-    hidden static [CodepadLexerWords]$Words = [CodepadLexerWords]::new(
+class PowerPadPowerShellLexer {
+    hidden static [PowerPadLexerWords]$Words = [PowerPadLexerWords]::new(
         [string[]]@('begin','process','end','clean','param','function','filter','class','enum','using','if','elseif','else','switch','for','foreach','while','do','until','return','break','continue','throw','try','catch','finally','trap','exit','in','hidden','static','dynamicparam','workflow'),
-        [string[]]@('-eq','-ne','-lt','-le','-gt','-ge','-ceq','-cne','-clt','-cle','-cgt','-cge','-ieq','-ine','-ilt','-ile','-igt','-ige','-clike','-cnotlike','-ilike','-inotlike','-cmatch','-cnotmatch','-imatch','-inotmatch','-creplace','-ireplace','-ccontains','-cnotcontains','-icontains','-inotcontains','-cin','-cnotin','-iin','-inotin','-csplit','-isplit','-like','-notlike','-match','-notmatch','-replace','-contains','-notcontains','-in','-notin','-is','-isnot','-as','-and','-or','-xor','-not','-band','-bor','-bxor','-bnot','-shl','-shr','-split','-join','-f'),[CodepadTokenKind]::Operator,$true)
+        [string[]]@('-eq','-ne','-lt','-le','-gt','-ge','-ceq','-cne','-clt','-cle','-cgt','-cge','-ieq','-ine','-ilt','-ile','-igt','-ige','-clike','-cnotlike','-ilike','-inotlike','-cmatch','-cnotmatch','-imatch','-inotmatch','-creplace','-ireplace','-ccontains','-cnotcontains','-icontains','-inotcontains','-cin','-cnotin','-iin','-inotin','-csplit','-isplit','-like','-notlike','-match','-notmatch','-replace','-contains','-notcontains','-in','-notin','-is','-isnot','-as','-and','-or','-xor','-not','-band','-bor','-bxor','-bnot','-shl','-shr','-split','-join','-f'),[PowerPadTokenKind]::Operator,$true)
 
     hidden static [bool] WhiteSpaceToEnd([string]$Text,[int]$Start){
         for($i=$Start;$i -lt $Text.Length;$i++){
@@ -8254,33 +8256,33 @@ class CodepadPowerShellLexer {
         }
         return $true
     }
-    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
+    static [int] Scan([string]$Text,[int]$State,[Collections.Generic.List[PowerPadSourceSpan]]$Spans){
         $end=$Text.Length
         $i=0
         $stateNow=$State
         if($stateNow -eq 2 -or $stateNow -eq 3){
             $closing=if($stateNow -eq 2){'"@'}else{"'@"}
             if(!$Text.StartsWith($closing,[StringComparison]::Ordinal)){
-                if($null -ne $Spans -and $end -gt 0){$Spans.Add([CodepadSourceSpan]::new(0,$end,[CodepadTokenKind]::String))}
+                if($null -ne $Spans -and $end -gt 0){$Spans.Add([PowerPadSourceSpan]::new(0,$end,[PowerPadTokenKind]::String))}
                 return $stateNow
             }
-            if($null -ne $Spans){$Spans.Add([CodepadSourceSpan]::new(0,2,[CodepadTokenKind]::String))}
+            if($null -ne $Spans){$Spans.Add([PowerPadSourceSpan]::new(0,2,[PowerPadTokenKind]::String))}
             $i=2;$stateNow=0
         }
         while($i -lt $end){
-            $start=$i;$c=$Text[$i];$kind=[CodepadTokenKind]::Unknown
+            $start=$i;$c=$Text[$i];$kind=[PowerPadTokenKind]::Unknown
             $next=[char]0
             if($i+1 -lt $end){$next=$Text[$i+1]}
             if($stateNow -eq 1 -or ($stateNow -eq 0 -and $c -eq '<' -and $next -eq '#')){
                 if($stateNow -eq 0){$i+=2;$stateNow=1}
                 $close=$Text.IndexOf('#>',$i,[StringComparison]::Ordinal)
                 if($close -lt 0){$i=$end}else{$i=$close+2;$stateNow=0}
-                $kind=[CodepadTokenKind]::Comment
+                $kind=[PowerPadTokenKind]::Comment
             }elseif($stateNow -eq 0 -and $c -eq '#'){
-                $i=$end;$kind=[CodepadTokenKind]::Comment
-            }elseif($stateNow -eq 0 -and $c -eq '@' -and ($next -eq '"' -or $next -eq "'") -and [CodepadPowerShellLexer]::WhiteSpaceToEnd($Text,$i+2)){
+                $i=$end;$kind=[PowerPadTokenKind]::Comment
+            }elseif($stateNow -eq 0 -and $c -eq '@' -and ($next -eq '"' -or $next -eq "'") -and [PowerPadPowerShellLexer]::WhiteSpaceToEnd($Text,$i+2)){
                 $stateNow=if($next -eq '"'){2}else{3}
-                $i=$end;$kind=[CodepadTokenKind]::String
+                $i=$end;$kind=[PowerPadTokenKind]::String
             }elseif($stateNow -ge 4 -or $c -eq '"' -or $c -eq "'"){
                 if($stateNow -eq 0){$stateNow=[int]$c;$i++}
                 while($i -lt $end){
@@ -8290,7 +8292,7 @@ class CodepadPowerShellLexer {
                     if($i -lt $end -and $Text[$i] -eq $ch){$i++;continue}
                     $stateNow=0;break
                 }
-                $kind=[CodepadTokenKind]::String
+                $kind=[PowerPadTokenKind]::String
             }elseif($c -eq [char]96){
                 $i=[Math]::Min($end,$i+2)
             }elseif(($c -eq '$' -or $c -eq '@') -and ([char]::IsLetterOrDigit($next) -or ($next -eq '_' -or $next -eq '{' -or $next -eq '?' -or $next -eq '^' -or $next -eq '$'))){
@@ -8306,28 +8308,28 @@ class CodepadPowerShellLexer {
                     $i++
                     while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '_' -or $Text[$i] -eq ':'))){$i++}
                 }
-                $kind=[CodepadTokenKind]::Variable
+                $kind=[PowerPadTokenKind]::Variable
             }elseif([char]::IsDigit($c)){
                 $i++
                 while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '.' -or $Text[$i] -eq '_'))){$i++}
-                $kind=[CodepadTokenKind]::Number
+                $kind=[PowerPadTokenKind]::Number
             }elseif([char]::IsLetter($c) -or ($c -eq '-' -and [char]::IsLetter($next))){
                 $i++
                 while($i -lt $end -and ([char]::IsLetterOrDigit($Text[$i]) -or ($Text[$i] -eq '_' -or $Text[$i] -eq '-'))){$i++}
                 if($null -ne $Spans){
-                    $kind=[CodepadPowerShellLexer]::Words.Classify($Text,$start,$i-$start)
+                    $kind=[PowerPadPowerShellLexer]::Words.Classify($Text,$start,$i-$start)
                 }
             }else{
                 $i++
-                if($null -ne $Spans -and '()[]{}'.IndexOf($c) -ge 0){$kind=[CodepadTokenKind]::Delimiter}
+                if($null -ne $Spans -and '()[]{}'.IndexOf($c) -ge 0){$kind=[PowerPadTokenKind]::Delimiter}
             }
-            if($null -ne $Spans -and $kind -ne [CodepadTokenKind]::Unknown){$Spans.Add([CodepadSourceSpan]::new($start,$i-$start,$kind))}
+            if($null -ne $Spans -and $kind -ne [PowerPadTokenKind]::Unknown){$Spans.Add([PowerPadSourceSpan]::new($start,$i-$start,$kind))}
         }
         return $stateNow
     }
 }
 
-enum CodepadLexerKind {
+enum PowerPadLexerKind {
     C
     PowerShell
     Json
@@ -8348,12 +8350,12 @@ enum CodepadLexerKind {
 
 # State belongs to this provider revision. Pass a null buffer to compute only the outgoing state.
 # With a buffer, Scan appends typed spans with UTF-16 offsets relative to the supplied line.
-class CodepadLanguage {
+class PowerPadLanguage {
     [string]$Id
     [string]$Name
     [string[]]$Extensions
     [string[]]$Filenames
-    [CodepadLexerProvider]$Provider
+    [PowerPadLexerProvider]$Provider
     [string]$Preview
 
     static [bool] ContainsName([string[]]$Names,[string]$Value){
@@ -8363,7 +8365,7 @@ class CodepadLanguage {
         return $false
     }
 
-    CodepadLanguage([string]$Id,[string]$Name,[string[]]$Extensions,[string[]]$Filenames,[CodepadLexerProvider]$Provider,[string]$Preview){
+    PowerPadLanguage([string]$Id,[string]$Name,[string[]]$Extensions,[string[]]$Filenames,[PowerPadLexerProvider]$Provider,[string]$Preview){
         $this.Id=$Id
         $this.Name=$Name
         $this.Extensions=$Extensions
@@ -8373,59 +8375,59 @@ class CodepadLanguage {
     }
 }
 
-class CodepadLexerProvider {
-    hidden [CodepadLexerKind]$Kind
+class PowerPadLexerProvider {
+    hidden [PowerPadLexerKind]$Kind
     [int]$GrammarRevision
     [long]$ProviderRevision
-    hidden [CodepadDelimitedGrammar]$Grammar
+    hidden [PowerPadDelimitedGrammar]$Grammar
     hidden [string]$LanguageName
-    hidden static [CodepadLexerProvider]$C = [CodepadLexerProvider]::new([CodepadLexerKind]::C,1,1)
-    hidden static [CodepadLexerProvider]$Html = [CodepadLexerProvider]::new([CodepadLexerKind]::Html,1,1)
-    hidden static [CodepadLexerProvider]$Xml = [CodepadLexerProvider]::new([CodepadLexerKind]::Xml,1,1)
-    hidden static [CodepadLexerProvider]$Svg = [CodepadLexerProvider]::new([CodepadLexerKind]::Svg,1,1)
-    hidden static [CodepadLexerProvider]$PowerShell = [CodepadLexerProvider]::new([CodepadLexerKind]::PowerShell,1,1)
-    hidden static [CodepadLexerProvider]$Json = [CodepadLexerProvider]::new([CodepadLexerKind]::Json,1,1)
+    hidden static [PowerPadLexerProvider]$C = [PowerPadLexerProvider]::new([PowerPadLexerKind]::C,1,1)
+    hidden static [PowerPadLexerProvider]$Html = [PowerPadLexerProvider]::new([PowerPadLexerKind]::Html,1,1)
+    hidden static [PowerPadLexerProvider]$Xml = [PowerPadLexerProvider]::new([PowerPadLexerKind]::Xml,1,1)
+    hidden static [PowerPadLexerProvider]$Svg = [PowerPadLexerProvider]::new([PowerPadLexerKind]::Svg,1,1)
+    hidden static [PowerPadLexerProvider]$PowerShell = [PowerPadLexerProvider]::new([PowerPadLexerKind]::PowerShell,1,1)
+    hidden static [PowerPadLexerProvider]$Json = [PowerPadLexerProvider]::new([PowerPadLexerKind]::Json,1,1)
 
-    hidden static [CodepadLexerProvider]$Cpp = [CodepadLexerProvider]::Braced(
-        [CodepadLexerKind]::Cpp,'C++',[char]35,$true,$false,$false,
+    hidden static [PowerPadLexerProvider]$Cpp = [PowerPadLexerProvider]::Braced(
+        [PowerPadLexerKind]::Cpp,'C++',[char]35,$true,$false,$false,
         [string[]]@('alignas','alignof','auto','break','case','catch','class','concept','const','consteval','constexpr','constinit','continue','co_await','co_return','co_yield','default','delete','do','else','enum','explicit','export','extern','for','friend','goto','if','inline','mutable','namespace','new','noexcept','nullptr','operator','private','protected','public','requires','return','sizeof','static','struct','switch','template','this','throw','try','typedef','typename','union','using','virtual','volatile','while'),
         [string[]]@('bool','char','char8_t','char16_t','char32_t','double','float','int','long','short','signed','unsigned','void','wchar_t'))
-    hidden static [CodepadLexerProvider]$CSharp = [CodepadLexerProvider]::Braced(
-        [CodepadLexerKind]::CSharp,'C#',[char]35,$false,$false,$true,
+    hidden static [PowerPadLexerProvider]$CSharp = [PowerPadLexerProvider]::Braced(
+        [PowerPadLexerKind]::CSharp,'C#',[char]35,$false,$false,$true,
         [string[]]@('abstract','as','async','await','base','break','case','catch','checked','class','const','continue','default','delegate','do','else','enum','event','extern','false','finally','fixed','for','foreach','goto','if','in','interface','internal','is','lock','namespace','new','null','operator','out','override','params','private','protected','public','readonly','record','ref','return','sealed','sizeof','stackalloc','static','struct','switch','this','throw','true','try','typeof','unchecked','unsafe','using','virtual','volatile','while','yield'),
         [string[]]@('bool','byte','char','decimal','double','float','int','long','nint','nuint','object','sbyte','short','string','uint','ulong','ushort','void'))
-    hidden static [CodepadLexerProvider]$JavaScript = [CodepadLexerProvider]::ScriptLanguage([CodepadLexerKind]::JavaScript,'JavaScript')
-    hidden static [CodepadLexerProvider]$TypeScript = [CodepadLexerProvider]::ScriptLanguage([CodepadLexerKind]::TypeScript,'TypeScript')
+    hidden static [PowerPadLexerProvider]$JavaScript = [PowerPadLexerProvider]::ScriptLanguage([PowerPadLexerKind]::JavaScript,'JavaScript')
+    hidden static [PowerPadLexerProvider]$TypeScript = [PowerPadLexerProvider]::ScriptLanguage([PowerPadLexerKind]::TypeScript,'TypeScript')
 
-    hidden static [CodepadLexerProvider]$Java = [CodepadLexerProvider]::Braced(
-        [CodepadLexerKind]::Java,'Java',[char]0,$false,$false,$false,
+    hidden static [PowerPadLexerProvider]$Java = [PowerPadLexerProvider]::Braced(
+        [PowerPadLexerKind]::Java,'Java',[char]0,$false,$false,$false,
         [string[]]@('abstract','break','case','catch','class','continue','default','do','else','enum','extends','final','finally','for','if','implements','import','instanceof','interface','native','new','package','permits','private','protected','public','record','return','sealed','static','super','switch','synchronized','this','throw','throws','try','var','volatile','while','yield','true','false','null'),
         [string[]]@('boolean','byte','char','double','float','int','long','short','void'))
-    hidden static [CodepadLexerProvider]$Kotlin = [CodepadLexerProvider]::Braced(
-        [CodepadLexerKind]::Kotlin,'Kotlin',[char]0,$false,$false,$false,
+    hidden static [PowerPadLexerProvider]$Kotlin = [PowerPadLexerProvider]::Braced(
+        [PowerPadLexerKind]::Kotlin,'Kotlin',[char]0,$false,$false,$false,
         [string[]]@('as','break','class','companion','continue','data','do','else','enum','for','fun','if','import','in','init','interface','is','object','out','override','package','private','protected','public','return','sealed','super','suspend','this','throw','try','typealias','val','var','when','while','true','false','null'),
         [string[]]@('Any','Boolean','Byte','Char','Double','Float','Int','Long','Nothing','Short','String','Unit'))
-    hidden static [CodepadLexerProvider]$Go = [CodepadLexerProvider]::Braced(
-        [CodepadLexerKind]::Go,'Go',[char]0,$false,$true,$false,
+    hidden static [PowerPadLexerProvider]$Go = [PowerPadLexerProvider]::Braced(
+        [PowerPadLexerKind]::Go,'Go',[char]0,$false,$true,$false,
         [string[]]@('break','case','chan','const','continue','default','defer','else','fallthrough','for','func','go','goto','if','import','interface','map','package','range','return','select','struct','switch','type','var','true','false','iota','nil'),
         [string[]]@('any','bool','byte','comparable','complex64','complex128','error','float32','float64','int','int8','int16','int32','int64','rune','string','uint','uint8','uint16','uint32','uint64','uintptr'))
-    hidden static [CodepadLexerProvider]$Dart = [CodepadLexerProvider]::Braced(
-        [CodepadLexerKind]::Dart,'Dart',[char]0,$false,$false,$false,
+    hidden static [PowerPadLexerProvider]$Dart = [PowerPadLexerProvider]::Braced(
+        [PowerPadLexerKind]::Dart,'Dart',[char]0,$false,$false,$false,
         [string[]]@('abstract','as','assert','async','await','break','case','catch','class','const','continue','covariant','default','deferred','do','else','enum','export','extends','extension','external','factory','final','finally','for','if','implements','import','in','interface','is','late','library','mixin','new','null','on','operator','part','required','rethrow','return','sealed','show','static','super','switch','sync','this','throw','true','false','try','typedef','var','while','with','yield'),
         [string[]]@('bool','double','dynamic','int','Never','num','Object','String','void'))
-    hidden static [CodepadLexerProvider]$Hlsl = [CodepadLexerProvider]::Braced(
-        [CodepadLexerKind]::Hlsl,'HLSL',[char]35,$true,$false,$false,
+    hidden static [PowerPadLexerProvider]$Hlsl = [PowerPadLexerProvider]::Braced(
+        [PowerPadLexerKind]::Hlsl,'HLSL',[char]35,$true,$false,$false,
         [string[]]@('break','case','cbuffer','const','continue','default','discard','do','else','for','groupshared','if','in','inline','inout','namespace','out','precise','register','return','static','struct','switch','typedef','uniform','while','true','false'),
         [string[]]@('bool','Buffer','double','float','float2','float3','float4','float4x4','half','int','int2','int3','int4','matrix','SamplerState','Texture2D','uint','uint2','uint3','uint4','vector','void'))
-    hidden static [CodepadLexerProvider]$Glsl = [CodepadLexerProvider]::Braced(
-        [CodepadLexerKind]::Glsl,'GLSL',[char]35,$true,$false,$false,
+    hidden static [PowerPadLexerProvider]$Glsl = [PowerPadLexerProvider]::Braced(
+        [PowerPadLexerKind]::Glsl,'GLSL',[char]35,$true,$false,$false,
         [string[]]@('attribute','break','buffer','case','centroid','coherent','const','continue','default','discard','do','else','flat','for','if','in','inout','invariant','layout','noperspective','out','patch','precision','readonly','restrict','return','shared','smooth','struct','switch','uniform','varying','volatile','while','true','false'),
         [string[]]@('bool','bvec2','bvec3','bvec4','double','float','int','ivec2','ivec3','ivec4','mat2','mat3','mat4','sampler2D','uint','vec2','vec3','vec4','void'))
 
-    hidden static [CodepadLexerProvider] Braced([CodepadLexerKind]$Kind,[string]$Name,[char]$Directive,[bool]$Continue,[bool]$Template,[bool]$Verbatim,[string[]]$Keywords,[string[]]$Types){
-        $provider=[CodepadLexerProvider]::new($Kind,1,1)
+    hidden static [PowerPadLexerProvider] Braced([PowerPadLexerKind]$Kind,[string]$Name,[char]$Directive,[bool]$Continue,[bool]$Template,[bool]$Verbatim,[string[]]$Keywords,[string[]]$Types){
+        $provider=[PowerPadLexerProvider]::new($Kind,1,1)
         $provider.LanguageName=$Name
-        $provider.Grammar=[CodepadDelimitedGrammar]@{
+        $provider.Grammar=[PowerPadDelimitedGrammar]@{
             CommentStart=[char]47
             LineComment=[char]47
             BlockComment=[char]42
@@ -8434,136 +8436,136 @@ class CodepadLexerProvider {
             ContinuedLines=$Continue
             TemplateQuotes=$Template
             VerbatimQuotes=$Verbatim
-            Words=[CodepadLexerWords]::new($Keywords,$Types,[CodepadTokenKind]::Type,$false)
+            Words=[PowerPadLexerWords]::new($Keywords,$Types,[PowerPadTokenKind]::Type,$false)
         }
         return $provider
     }
 
-    hidden static [CodepadLexerProvider] ScriptLanguage([CodepadLexerKind]$Kind,[string]$Name){
+    hidden static [PowerPadLexerProvider] ScriptLanguage([PowerPadLexerKind]$Kind,[string]$Name){
         $words=[Collections.Generic.List[string]]::new()
         $words.AddRange([string[]]@('async','await','break','case','catch','class','const','continue','debugger','default','delete','do','else','export','extends','false','finally','for','function','if','import','in','instanceof','let','new','null','of','return','super','switch','this','throw','true','try','typeof','var','void','while','with','yield'))
         [string[]]$types=@()
-        if($Kind -eq [CodepadLexerKind]::TypeScript){
+        if($Kind -eq [PowerPadLexerKind]::TypeScript){
             $words.AddRange([string[]]@('abstract','asserts','declare','enum','implements','infer','interface','keyof','namespace','override','private','protected','public','readonly','satisfies','type'))
             $types=@('any','bigint','boolean','never','number','object','string','symbol','undefined','unknown')
         }
-        return [CodepadLexerProvider]::Braced($Kind,$Name,[char]0,$true,$true,$false,$words.ToArray(),$types)
+        return [PowerPadLexerProvider]::Braced($Kind,$Name,[char]0,$true,$true,$false,$words.ToArray(),$types)
     }
 
-    CodepadLexerProvider([CodepadLexerKind]$Kind,[int]$GrammarRevision,[long]$ProviderRevision){
+    PowerPadLexerProvider([PowerPadLexerKind]$Kind,[int]$GrammarRevision,[long]$ProviderRevision){
         $this.Kind=$Kind
         $this.GrammarRevision=$GrammarRevision
         $this.ProviderRevision=$ProviderRevision
     }
 
-    hidden static [CodepadLanguage[]]$Catalog=@(
-        [CodepadLanguage]::new('c','C',[string[]]@('.c','.h'),[string[]]@(),[CodepadLexerProvider]::C,'int count = 42; /* Comment */'),
-        [CodepadLanguage]::new('powershell','PowerShell',[string[]]@('.ps1','.psm1','.psd1'),[string[]]@(),[CodepadLexerProvider]::PowerShell,'if ($count -gt 42) { "Ready" }'),
-        [CodepadLanguage]::new('json','JSON',[string[]]@('.json'),[string[]]@('global.json','package.json'),[CodepadLexerProvider]::Json,'{"enabled": true, "count": 42, "name": "Ready"}'),
-        [CodepadLanguage]::new('cpp','C++',[string[]]@('.cpp','.cc','.cxx','.hpp','.hh','.hxx'),[string[]]@(),[CodepadLexerProvider]::Cpp,'constexpr int count = 42; // Limit'),
-        [CodepadLanguage]::new('csharp','C#',[string[]]@('.cs'),[string[]]@(),[CodepadLexerProvider]::CSharp,'public string Name => @"Ready"; // Literal'),
-        [CodepadLanguage]::new('javascript','JavaScript',[string[]]@('.js','.mjs','.cjs'),[string[]]@(),[CodepadLexerProvider]::JavaScript,'const label = `Item ${42}`; // Template'),
-        [CodepadLanguage]::new('typescript','TypeScript',[string[]]@('.ts','.mts','.cts'),[string[]]@(),[CodepadLexerProvider]::TypeScript,'const count: number = 42; // Typed value'),
-        [CodepadLanguage]::new('java','Java',[string[]]@('.java'),[string[]]@(),[CodepadLexerProvider]::Java,'private final int count = 42; // Limit'),
-        [CodepadLanguage]::new('kotlin','Kotlin',[string[]]@('.kt','.kts'),[string[]]@(),[CodepadLexerProvider]::Kotlin,'val label: String = "Ready" // Value'),
-        [CodepadLanguage]::new('go','Go',[string[]]@('.go'),[string[]]@(),[CodepadLexerProvider]::Go,'var label string = `Ready` // Raw string'),
-        [CodepadLanguage]::new('dart','Dart',[string[]]@('.dart'),[string[]]@(),[CodepadLexerProvider]::Dart,'final String label = "Ready"; // Value'),
-        [CodepadLanguage]::new('hlsl','HLSL',[string[]]@('.hlsl','.hlsli','.fx','.fxh'),[string[]]@(),[CodepadLexerProvider]::Hlsl,'float4 color = float4(1, 0, 0, 1); // Pixel'),
-        [CodepadLanguage]::new('glsl','GLSL',[string[]]@('.glsl','.vert','.frag','.geom','.tesc','.tese','.comp'),[string[]]@(),[CodepadLexerProvider]::Glsl,'uniform vec4 color; /* Surface */'),
-        [CodepadLanguage]::new('html','HTML',[string[]]@('.html','.htm','.xhtml'),[string[]]@(),[CodepadLexerProvider]::Html,'<input value="42" /> <!-- Note -->'),
-        [CodepadLanguage]::new('xml','XML',[string[]]@('.xml'),[string[]]@(),[CodepadLexerProvider]::Xml,'<item id="42">A &amp; B</item>'),
-        [CodepadLanguage]::new('svg','SVG',[string[]]@('.svg'),[string[]]@(),[CodepadLexerProvider]::Svg,'<circle cx="24" r="8" fill="blue" />')
+    hidden static [PowerPadLanguage[]]$Catalog=@(
+        [PowerPadLanguage]::new('c','C',[string[]]@('.c','.h'),[string[]]@(),[PowerPadLexerProvider]::C,'int count = 42; /* Comment */'),
+        [PowerPadLanguage]::new('powershell','PowerShell',[string[]]@('.ps1','.psm1','.psd1'),[string[]]@(),[PowerPadLexerProvider]::PowerShell,'if ($count -gt 42) { "Ready" }'),
+        [PowerPadLanguage]::new('json','JSON',[string[]]@('.json'),[string[]]@('global.json','package.json'),[PowerPadLexerProvider]::Json,'{"enabled": true, "count": 42, "name": "Ready"}'),
+        [PowerPadLanguage]::new('cpp','C++',[string[]]@('.cpp','.cc','.cxx','.hpp','.hh','.hxx'),[string[]]@(),[PowerPadLexerProvider]::Cpp,'constexpr int count = 42; // Limit'),
+        [PowerPadLanguage]::new('csharp','C#',[string[]]@('.cs'),[string[]]@(),[PowerPadLexerProvider]::CSharp,'public string Name => @"Ready"; // Literal'),
+        [PowerPadLanguage]::new('javascript','JavaScript',[string[]]@('.js','.mjs','.cjs'),[string[]]@(),[PowerPadLexerProvider]::JavaScript,'const label = `Item ${42}`; // Template'),
+        [PowerPadLanguage]::new('typescript','TypeScript',[string[]]@('.ts','.mts','.cts'),[string[]]@(),[PowerPadLexerProvider]::TypeScript,'const count: number = 42; // Typed value'),
+        [PowerPadLanguage]::new('java','Java',[string[]]@('.java'),[string[]]@(),[PowerPadLexerProvider]::Java,'private final int count = 42; // Limit'),
+        [PowerPadLanguage]::new('kotlin','Kotlin',[string[]]@('.kt','.kts'),[string[]]@(),[PowerPadLexerProvider]::Kotlin,'val label: String = "Ready" // Value'),
+        [PowerPadLanguage]::new('go','Go',[string[]]@('.go'),[string[]]@(),[PowerPadLexerProvider]::Go,'var label string = `Ready` // Raw string'),
+        [PowerPadLanguage]::new('dart','Dart',[string[]]@('.dart'),[string[]]@(),[PowerPadLexerProvider]::Dart,'final String label = "Ready"; // Value'),
+        [PowerPadLanguage]::new('hlsl','HLSL',[string[]]@('.hlsl','.hlsli','.fx','.fxh'),[string[]]@(),[PowerPadLexerProvider]::Hlsl,'float4 color = float4(1, 0, 0, 1); // Pixel'),
+        [PowerPadLanguage]::new('glsl','GLSL',[string[]]@('.glsl','.vert','.frag','.geom','.tesc','.tese','.comp'),[string[]]@(),[PowerPadLexerProvider]::Glsl,'uniform vec4 color; /* Surface */'),
+        [PowerPadLanguage]::new('html','HTML',[string[]]@('.html','.htm','.xhtml'),[string[]]@(),[PowerPadLexerProvider]::Html,'<input value="42" /> <!-- Note -->'),
+        [PowerPadLanguage]::new('xml','XML',[string[]]@('.xml'),[string[]]@(),[PowerPadLexerProvider]::Xml,'<item id="42">A &amp; B</item>'),
+        [PowerPadLanguage]::new('svg','SVG',[string[]]@('.svg'),[string[]]@(),[PowerPadLexerProvider]::Svg,'<circle cx="24" r="8" fill="blue" />')
     )
 
-    static [CodepadLanguage[]] Languages(){return [CodepadLexerProvider]::Catalog}
+    static [PowerPadLanguage[]] Languages(){return [PowerPadLexerProvider]::Catalog}
 
-    static [CodepadLanguage] Language([string]$Id){
-        foreach($language in [CodepadLexerProvider]::Catalog){
+    static [PowerPadLanguage] Language([string]$Id){
+        foreach($language in [PowerPadLexerProvider]::Catalog){
             if($language.Id -eq $Id){return $language}
         }
         return $null
     }
 
-    static [CodepadLexerProvider] ForExtension([string]$Extension){
-        foreach($language in [CodepadLexerProvider]::Catalog){
-            if([CodepadLanguage]::ContainsName($language.Extensions,$Extension)){return $language.Provider}
+    static [PowerPadLexerProvider] ForExtension([string]$Extension){
+        foreach($language in [PowerPadLexerProvider]::Catalog){
+            if([PowerPadLanguage]::ContainsName($language.Extensions,$Extension)){return $language.Provider}
         }
         return $null
     }
 
-    static [CodepadLexerProvider] ForViewport([string]$Path,[string]$LanguageId){
+    static [PowerPadLexerProvider] ForViewport([string]$Path,[string]$LanguageId){
         if($LanguageId -eq 'plain-text'){return $null}
         if($LanguageId){
-            $entry=[CodepadLexerProvider]::Language($LanguageId)
+            $entry=[PowerPadLexerProvider]::Language($LanguageId)
             if($null -ne $entry){return $entry.Provider}
         }
-        return [CodepadLexerProvider]::ForPath($Path)
+        return [PowerPadLexerProvider]::ForPath($Path)
     }
 
-    static [CodepadLexerProvider] ForPath([string]$Path){
-        $language=[CodepadLexerProvider]::LanguageForPath($Path)
+    static [PowerPadLexerProvider] ForPath([string]$Path){
+        $language=[PowerPadLexerProvider]::LanguageForPath($Path)
         if($null -ne $language){return $language.Provider}
         return $null
     }
 
-    static [CodepadLanguage] LanguageForPath([string]$Path){
+    static [PowerPadLanguage] LanguageForPath([string]$Path){
         $filename=[IO.Path]::GetFileName($Path)
-        foreach($language in [CodepadLexerProvider]::Catalog){
-            if([CodepadLanguage]::ContainsName($language.Filenames,$filename)){return $language}
+        foreach($language in [PowerPadLexerProvider]::Catalog){
+            if([PowerPadLanguage]::ContainsName($language.Filenames,$filename)){return $language}
         }
         $extension=[IO.Path]::GetExtension($Path)
-        foreach($language in [CodepadLexerProvider]::Catalog){
-            if([CodepadLanguage]::ContainsName($language.Extensions,$extension)){return $language}
+        foreach($language in [PowerPadLexerProvider]::Catalog){
+            if([PowerPadLanguage]::ContainsName($language.Extensions,$extension)){return $language}
         }
         return $null
     }
 
 
-    [CodepadLexerKind] Identity(){return $this.Kind}
+    [PowerPadLexerKind] Identity(){return $this.Kind}
 
     [string] DisplayName(){
-        if($this.Kind -eq [CodepadLexerKind]::C){return 'C'}
-        if($this.Kind -eq [CodepadLexerKind]::Json){return 'JSON'}
-        if($this.Kind -eq [CodepadLexerKind]::Html){return 'HTML'}
-        if($this.Kind -eq [CodepadLexerKind]::Xml){return 'XML'}
-        if($this.Kind -eq [CodepadLexerKind]::Svg){return 'SVG'}
+        if($this.Kind -eq [PowerPadLexerKind]::C){return 'C'}
+        if($this.Kind -eq [PowerPadLexerKind]::Json){return 'JSON'}
+        if($this.Kind -eq [PowerPadLexerKind]::Html){return 'HTML'}
+        if($this.Kind -eq [PowerPadLexerKind]::Xml){return 'XML'}
+        if($this.Kind -eq [PowerPadLexerKind]::Svg){return 'SVG'}
         if(![string]::IsNullOrEmpty($this.LanguageName)){return $this.LanguageName}
         return 'PowerShell'
     }
 
-    [int] Scan([string]$Text,[int]$IncomingState,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
-        if($this.Kind -eq [CodepadLexerKind]::C){return [CodepadCLexer]::Scan($Text,$IncomingState,$Spans)}
-        if($this.Kind -eq [CodepadLexerKind]::Json){return [CodepadJsonLexer]::Scan($Text,$IncomingState,$Spans)}
-        if($this.Kind -eq [CodepadLexerKind]::Html -or $this.Kind -eq [CodepadLexerKind]::Xml -or $this.Kind -eq [CodepadLexerKind]::Svg){
-            return [CodepadDelimitedLexer]::ScanMarkup($Text,$IncomingState,$Spans)
+    [int] Scan([string]$Text,[int]$IncomingState,[Collections.Generic.List[PowerPadSourceSpan]]$Spans){
+        if($this.Kind -eq [PowerPadLexerKind]::C){return [PowerPadCLexer]::Scan($Text,$IncomingState,$Spans)}
+        if($this.Kind -eq [PowerPadLexerKind]::Json){return [PowerPadJsonLexer]::Scan($Text,$IncomingState,$Spans)}
+        if($this.Kind -eq [PowerPadLexerKind]::Html -or $this.Kind -eq [PowerPadLexerKind]::Xml -or $this.Kind -eq [PowerPadLexerKind]::Svg){
+            return [PowerPadDelimitedLexer]::ScanMarkup($Text,$IncomingState,$Spans)
         }
-        if($null -ne $this.Grammar){return [CodepadDelimitedLexer]::Scan($this.Grammar,$Text,$IncomingState,$Spans)}
-        return [CodepadPowerShellLexer]::Scan($Text,$IncomingState,$Spans)
+        if($null -ne $this.Grammar){return [PowerPadDelimitedLexer]::Scan($this.Grammar,$Text,$IncomingState,$Spans)}
+        return [PowerPadPowerShellLexer]::Scan($Text,$IncomingState,$Spans)
     }
 }
 
 # Each entry after the initial one is the preceding line's outgoing state.
-class CodepadSyntaxColors {
-    static [int] Index([CodepadTokenKind]$Kind){
-        if($Kind -eq [CodepadTokenKind]::Comment){return 8}
-        if($Kind -eq [CodepadTokenKind]::Directive){return 9}
-        if($Kind -eq [CodepadTokenKind]::String){return 10}
-        if($Kind -eq [CodepadTokenKind]::Number){return 11}
-        if($Kind -eq [CodepadTokenKind]::Variable){return 12}
-        if($Kind -eq [CodepadTokenKind]::Keyword){return 13}
+class PowerPadSyntaxColors {
+    static [int] Index([PowerPadTokenKind]$Kind){
+        if($Kind -eq [PowerPadTokenKind]::Comment){return 8}
+        if($Kind -eq [PowerPadTokenKind]::Directive){return 9}
+        if($Kind -eq [PowerPadTokenKind]::String){return 10}
+        if($Kind -eq [PowerPadTokenKind]::Number){return 11}
+        if($Kind -eq [PowerPadTokenKind]::Variable){return 12}
+        if($Kind -eq [PowerPadTokenKind]::Keyword){return 13}
         return 14
     }
 }
 
-class CodepadStructuralToken {
+class PowerPadStructuralToken {
     [int]$Offset
     [char]$Delimiter
 
-    static [CodepadStructuralToken[]] FromLine([string]$Text,[Collections.Generic.List[CodepadSourceSpan]]$Spans){
-        $tokens=[Collections.Generic.List[CodepadStructuralToken]]::new()
+    static [PowerPadStructuralToken[]] FromLine([string]$Text,[Collections.Generic.List[PowerPadSourceSpan]]$Spans){
+        $tokens=[Collections.Generic.List[PowerPadStructuralToken]]::new()
         foreach($span in $Spans){
-            if($span.Kind -ne [CodepadTokenKind]::Delimiter){continue}
-            $token=[CodepadStructuralToken]::new()
+            if($span.Kind -ne [PowerPadTokenKind]::Delimiter){continue}
+            $token=[PowerPadStructuralToken]::new()
             $token.Offset=$span.Start
             $token.Delimiter=$Text[$span.Start]
             $tokens.Add($token)
@@ -8572,24 +8574,24 @@ class CodepadStructuralToken {
     }
 }
 
-class CodepadStructuralLine {
-    [CodepadStructuralToken[]]$Tokens
+class PowerPadStructuralLine {
+    [PowerPadStructuralToken[]]$Tokens
 }
-class CodepadSyntaxLine {
-    [Collections.Generic.List[CodepadSourceSpan]]$Spans = [Collections.Generic.List[CodepadSourceSpan]]::new()
-    [CodepadStructuralLine]$Structure
+class PowerPadSyntaxLine {
+    [Collections.Generic.List[PowerPadSourceSpan]]$Spans = [Collections.Generic.List[PowerPadSourceSpan]]::new()
+    [PowerPadStructuralLine]$Structure
 }
 
-class CodepadSyntaxCache {
-    hidden [Collections.Generic.Dictionary[string,CodepadSyntaxLine]]$Lines =
-        [Collections.Generic.Dictionary[string,CodepadSyntaxLine]]::new([StringComparer]::Ordinal)
+class PowerPadSyntaxCache {
+    hidden [Collections.Generic.Dictionary[string,PowerPadSyntaxLine]]$Lines =
+        [Collections.Generic.Dictionary[string,PowerPadSyntaxLine]]::new([StringComparer]::Ordinal)
     hidden [Collections.Generic.Queue[string]]$InsertionOrder = [Collections.Generic.Queue[string]]::new()
 
-    hidden [CodepadSyntaxLine] Line([CodepadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
+    hidden [PowerPadSyntaxLine] Line([PowerPadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
         $key="$LexicalKey|$State|$Text"
-        [CodepadSyntaxLine]$line=$null
+        [PowerPadSyntaxLine]$line=$null
         if($this.Lines.TryGetValue($key,[ref]$line)){return $line}
-        $line=[CodepadSyntaxLine]::new()
+        $line=[PowerPadSyntaxLine]::new()
         $null=$Provider.Scan($Text,$State,$line.Spans)
         if($this.Lines.Count -ge 256){
             $oldest=$this.InsertionOrder.Dequeue()
@@ -8600,39 +8602,39 @@ class CodepadSyntaxCache {
         return $line
     }
 
-    [CodepadStructuralLine] Structure([CodepadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
+    [PowerPadStructuralLine] Structure([PowerPadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
         $line=$this.Line($Provider,$Text,$State,$LexicalKey)
         if($null -eq $line.Structure){
-            $structure=[CodepadStructuralLine]::new()
-            $structure.Tokens=[CodepadStructuralToken]::FromLine($Text,$line.Spans)
+            $structure=[PowerPadStructuralLine]::new()
+            $structure.Tokens=[PowerPadStructuralToken]::FromLine($Text,$line.Spans)
             $line.Structure=$structure
         }
         return $line.Structure
     }
 
-    [Collections.Generic.List[CodepadSourceSpan]] Get([CodepadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
+    [Collections.Generic.List[PowerPadSourceSpan]] Get([PowerPadLexerProvider]$Provider,[string]$Text,[int]$State,[string]$LexicalKey){
         return $this.Line($Provider,$Text,$State,$LexicalKey).Spans
     }
 }
 
-class CodepadMinimap {
+class PowerPadMinimap {
     [string]$Key
-    [CodepadLexerProvider]$Provider
+    [PowerPadLexerProvider]$Provider
     [int]$Revision
     [int]$LineCount
     [int]$Ready
     [int]$SampleCount
     [Collections.Generic.List[string]]$SampleText = [Collections.Generic.List[string]]::new()
     [Collections.Generic.List[int]]$SampleState = [Collections.Generic.List[int]]::new()
-    [Collections.Generic.List[Collections.Generic.List[CodepadSourceSpan]]]$Samples =
-        [Collections.Generic.List[Collections.Generic.List[CodepadSourceSpan]]]::new()
+    [Collections.Generic.List[Collections.Generic.List[PowerPadSourceSpan]]]$Samples =
+        [Collections.Generic.List[Collections.Generic.List[PowerPadSourceSpan]]]::new()
 
     [void] RefreshFrom([int]$Line,[int]$Count,[int]$Revision){
         if($this.LineCount -ne $Count){$this.Samples.Clear();$this.SampleText.Clear();$this.SampleState.Clear();$this.Ready=0}
         $this.LineCount=$Count
         $this.Revision=$Revision
         $rows=$this.SampleCount
-        while($this.Ready -gt 0 -and [CodepadMinimap]::SampleLine($this.Ready-1,$Count,$rows) -ge $Line){$this.Ready--}
+        while($this.Ready -gt 0 -and [PowerPadMinimap]::SampleLine($this.Ready-1,$Count,$rows) -ge $Line){$this.Ready--}
     }
 
     static [double] Pitch([double]$Height,[int]$Lines){
@@ -8649,9 +8651,9 @@ class CodepadMinimap {
     }
 }
 
-class CodepadLexicalCache {
+class PowerPadLexicalCache {
     hidden [int]$DocumentRevision
-    hidden [CodepadLexerKind]$Kind
+    hidden [PowerPadLexerKind]$Kind
     hidden [int]$GrammarRevision
     hidden [long]$ProviderRevision
     hidden [int]$InitialState
@@ -8691,7 +8693,7 @@ class CodepadLexicalCache {
         }
     }
 
-    [int] Entry([CodepadDocument]$Document,[CodepadLexerProvider]$Provider,[int]$InitialState,[int]$Line){
+    [int] Entry([PowerPadDocument]$Document,[PowerPadLexerProvider]$Provider,[int]$InitialState,[int]$Line){
         if($this.Entries.Count -eq 0 -or $this.DocumentRevision -ne $Document.Revision -or
            $this.Kind -ne $Provider.Identity() -or $this.GrammarRevision -ne $Provider.GrammarRevision -or
            $this.ProviderRevision -ne $Provider.ProviderRevision -or $this.InitialState -ne $InitialState){
@@ -8736,7 +8738,7 @@ class CodepadLexicalCache {
     }
 }
 
-class CodepadInlineLine {
+class PowerPadInlineLine {
     [string]$Text
     [int[]]$VisibleAtSource
     [int[]]$SourceAtVisible
@@ -8765,8 +8767,8 @@ class CodepadInlineLine {
         return $builder.ToString()
     }
 
-    static [CodepadInlineLine] Map([string]$Source){
-        $line=[CodepadInlineLine]::new()
+    static [PowerPadInlineLine] Map([string]$Source){
+        $line=[PowerPadInlineLine]::new()
         $length=$Source.Length
         $markers=[int[]]::new($length)
         $effects=[int[]]::new($length+1)
@@ -8826,8 +8828,8 @@ class CodepadInlineLine {
         return $line
     }
 
-    static [CodepadInlineLine] MapBlock([string]$Source){
-        $block=[CodepadInlineLine]::new()
+    static [PowerPadInlineLine] MapBlock([string]$Source){
+        $block=[PowerPadInlineLine]::new()
         $block.VisibleAtSource=[int[]]::new($Source.Length+1)
         $textBuilder=[Text.StringBuilder]::new()
         $offsets=[Collections.Generic.List[int]]::new()
@@ -8837,7 +8839,7 @@ class CodepadInlineLine {
         do{
             $rawEnd=$Source.IndexOf([char]10,$rawStart)
             if($rawEnd -lt 0){$rawEnd=$Source.Length}
-            $line=[CodepadInlineLine]::Map($Source.Substring($rawStart,$rawEnd-$rawStart))
+            $line=[PowerPadInlineLine]::Map($Source.Substring($rawStart,$rawEnd-$rawStart))
             $visibleStart=$textBuilder.Length
             for($i=0;$i -lt $line.VisibleAtSource.Length;$i++){
                 $block.VisibleAtSource[$rawStart+$i]=$visibleStart+$line.VisibleAtSource[$i]
@@ -8867,7 +8869,7 @@ class CodepadInlineLine {
             $length=$end-$start
             $lineFlags=[int[]]::new($length)
             [Array]::Copy($Flags,$start,$lineFlags,0,$length)
-            $null=$builder.Append([CodepadInlineLine]::Serialize($Visible.Substring($start,$length),$lineFlags))
+            $null=$builder.Append([PowerPadInlineLine]::Serialize($Visible.Substring($start,$length),$lineFlags))
             if($end -lt $Visible.Length){$null=$builder.Append([char]10)}
             $start=$end+1
         }
@@ -8900,11 +8902,11 @@ class CodepadInlineLine {
     }
 }
 
-class CodepadTableRow {
+class PowerPadTableRow {
     [string]$Source
     [int[]]$Pipes
 
-    static [CodepadTableRow] Parse([string]$SourceText){
+    static [PowerPadTableRow] Parse([string]$SourceText){
         if($SourceText.Length -lt 2 -or $SourceText[0] -ne '|' -or $SourceText[-1] -ne '|'){return $null}
         $positions=[Collections.Generic.List[int]]::new()
         for($i=0;$i -lt $SourceText.Length;$i++){
@@ -8912,7 +8914,7 @@ class CodepadTableRow {
             if($SourceText[$i] -eq '|'){$positions.Add($i)}
         }
         if($positions.Count -lt 2 -or $positions[$positions.Count-1] -ne $SourceText.Length-1){return $null}
-        $row=[CodepadTableRow]::new();$row.Source=$SourceText;$row.Pipes=$positions.ToArray()
+        $row=[PowerPadTableRow]::new();$row.Source=$SourceText;$row.Pipes=$positions.ToArray()
         return $row
     }
 
@@ -8925,11 +8927,11 @@ class CodepadTableRow {
         return $true
     }
 
-    [CodepadInlineLine] Cell([int]$Column){
+    [PowerPadInlineLine] Cell([int]$Column){
         $from=$this.Pipes[$Column]+1
         $end=$this.Pipes[$Column+1]
         $sourceText=$this.Source.Substring($from,$end-$from)
-        $original=[CodepadInlineLine]::Map($sourceText)
+        $original=[PowerPadInlineLine]::Map($sourceText)
         if(!$original.Text.Contains('\|')){return $original}
         $visible=[Text.StringBuilder]::new()
         $positions=[Collections.Generic.List[int]]::new()
@@ -8965,8 +8967,8 @@ class CodepadTableRow {
         return $original
     }
 
-    [CodepadInlineLine] Project([int[]]$Widths,[int[]]$Alignment,[bool]$Divider){
-        $mapped=[CodepadInlineLine]::new()
+    [PowerPadInlineLine] Project([int[]]$Widths,[int[]]$Alignment,[bool]$Divider){
+        $mapped=[PowerPadInlineLine]::new()
         $mapped.VisibleAtSource=[int[]]::new($this.Source.Length+1)
         $builder=[Text.StringBuilder]::new()
         $positions=[Collections.Generic.List[int]]::new()
@@ -9015,18 +9017,18 @@ class CodepadTableRow {
     }
 }
 
-class CodepadTableView {
+class PowerPadTableView {
     [int]$FirstLine
     [int]$LastLine
     [int[]]$Widths
     [int[]]$Alignment
 
-    static [CodepadTableView] Resolve([string[]]$Rows,[int]$First){
+    static [PowerPadTableView] Resolve([string[]]$Rows,[int]$First){
         if($Rows.Length -lt 2 -or $Rows.Length -gt 128){return $null}
-        $header=[CodepadTableRow]::Parse($Rows[0])
-        $divider=[CodepadTableRow]::Parse($Rows[1])
+        $header=[PowerPadTableRow]::Parse($Rows[0])
+        $divider=[PowerPadTableRow]::Parse($Rows[1])
         if(!$header -or $header.IsDivider() -or !$divider -or $divider.Pipes.Length -ne $header.Pipes.Length -or !$divider.IsDivider()){return $null}
-        $view=[CodepadTableView]::new()
+        $view=[PowerPadTableView]::new()
         $view.FirstLine=$First;$view.LastLine=$First+$Rows.Length-1
         $view.Widths=[int[]]::new($header.Pipes.Length-1)
         $view.Alignment=[int[]]::new($view.Widths.Length)
@@ -9039,7 +9041,7 @@ class CodepadTableView {
             }
         }
         foreach($line in $Rows){
-            $candidate=[CodepadTableRow]::Parse($line)
+            $candidate=[PowerPadTableRow]::Parse($line)
             if(!$candidate -or $candidate.Pipes.Length -ne $header.Pipes.Length){return $null}
             for($column=0;$column -lt $view.Widths.Length;$column++){
                 $cell=$candidate.Cell($column)
@@ -9050,29 +9052,29 @@ class CodepadTableView {
     }
 }
 
-class CodepadGateLine {
+class PowerPadGateLine {
     [int]$Line
     [int]$Start
     [int]$Length
     [double]$Top
     [double]$Height
     [IntPtr]$Layout
-    [CodepadInlineLine]$Inline
-    [CodepadTableRow]$TableRow
+    [PowerPadInlineLine]$Inline
+    [PowerPadTableRow]$TableRow
     [bool]$TableDivider
 }
 
 # The interface state. A value-type member that starts unset is Nullable: it reads $null until first set.
-enum CodepadTouchIntent { None; Pending; Selected; Menu; Pan; Divider; Minimap; Cancelled }
+enum PowerPadTouchIntent { None; Pending; Selected; Menu; Pan; Divider; Minimap; Cancelled }
 
-class CodepadUi {
+class PowerPadUi {
     [int]$TouchId
     [int]$TouchTabId
     [bool]$TouchSettings
     [bool]$SuppressTouchActivation
     [bool]$CoastSettings
-    [CodepadTouchIntent]$TouchIntent
-    [CodepadViewport]$TouchView
+    [PowerPadTouchIntent]$TouchIntent
+    [PowerPadViewport]$TouchView
     [double]$TouchX
     [double]$TouchY
     [double]$TouchLastY
@@ -9080,7 +9082,7 @@ class CodepadUi {
     [long]$TouchTick
     [long]$SuppressPanUntil
     [double]$TouchVelocity
-    [CodepadViewport]$CoastView
+    [PowerPadViewport]$CoastView
     [int]$CoastTabId
     [long]$CoastTick
     [Collections.Generic.Dictionary[int,int]]$InlineTyping=[Collections.Generic.Dictionary[int,int]]::new()
@@ -9117,8 +9119,8 @@ class CodepadUi {
     [Collections.Generic.HashSet[string]]$Expanded
     [double]$SettingsScroll
     [string]$SettingsDomain
-    [CodepadModal]$Modal
-    [CodepadDropdown]$Dropdown
+    [PowerPadModal]$Modal
+    [PowerPadDropdown]$Dropdown
     [bool]$Drag
     [bool]$Blink
     [datetime]$LastBlink
@@ -9128,15 +9130,15 @@ class CodepadUi {
     [double]$Height
     [double]$Dpi
     [int]$Generation
-    [Collections.Generic.Dictionary[string,CodepadHitNode]]$Nodes
-    [Collections.Generic.List[CodepadHitNode]]$Hits
-    [Collections.Generic.List[CodepadHitNode]]$NextHits
+    [Collections.Generic.Dictionary[string,PowerPadHitNode]]$Nodes
+    [Collections.Generic.List[PowerPadHitNode]]$Hits
+    [Collections.Generic.List[PowerPadHitNode]]$NextHits
     [Collections.Generic.Dictionary[string,IntPtr]]$TextCache
     [IntPtr]$EditorLayout
     [string]$EditorKey
     [double[]]$EditorOrigin
     [double[]]$EditorRect
-    [CodepadTextMetrics]$EditorMetrics
+    [PowerPadTextMetrics]$EditorMetrics
     [bool]$EnsureCaret
     [int]$InputAnchor
     [int]$InputFocus
@@ -9146,7 +9148,7 @@ class CodepadUi {
     [Nullable[int]]$ClickSequence
     [Nullable[int]]$ScrollSequence
     [string]$EntranceStatus
-    [Collections.Generic.List[CodepadEntranceSample]]$EntranceSamples
+    [Collections.Generic.List[PowerPadEntranceSample]]$EntranceSamples
     [datetime]$HoverSince
     [Nullable[bool]]$TooltipShown
     [Nullable[bool]]$Minimized
@@ -9157,11 +9159,11 @@ class CodepadUi {
     # The editor scrollbar while it is dragged: the pointer's offset into the thumb, and the track as last painted
     # (top, length, thumb length, largest scroll offset), empty when there is no scrollbar.
     [bool]$ScrollDrag
-    [CodepadViewport]$HorizontalDragView
+    [PowerPadViewport]$HorizontalDragView
     [double]$HorizontalDragGrab
     [double]$TouchLastX
     [bool]$SplitDrag
-    [CodepadViewport]$MapDragView
+    [PowerPadViewport]$MapDragView
     [int]$MapDragTabId
     [double]$MapDragTop
     [double]$MapDragTravel
@@ -9170,7 +9172,7 @@ class CodepadUi {
     [double]$MapDragGrab
     [int]$GestureSurface
     [int]$GestureTabId
-    [CodepadViewport]$GestureViewport
+    [PowerPadViewport]$GestureViewport
     [double]$GestureLastY
     [double]$PinchDistance
     [int]$PinchZoom
@@ -9184,12 +9186,12 @@ class CodepadUi {
     # The editor's gate: where each line of the active text starts (rebuilt when EditorRevisionKey changes), each
     # line's layout keyed by its format and text with the keys used this frame, and the lines the last frame drew.
     [string]$EditorRevisionKey
-    [CodepadSyntaxCache]$SyntaxLines = [CodepadSyntaxCache]::new()
+    [PowerPadSyntaxCache]$SyntaxLines = [PowerPadSyntaxCache]::new()
     [Collections.Generic.Dictionary[string,IntPtr]]$LineLayouts
     [Collections.Generic.HashSet[string]]$LineLayoutsUsed
-    [Collections.Generic.List[CodepadGateLine]]$GateLines
-    [Collections.Generic.Dictionary[string,CodepadSpellingSpan[]]]$Spelling=[Collections.Generic.Dictionary[string,CodepadSpellingSpan[]]]::new([StringComparer]::Ordinal)
-    [Collections.Generic.List[CodepadGateLine]]$SpellingGate
+    [Collections.Generic.List[PowerPadGateLine]]$GateLines
+    [Collections.Generic.Dictionary[string,PowerPadSpellingSpan[]]]$Spelling=[Collections.Generic.Dictionary[string,PowerPadSpellingSpan[]]]::new([StringComparer]::Ordinal)
+    [Collections.Generic.List[PowerPadGateLine]]$SpellingGate
     [int]$SpellingLine
     [bool]$SpellingUnavailable
     # A selection drag: the pointer's last position and the time of the last kinetic scroll step.
@@ -9202,36 +9204,36 @@ class CodepadUi {
     # Windows' text size as a factor on interface text (not the editor's own font), read at start and when Windows
     # reports a setting change.
     [double]$TextScale = 1.0
-    [CodepadColorPicker]$ColorPicker
+    [PowerPadColorPicker]$ColorPicker
     [string]$ColorDrag
     [string]$Theme
-    [CodepadAppearance]$Appearance
+    [PowerPadAppearance]$Appearance
     [string]$AppearanceError
     # Why config.ini could not be written, shown on the Settings page; '' when it was.
     [string]$PersistError
     [string]$PersistedSession
     [string]$PersistedConfig
     [string]$PersistedPlacement
-    [CodepadEntrance]$Entrance
-    [CodepadEntranceRestore]$EntranceRestore
+    [PowerPadEntrance]$Entrance
+    [PowerPadEntranceRestore]$EntranceRestore
     [Nullable[bool]]$BackdropActive
-    [CodepadPowerShell]$PowerShell = [CodepadPowerShell]::new()
-    [CodepadIconChoice[]]$IconCatalog
+    [PowerPadPowerShell]$PowerShell = [PowerPadPowerShell]::new()
+    [PowerPadIconChoice[]]$IconCatalog
     [datetime]$IconPressAt
-    [string[]]$IconColors = @([CodepadIdentity]::DefaultIconColor(),'#448BDA','#A270C5','#40A990','#EC6763','#F69B44','#E9C64D','#7FAE53','#46C2CD','#5876D1','#7551B4','#DC7BB3','#C64C6E','#C98970','#A58A62','#BCC6D1','#80909F','#536375','#E0EAF1','#000000','#FFFFFF')
+    [string[]]$IconColors = @([PowerPadIdentity]::DefaultIconColor(),'#448BDA','#A270C5','#40A990','#EC6763','#F69B44','#E9C64D','#7FAE53','#46C2CD','#5876D1','#7551B4','#DC7BB3','#C64C6E','#C98970','#A58A62','#BCC6D1','#80909F','#536375','#E0EAF1','#000000','#FFFFFF')
     [Nullable[IntPtr]]$WindowIconHandle
     [double[]]$OpacityTrack
     [double[]]$HitClip
     [Nullable[int]]$SettingsExtent
     [Nullable[datetime]]$EntranceStart
 }
-[CodepadUi]$ui=@{Dirty=$true;Running=$true;Hover='';Pressed='';Focus='editor-area';Menu='';Submenu='';Settings=$false;Expanded=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);SettingsScroll=0.0;Modal=$null;Dropdown=$null;Drag=$false;Blink=$true;LastBlink=[DateTime]::UtcNow;LastSession=[DateTime]::UtcNow;Width=0.0;Height=0.0;Dpi=96.0;Generation=0;Nodes=[Collections.Generic.Dictionary[string,CodepadHitNode]]::new([StringComparer]::Ordinal);Hits=[Collections.Generic.List[CodepadHitNode]]::new();NextHits=$null;TextCache=[Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase);EditorLayout=[IntPtr]::Zero;EditorKey='';EditorOrigin=@(16.0,92.0);EditorRect=@(0,78,1280,614);EnsureCaret=$true;InputAnchor=0;InputFocus=0;InputBuffers=@{};PendingHigh='';Focused=$true}
+[PowerPadUi]$ui=@{Dirty=$true;Running=$true;Hover='';Pressed='';Focus='editor-area';Menu='';Submenu='';Settings=$false;Expanded=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase);SettingsScroll=0.0;Modal=$null;Dropdown=$null;Drag=$false;Blink=$true;LastBlink=[DateTime]::UtcNow;LastSession=[DateTime]::UtcNow;Width=0.0;Height=0.0;Dpi=96.0;Generation=0;Nodes=[Collections.Generic.Dictionary[string,PowerPadHitNode]]::new([StringComparer]::Ordinal);Hits=[Collections.Generic.List[PowerPadHitNode]]::new();NextHits=$null;TextCache=[Collections.Generic.Dictionary[string,IntPtr]]::new([StringComparer]::OrdinalIgnoreCase);EditorLayout=[IntPtr]::Zero;EditorKey='';EditorOrigin=@(16.0,92.0);EditorRect=@(0,78,1280,614);EnsureCaret=$true;InputAnchor=0;InputFocus=0;InputBuffers=@{};PendingHigh='';Focused=$true}
 # The theme's colours by CSS custom property, as the design's declarations give them (all text); case-insensitive keys,
 # as the hashtable's were. A property the theme does not declare reads $null.
 [Collections.Generic.Dictionary[string,string]]$script:palette=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 $ui.ClickSequence=0
 $ui.ScrollSequence=0
-$ui.EntranceStatus='Pending';$ui.EntranceSamples=[Collections.Generic.List[CodepadEntranceSample]]::new()
+$ui.EntranceStatus='Pending';$ui.EntranceSamples=[Collections.Generic.List[PowerPadEntranceSample]]::new()
 $ui.HoverSince=[DateTime]::UtcNow;$ui.TooltipShown=$false
 $ui.Minimized=$false
 $ui.SliderDrag=$false
@@ -9269,10 +9271,10 @@ function Entrance-Easing([double]$Progress){
 }
 function Resolve-Theme {
     $theme=$settings.theme
-    if($theme -eq 'system'){$theme=if([CodepadWindow]::AppsUseLightTheme()){'light'}else{'dark'}}
+    if($theme -eq 'system'){$theme=if([PowerPadWindow]::AppsUseLightTheme()){'light'}else{'dark'}}
     [bool]$lightTheme=$theme -eq 'light'
     [FluentTheme]$themeColors=if($lightTheme){[FluentTheme]::Light()}elseif($theme -eq 'dark'){[FluentTheme]::Dark()}else{[FluentTheme]::new()}
-    $themeColors.UseAccent([CodepadWindow]::AccentPalette(),$lightTheme)
+    $themeColors.UseAccent([PowerPadWindow]::AccentPalette(),$lightTheme)
     $script:palette=$themeColors.Tokens()
     $ui.Theme=$theme;$ui.Dirty=$true
 }
@@ -9289,13 +9291,13 @@ function Initialize-IconCatalog {
     if($ui.IconCatalog){return}
     # Windows' seven documented system icons (LoadIconW), then its shell stock icons SIID 0 to 180, in that order: the
     # catalog the comparison tooling recorded for this machine, built here instead of read from its evidence.
-    $choices=[Collections.Generic.List[CodepadIconChoice]]::new()
-    foreach($id in [int[]]@(32512,32516,32515,32513,32514,32517,32518)){$choices.Add([CodepadIconChoice]::new('standard',$id))}
-    for($id=0;$id -le 180;$id++){$choices.Add([CodepadIconChoice]::new('stock',$id))}
+    $choices=[Collections.Generic.List[PowerPadIconChoice]]::new()
+    foreach($id in [int[]]@(32512,32516,32515,32513,32514,32517,32518)){$choices.Add([PowerPadIconChoice]::new('standard',$id))}
+    for($id=0;$id -le 180;$id++){$choices.Add([PowerPadIconChoice]::new('stock',$id))}
     $ui.IconCatalog=$choices.ToArray()
 }
 function Get-NotebookInk([string]$Color) {
-    if($Color -eq [CodepadIdentity]::DefaultIconColor()){return '#FFFFFF'}
+    if($Color -eq [PowerPadIdentity]::DefaultIconColor()){return '#FFFFFF'}
     $red=[Convert]::ToInt32($Color.Substring(1,2),16)
     $green=[Convert]::ToInt32($Color.Substring(3,2),16)
     $blue=[Convert]::ToInt32($Color.Substring(5,2),16)
@@ -9314,7 +9316,7 @@ function Test-NotebookStroke([double]$X,[double]$Y,[double]$X1,[double]$Y1,[doub
 function Write-ColorIcon([string]$Path,[string]$Color) {
     $ink=Get-NotebookInk $Color
     $spine='#0068B3'
-    if($Color -ne [CodepadIdentity]::DefaultIconColor()){
+    if($Color -ne [PowerPadIdentity]::DefaultIconColor()){
         $spine=$ink
         if($Color -eq '#000000'){$spine='#393939'}
         elseif($Color -eq '#FFFFFF'){$spine='#B8B8B8'}
@@ -9367,7 +9369,7 @@ function Write-ColorIcon([string]$Path,[string]$Color) {
             $pixels[$offset+3]=[byte](255*$covered/4)
         }
     }
-    [CodepadGraphics]::WriteIcon($Path,32,32,$pixels)
+    [PowerPadGraphics]::WriteIcon($Path,32,32,$pixels)
 }
 function Update-IconShortcut([string]$IconPath){
     if($NoSession -or $SeparateWindow){return}
@@ -9375,19 +9377,19 @@ function Update-IconShortcut([string]$IconPath){
     $launchArgs=''
     $hostName=[IO.Path]::GetFileNameWithoutExtension($target)
     if($hostName -eq 'pwsh'){
-        $launchArgs='-NoProfile -STA -WindowStyle Hidden -File "'+[IO.Path]::Join($PSScriptRoot,'Start Codepad from Source.ps1')+'"'
+        $launchArgs='-NoProfile -STA -WindowStyle Hidden -File "'+[IO.Path]::Join($PSScriptRoot,'Start PowerPad from Source.ps1')+'"'
     }elseif($hostName -eq 'dotnet'){
         $launchArgs='"'+[Reflection.Assembly]::GetEntryAssembly().Location+'"'
     }
-    $graphics.WriteShortcut([CodepadIdentity]::Shortcut(),$target,$launchArgs,$IconPath)
+    $graphics.WriteShortcut([PowerPadIdentity]::Shortcut(),$target,$launchArgs,$IconPath)
 }
 function Apply-WindowIcon([bool]$UpdateShortcut=$false) {
     if(-not $window -or -not $graphics){return}
     $ui.WindowIconHandle=[IntPtr]::Zero
-    $iconDirectory=[IO.Path]::Join([CodepadIdentity]::Storage(),'Icons')
+    $iconDirectory=[IO.Path]::Join([PowerPadIdentity]::Storage(),'Icons')
     $match=[Text.RegularExpressions.Regex]::Match($settings.windowIcon,'^color-([0-9]{1,2})$')
     $isPalette=$settings.windowIcon -eq 'default' -or $match.Success
-    [CodepadIconChoice]$entry=$null
+    [PowerPadIconChoice]$entry=$null
     if(!$isPalette){
         Initialize-IconCatalog
         foreach($choice in $ui.IconCatalog){if($choice.Key -eq $settings.windowIcon){$entry=$choice;break}}
@@ -9414,7 +9416,7 @@ function Apply-WindowIcon([bool]$UpdateShortcut=$false) {
             $null=[IO.Directory]::CreateDirectory($iconDirectory)
             if(![IO.File]::Exists($iconPath)){$graphics.ExportIcon([IntPtr]$ui.WindowIconHandle,$iconPath)}
             Update-IconShortcut $iconPath
-        }catch{[Console]::Error.WriteLine(('Could not update the Codepad shortcut. '+$_.Exception.Message))}
+        }catch{[Console]::Error.WriteLine(('Could not update the PowerPad shortcut. '+$_.Exception.Message))}
     }
 }
 function Paint-AppIcon([string]$Id,[double]$X,[double]$Y,[double]$Size){
@@ -9546,7 +9548,7 @@ function Persist {
 }
 function Invalidate([bool]$Caret=$false){$ui.Dirty=$true;if($Caret){$ui.EnsureCaret=$true;$ui.Blink=$true;$ui.LastBlink=[DateTime]::UtcNow}}
 function Node([string]$Id,[double]$X,[double]$Y,[double]$W,[double]$H,[FluentAction]$Action,[object]$Data=$null,[string]$Cursor='pointer'){
-    if(-not $ui.Nodes.ContainsKey($Id)){$ui.Nodes[$Id]=[CodepadHitNode]@{Id=$Id}}
+    if(-not $ui.Nodes.ContainsKey($Id)){$ui.Nodes[$Id]=[PowerPadHitNode]@{Id=$Id}}
     $node=$ui.Nodes[$Id];$node.Rect=@($X,$Y,$W,$H);$node.Action=$Action;$node.Data=$Data;$node.Cursor=$Cursor;$node.Generation=$ui.Generation+1;$node.Clip=$ui.HitClip
     $ui.NextHits.Add($node.Copy())
 }
@@ -9591,20 +9593,20 @@ function InputBox([string]$Id,[string]$Value,[double]$X,[double]$Y,[double]$W,[s
         if($focused){
             $focus=[Math]::Clamp([int]$ui.InputFocus,0,$Value.Length);$anchor=[Math]::Clamp([int]$ui.InputAnchor,0,$Value.Length)
             $caret=$graphics.Caret($layout,$focus,$false);$offset=[Math]::Max(0,$caret.X-($W-22))
-            foreach($rect in [CodepadRect[]]@($graphics.Selection($layout,[Math]::Min($focus,$anchor),[Math]::Abs($focus-$anchor)))){$graphics.Fill(($X+8+$rect.X-$offset),($originY+$rect.Y),$rect.Width,$rect.Height,(Color 'selection-bg'),0)}
+            foreach($rect in [PowerPadRect[]]@($graphics.Selection($layout,[Math]::Min($focus,$anchor),[Math]::Abs($focus-$anchor)))){$graphics.Fill(($X+8+$rect.X-$offset),($originY+$rect.Y),$rect.Width,$rect.Height,(Color 'selection-bg'),0)}
             if($ui.Blink){$graphics.Fill(($X+8+$caret.X-$offset),($originY+$caret.Y),1,$caret.Height,(Color 'text-primary'),0)}
         }
         if($Value){$graphics.DrawLayout($layout,($X+8-$offset),$originY,(Color 'text-primary'))}else{Label $Placeholder ($X+8) $originY ($W-16) (Color 'text-secondary') 13}
     }finally{$graphics.ReleaseLayout($layout);$graphics.Unclip()}
 }
-function Open-Modal([string]$Title,[string]$Message,[CodepadModalButton[]]$Buttons,[bool]$HasInput=$false,[string]$Value=''){
+function Open-Modal([string]$Title,[string]$Message,[PowerPadModalButton[]]$Buttons,[bool]$HasInput=$false,[string]$Value=''){
     $ui.ColorPicker=$null
-    $ui.Menu='';$ui.Dropdown=$null;$ui.Modal=[CodepadModal]@{Title=$Title;Message=$Message;Buttons=$Buttons;Input=$HasInput;Value=$Value}
+    $ui.Menu='';$ui.Dropdown=$null;$ui.Modal=[PowerPadModal]@{Title=$Title;Message=$Message;Buttons=$Buttons;Input=$HasInput;Value=$Value}
     if($HasInput){$ui.Focus='dialog-input';$ui.InputAnchor=0;$ui.InputFocus=$Value.Length}else{$ui.Focus='modal'}
     Invalidate
 }
-function Invoke-ModalButton([CodepadModalButton]$Button=$null){
-    [CodepadModal]$modal=$ui.Modal
+function Invoke-ModalButton([PowerPadModalButton]$Button=$null){
+    [PowerPadModal]$modal=$ui.Modal
     if($null -eq $modal){return}
     if($null -eq $Button){
         foreach($option in $modal.Buttons){
@@ -9657,7 +9659,7 @@ function Open-EditorFile([string]$FilePath){
     $fullPath=[IO.Path]::GetFullPath($FilePath)
     if($settings.openingFiles -eq 'newWindow'){
         if(![IO.File]::Exists($fullPath)){throw 'The file no longer exists.'}
-        [CodepadWindow]::StartActivity(' -Path "'+$fullPath+'"')
+        [PowerPadWindow]::StartActivity(' -Path "'+$fullPath+'"')
     }else{
         Open-DocumentPath $model $fullPath
         $ui.Focus='editor-area'
@@ -9670,7 +9672,7 @@ function Start-TabTransfer([int]$Id,[int]$MouseX,[int]$MouseY){
         return
     }
     if($ui.TransferPath){return}
-    [CodepadTab]$sourceTab=$null
+    [PowerPadTab]$sourceTab=$null
     foreach($candidate in $state.Tabs){if($candidate.Id -eq $Id){$sourceTab=$candidate;break}}
     if(!$sourceTab){return}
     $token=[guid]::NewGuid()
@@ -9685,8 +9687,8 @@ function Start-TabTransfer([int]$Id,[int]$MouseX,[int]$MouseY){
         if($drop.Handle -eq [IntPtr]::Zero){
             $arguments=' -DetachedSession "'+$payload+'"'
             if($NoSession){$arguments+=' -NoSession'}
-            [CodepadWindow]::StartActivity($arguments)
-        }elseif(![CodepadWindow]::SendTab($drop.Handle,$token)){
+            [PowerPadWindow]::StartActivity($arguments)
+        }elseif(![PowerPadWindow]::SendTab($drop.Handle,$token)){
             throw 'The target window did not accept the tab.'
         }
         $ui.TransferPath=$payload;$ui.TransferTab=$Id;$ui.TransferRevision=$sourceTab.Document.Revision
@@ -9697,7 +9699,7 @@ function Start-TabTransfer([int]$Id,[int]$MouseX,[int]$MouseY){
     }
 }
 function Tab-TransferPath([guid]$Token){
-    return [IO.Path]::Combine([IO.Path]::GetTempPath(),'codepad-tab-'+$Token.ToString('N')+'.bin')
+    return [IO.Path]::Combine([IO.Path]::GetTempPath(),'powerpad-tab-'+$Token.ToString('N')+'.bin')
 }
 function Get-TabDropIndex([double]$X){
     $index=$state.Tabs.Count
@@ -9721,7 +9723,7 @@ function Receive-TabTransfer([long]$First,[long]$Second){
     if(![IO.File]::Exists($payload) -or [IO.File]::Exists($receipt) -or [IO.File]::Exists($rejection)){return}
     try{
         if($ui.Modal -or $ui.Settings){[IO.File]::WriteAllText($rejection,'busy');return}
-        [CodepadModel]$incoming=Invoke-Model -Settings $settings
+        [PowerPadModel]$incoming=Invoke-Model -Settings $settings
         $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($payload))
         try{
             $incoming.ReadSession($reader)
@@ -9758,7 +9760,7 @@ function Complete-TabTransfer([datetime]$Now){
         Open-Modal 'Move tab' $transferMessage @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})
     }
 }
-function Save-Document([CodepadTab]$Tab,[bool]$SaveAs=$false){
+function Save-Document([PowerPadTab]$Tab,[bool]$SaveAs=$false){
     try{
         $destination=$Tab.Document.Path
         if($SaveAs -or -not $destination){
@@ -9767,10 +9769,10 @@ function Save-Document([CodepadTab]$Tab,[bool]$SaveAs=$false){
             if($destination){
                 $suggested=[IO.Path]::GetFileName($destination)
                 $languageId=''
-                $language=[CodepadLexerProvider]::LanguageForPath($destination)
+                $language=[PowerPadLexerProvider]::LanguageForPath($destination)
                 if($null -ne $language){$languageId=$language.Id}
             }else{
-                $language=[CodepadLexerProvider]::Language($languageId)
+                $language=[PowerPadLexerProvider]::Language($languageId)
                 if($language -and $language.Extensions.Length -gt 0){
                     $suggested=[IO.Path]::ChangeExtension($suggested,$language.Extensions[0])
                 }elseif($languageId -eq 'plain-text'){
@@ -9785,7 +9787,7 @@ function Save-Document([CodepadTab]$Tab,[bool]$SaveAs=$false){
         $savedDocument=$model.Save($Tab.Id,$destination)
         try{Remember-RecentFile $savedDocument.Path}catch{}
         Persist;Invalidate;return $true
-    }catch{Open-Modal 'Codepad' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true});return $false}
+    }catch{Open-Modal 'PowerPad' $_.Exception.Message @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true});return $false}
 }
 function Test-AnyModified{foreach($candidate in $state.Tabs){if($candidate.Document.Dirty){return $true}};return $false}
 function Request-Close([int]$TabId=0){
@@ -9793,8 +9795,8 @@ function Request-Close([int]$TabId=0){
         Persist
         if(-not $ui.PersistError){$ui.Running=$false;return}
     }
-    if($TabId){[CodepadTab]$tab=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $TabId){$tab=$candidate;break}};if(-not $tab -or -not $tab.Document.Dirty -or -not $model.IsLastView($TabId)){$model.CloseTab($TabId);Invalidate $true;return};Open-Modal 'Codepad' "Do you want to save changes to $($tab.Caption())?" @(@{Text='Save';Action=[FluentAction]::SaveCloseTab;Data=$TabId;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardTab;Data=$TabId},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
-    elseif(Test-AnyModified){Open-Modal 'Codepad' 'You have unsaved changes. Do you want to save before closing?' @(@{Text='Save All';Action=[FluentAction]::SaveCloseWindow;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardWindow},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
+    if($TabId){[PowerPadTab]$tab=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $TabId){$tab=$candidate;break}};if(-not $tab -or -not $tab.Document.Dirty -or -not $model.IsLastView($TabId)){$model.CloseTab($TabId);Invalidate $true;return};Open-Modal 'PowerPad' "Do you want to save changes to $($tab.Caption())?" @(@{Text='Save';Action=[FluentAction]::SaveCloseTab;Data=$TabId;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardTab;Data=$TabId},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
+    elseif(Test-AnyModified){Open-Modal 'PowerPad' 'You have unsaved changes. Do you want to save before closing?' @(@{Text='Save All';Action=[FluentAction]::SaveCloseWindow;Primary=$true},@{Text="Don't Save";Action=[FluentAction]::DiscardWindow},@{Text='Cancel';Action=[FluentAction]::Dismiss})}
     else{$ui.Running=$false}
 }
 function Command([FluentAction]$Action,[object]$Data=$null){
@@ -9826,7 +9828,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::ToggleMinimap){$tab.View.Minimap=!$tab.View.Minimap;$ui.Focus='editor-area'}
         ([FluentAction]::NewTab){$null=$model.NewTab();$ui.Focus='editor-area'}
         ([FluentAction]::NewMarkdownTab){$null=$model.NewTab('Untitled.md',"# Markdown Document`n`nWrite here...",$null,$true);$ui.Focus='editor-area'}
-        ([FluentAction]::NewActivity){[CodepadWindow]::StartActivity()}
+        ([FluentAction]::NewActivity){[PowerPadWindow]::StartActivity()}
         ([FluentAction]::OpenPowerShell){
             try{$ui.PowerShell.Start()}catch{$ui.PowerShell.AddLine($_.Exception.Message)}
             Show-PowerShell
@@ -9894,7 +9896,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         }
         ([FluentAction]::CycleIcon){Step-WindowIcon 1}
         ([FluentAction]::ResetIcon){$settings.windowIcon='default';Apply-WindowIcon $true}
-        ([FluentAction]::ResetColors){$settings.colors=[CodepadSettings]::ColorTable($defaultSettings.colors);$settings.gradientEnabled=$false}
+        ([FluentAction]::ResetColors){$settings.colors=[PowerPadSettings]::ColorTable($defaultSettings.colors);$settings.gradientEnabled=$false}
         ([FluentAction]::FormatBold){Format-Selection '**'}
         ([FluentAction]::FormatItalic){Format-Selection '_'}
         ([FluentAction]::FormatStrike){Format-Selection '~~'}
@@ -9971,9 +9973,9 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         }
         ([FluentAction]::ToggleSetting){$settings.Set($Data,(-not $settings.Get($Data)))}
         ([FluentAction]::Startup){$settings.startupOption=$Data}
-        ([FluentAction]::SettingSelect){$ui.Dropdown=[CodepadDropdown]@{Key=$Data.Key;Options=$Data.Options;Rect=$Data.Rect;Id=$Data.Id}}
-        ([FluentAction]::ChooseSetting){[CodepadSettingChoice]$choice=$Data;if($choice.Key -eq 'pickerMode'){$ui.ColorPicker.Mode=$choice.Value;$ui.Focus='color-picker';Sync-ColorPickerInputs}else{$settings.Set($choice.Key,$choice.Value)};$ui.Dropdown=$null;if($choice.Key -eq 'theme'){Resolve-Theme};if($choice.Key -in @('theme','backdrop','cornerStyle')){Apply-WindowAppearance}}
-        ([FluentAction]::PickerMode){$ui.Dropdown=[CodepadDropdown]@{Key='pickerMode';Options=[CodepadOption[]]@(@{Text='RGB';Value='RGB'},@{Text='HSV';Value='HSV'});Rect=$ui.ColorPicker.ModeRect;Id='picker-mode'}}
+        ([FluentAction]::SettingSelect){$ui.Dropdown=[PowerPadDropdown]@{Key=$Data.Key;Options=$Data.Options;Rect=$Data.Rect;Id=$Data.Id}}
+        ([FluentAction]::ChooseSetting){[PowerPadSettingChoice]$choice=$Data;if($choice.Key -eq 'pickerMode'){$ui.ColorPicker.Mode=$choice.Value;$ui.Focus='color-picker';Sync-ColorPickerInputs}else{$settings.Set($choice.Key,$choice.Value)};$ui.Dropdown=$null;if($choice.Key -eq 'theme'){Resolve-Theme};if($choice.Key -in @('theme','backdrop','cornerStyle')){Apply-WindowAppearance}}
+        ([FluentAction]::PickerMode){$ui.Dropdown=[PowerPadDropdown]@{Key='pickerMode';Options=[PowerPadOption[]]@(@{Text='RGB';Value='RGB'},@{Text='HSV';Value='HSV'});Rect=$ui.ColorPicker.ModeRect;Id='picker-mode'}}
         ([FluentAction]::ToggleMenu){[string]$menu=$Data;$ui.Menu=if($ui.Menu -eq $menu){''}else{$menu};$ui.Submenu='';Invalidate;return}
         ([FluentAction]::Submenu){$ui.Submenu=$Data}
         ([FluentAction]::Minimize){$window.Caption([FluentWindowDecoration]::Minimize)}
@@ -9981,7 +9983,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
         ([FluentAction]::Drag){$window.Caption([FluentWindowDecoration]::Drag)}
         ([FluentAction]::FocusInput){Focus-Input $Data}
         ([FluentAction]::DiscardTab){$model.CloseTab([int]$Data);$ui.Focus='editor-area'}
-        ([FluentAction]::SaveCloseTab){[int]$closeId=$Data;[CodepadTab]$document=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $closeId){$document=$candidate;break}};if(Save-Document $document){$model.CloseTab($closeId);$ui.Focus='editor-area'}}
+        ([FluentAction]::SaveCloseTab){[int]$closeId=$Data;[PowerPadTab]$document=$null;foreach($candidate in $state.Tabs){if($candidate.Id -eq $closeId){$document=$candidate;break}};if(Save-Document $document){$model.CloseTab($closeId);$ui.Focus='editor-area'}}
         ([FluentAction]::DiscardWindow){$ui.Running=$false}
         ([FluentAction]::SaveCloseWindow){$success=$true;foreach($document in $state.Tabs){if($document.Document.Dirty -and -not(Save-Document $document)){$success=$false;break}};if($success){$ui.Running=$false}}
         ([FluentAction]::Dismiss){$ui.Focus='editor-area'}
@@ -9991,7 +9993,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
             if($tab.View.Formatted){$tab.Document.Markdown=$true}
             $ui.Focus='editor-area'
         }
-        ([FluentAction]::Link){[string]$address=$Data;if($address.StartsWith('https://',[StringComparison]::Ordinal) -or $address.StartsWith('http://',[StringComparison]::Ordinal)){[CodepadWindow]::OpenLink($address)}}
+        ([FluentAction]::Link){[string]$address=$Data;if($address.StartsWith('https://',[StringComparison]::Ordinal) -or $address.StartsWith('http://',[StringComparison]::Ordinal)){[PowerPadWindow]::OpenLink($address)}}
         ([FluentAction]::ClearFormatting){
             if(Apply-InlineStyle $tab 0){break}
             $start=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$end=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
@@ -10076,7 +10078,7 @@ function Open-CanvasColorPicker([string]$Role,[int]$Ansi=-1){
             'terminalSelection' {$scheme.SelectionBackground}
         }
     }elseif($Role -eq 'syntax'){$settings.EditorSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)[$Ansi]}elseif($Ansi -ge 0){$settings.ansiColors[$Ansi]}else{Role-Color $Role}
-    $ui.ColorPicker=[CodepadColorPicker]@{Role=$Role;Ansi=$Ansi;H=0.0;S=0.0;V=1.0;Hex=$hex;R=0;G=0;B=0;Mode='RGB';Inputs=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase);Anchor=$anchor;Scroll=0.0;Invalid='';OpenedUtc=[DateTime]::UtcNow}
+    $ui.ColorPicker=[PowerPadColorPicker]@{Role=$Role;Ansi=$Ansi;H=0.0;S=0.0;V=1.0;Hex=$hex;R=0;G=0;B=0;Mode='RGB';Inputs=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase);Anchor=$anchor;Scroll=0.0;Invalid='';OpenedUtc=[DateTime]::UtcNow}
     $ui.Focus='color-picker';$ui.Dropdown=$null;Set-ColorPickerHex $hex;Sync-ColorPickerInputs;Invalidate
 }
 function Set-ColorPickerText([string]$Key,[string]$Value){
@@ -10112,7 +10114,7 @@ function Get-MarkdownPrefixLength([string]$Text){
     }
     return $length
 }
-function Get-WordRange([CodepadTab]$Tab,[int]$Position){
+function Get-WordRange([PowerPadTab]$Tab,[int]$Position){
     $line=$Tab.Document.LineOf($Position)
     $start=$Tab.Document.LineStart($line)
     $nextLine=$line+1
@@ -10137,7 +10139,7 @@ function Get-WordRange([CodepadTab]$Tab,[int]$Position){
     return [int[]]@($Position,$Position)
 }
 
-function Apply-InlineStyle([CodepadTab]$Tab,[int]$Bit){
+function Apply-InlineStyle([PowerPadTab]$Tab,[int]$Bit){
     if(!$Tab.View.Formatted){return $false}
     $start=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus);$end=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
     $lineStart=$Tab.Document.LineStart($Tab.Document.LineOf($start))
@@ -10145,7 +10147,7 @@ function Apply-InlineStyle([CodepadTab]$Tab,[int]$Bit){
     $lineEnd=$Tab.Length()
     if($lastLine+1 -lt $Tab.Document.LineCount()){$lineEnd=$Tab.Document.LineStart($lastLine+1)-1}
     $source=$Tab.Slice($lineStart,$lineEnd-$lineStart)
-    $inline=[CodepadInlineLine]::MapBlock($source)
+    $inline=[PowerPadInlineLine]::MapBlock($source)
     $first=$inline.VisibleAtSource[$start-$lineStart];$last=$inline.VisibleAtSource[$end-$lineStart]
     if($first -eq $last){
         $previous=0
@@ -10165,9 +10167,9 @@ function Apply-InlineStyle([CodepadTab]$Tab,[int]$Bit){
         elseif($remove){$inline.Styles[$i]=$inline.Styles[$i] -band (-bnot $Bit)}
         else{$inline.Styles[$i]=$inline.Styles[$i] -bor $Bit}
     }
-    [CodepadInlineLine]::NormalizeWhitespace($inline.Text,$inline.Styles)
-    $replacement=[CodepadInlineLine]::SerializeBlock($inline.Text,$inline.Styles)
-    $checked=[CodepadInlineLine]::MapBlock($replacement)
+    [PowerPadInlineLine]::NormalizeWhitespace($inline.Text,$inline.Styles)
+    $replacement=[PowerPadInlineLine]::SerializeBlock($inline.Text,$inline.Styles)
+    $checked=[PowerPadInlineLine]::MapBlock($replacement)
     if(!$checked.Matches($inline.Text,$inline.Styles)){
         Open-Modal 'Format selection' 'This selection cannot be represented without changing the visible text. Switch to Source view to edit the original Markdown.' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})
         return $true
@@ -10177,7 +10179,7 @@ function Apply-InlineStyle([CodepadTab]$Tab,[int]$Bit){
     return $true
 }
 
-function Get-InlineToolbarState([CodepadTab]$Tab){
+function Get-InlineToolbarState([PowerPadTab]$Tab){
     if(!$Tab.View.Formatted){return 0}
     if($Tab.View.Anchor -eq $Tab.View.Focus -and $ui.InlineTyping.ContainsKey($Tab.Id)){return $ui.InlineTyping[$Tab.Id]}
     $low=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus);$high=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
@@ -10186,7 +10188,7 @@ function Get-InlineToolbarState([CodepadTab]$Tab){
     $start=$Tab.Document.LineStart($line)
     $end=$Tab.Length()
     if($line+1 -lt $Tab.Document.LineCount()){$end=$Tab.Document.LineStart($line+1)-1}
-    $inline=[CodepadInlineLine]::Map($Tab.Slice($start,$end-$start))
+    $inline=[PowerPadInlineLine]::Map($Tab.Slice($start,$end-$start))
     if(!$inline.Styles.Length){return 0}
     $first=$inline.VisibleAtSource[$low-$start];$last=$inline.VisibleAtSource[$high-$start]
     if($first -eq $last){return $inline.Styles[[Math]::Clamp($first-1,0,$inline.Styles.Length-1)]}
@@ -10339,7 +10341,7 @@ function Input-Insert([string]$Text){$value=Input-Value $ui.Focus;$start=[Math]:
 # lines, so the heights of the lines above the gate never need computing, with or without word wrap.
 
 # Where each line of the tab's text starts, rebuilt only when the text changes.
-function Update-EditorRevision([CodepadTab]$Tab){
+function Update-EditorRevision([PowerPadTab]$Tab){
     $key="$($Tab.Id)|$($Tab.Document.Revision)|$($Tab.Document.Length)"
     if($key -eq $ui.EditorRevisionKey){return}
     $ui.EditorRevisionKey=$key
@@ -10359,12 +10361,12 @@ function Get-LineText([int]$LineNumber){
 
 # The layout of one line in the editor's format, reused while the same text is drawn in the same format. Layouts
 # not used by a frame are released at the end of Paint-Editor.
-function Toggle-LineComment([CodepadTab]$Tab){
-    $provider=[CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
+function Toggle-LineComment([PowerPadTab]$Tab){
+    $provider=[PowerPadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
     if($null -eq $provider -or ($Tab.Document.Markdown -and $Tab.View.Formatted)){return}
     $prefix='//'
-    if($provider.Identity() -eq [CodepadLexerKind]::PowerShell){$prefix='#'}
-    elseif($provider.Identity() -in @([CodepadLexerKind]::Json,[CodepadLexerKind]::Html,[CodepadLexerKind]::Xml,[CodepadLexerKind]::Svg)){return}
+    if($provider.Identity() -eq [PowerPadLexerKind]::PowerShell){$prefix='#'}
+    elseif($provider.Identity() -in @([PowerPadLexerKind]::Json,[PowerPadLexerKind]::Html,[PowerPadLexerKind]::Xml,[PowerPadLexerKind]::Svg)){return}
     $low=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus)
     $high=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
     $document=$Tab.Document
@@ -10401,16 +10403,16 @@ function Toggle-LineComment([CodepadTab]$Tab){
     else{$model.Select($start,$start+$replacement.Length)}
 }
 
-function Get-StructuralLine([CodepadTab]$Tab,[CodepadLexerProvider]$Provider,[string]$LexicalKey,[int]$Line){
+function Get-StructuralLine([PowerPadTab]$Tab,[PowerPadLexerProvider]$Provider,[string]$LexicalKey,[int]$Line){
     $document=$Tab.Document
-    if($null -eq $document.LexicalCache){$document.LexicalCache=[CodepadLexicalCache]::new()}
+    if($null -eq $document.LexicalCache){$document.LexicalCache=[PowerPadLexicalCache]::new()}
     $start=$document.LineStart($Line)
     $source=$document.GetText($start,$document.LineEnd($Line,$document.LineCount())-$start)
     $incoming=$document.LexicalCache.Entry($document,$Provider,0,$Line)
     return $ui.SyntaxLines.Structure($Provider,$source,$incoming,$LexicalKey)
 }
 
-function Update-DelimiterPair([CodepadTab]$Tab,[CodepadViewport]$Viewport,[CodepadLexerProvider]$Provider,[string]$LexicalKey,[int]$ScanLimit=128){
+function Update-DelimiterPair([PowerPadTab]$Tab,[PowerPadViewport]$Viewport,[PowerPadLexerProvider]$Provider,[string]$LexicalKey,[int]$ScanLimit=128){
     $cacheKey="$($Tab.Document.Revision)|$($Viewport.Focus)|$LexicalKey"
     if($Viewport.DelimiterKey -ceq $cacheKey){return}
     $Viewport.DelimiterKey=$cacheKey
@@ -10422,7 +10424,7 @@ function Update-DelimiterPair([CodepadTab]$Tab,[CodepadViewport]$Viewport,[Codep
     if($position -lt 0 -or '()[]{}'.IndexOf($document.At($position)) -lt 0){return}
     $line=$document.LineOf($position)
     $start=$document.LineStart($line)
-    [CodepadStructuralLine]$structure=Get-StructuralLine $Tab $Provider $LexicalKey $line
+    [PowerPadStructuralLine]$structure=Get-StructuralLine $Tab $Provider $LexicalKey $line
     $tokens=$structure.Tokens
     $slot=0
     while($slot -lt $tokens.Length -and $tokens[$slot].Offset -lt $position-$start){$slot++}
@@ -10453,10 +10455,10 @@ function Update-DelimiterPair([CodepadTab]$Tab,[CodepadViewport]$Viewport,[Codep
     }
 }
 
-function GoTo-EditorDelimiter([CodepadTab]$Tab){
+function GoTo-EditorDelimiter([PowerPadTab]$Tab){
     if($Tab.Document.Markdown -and $Tab.View.Formatted){return}
-    $provider=[CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
-    if($null -eq $provider -or $provider.Identity() -in @([CodepadLexerKind]::Html,[CodepadLexerKind]::Xml,[CodepadLexerKind]::Svg)){return}
+    $provider=[PowerPadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
+    if($null -eq $provider -or $provider.Identity() -in @([PowerPadLexerKind]::Html,[PowerPadLexerKind]::Xml,[PowerPadLexerKind]::Svg)){return}
     $key="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
     Update-DelimiterPair $Tab $Tab.View $provider $key
     if($null -ne $Tab.View.DelimiterPair){
@@ -10479,10 +10481,10 @@ function Toggle-EditorFold([int[]]$Target){
             return
         }
     }
-    $provider=[CodepadLexerProvider]::ForViewport($tab.Document.Path,$view.LanguageId)
+    $provider=[PowerPadLexerProvider]::ForViewport($tab.Document.Path,$view.LanguageId)
     if($null -eq $provider){return}
     $document=$tab.Document
-    $probe=[CodepadViewport]::new()
+    $probe=[PowerPadViewport]::new()
     $probe.Focus=$document.LineStart($line)+$Target[2]
     $key="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
     Update-DelimiterPair $tab $probe $provider $key 2048
@@ -10492,7 +10494,7 @@ function Toggle-EditorFold([int[]]$Target){
     $index=0
     while($index -lt $view.Folds.Count -and $view.Folds[$index].Start -lt $line){$index++}
     while($index -lt $view.Folds.Count -and $view.Folds[$index].Start -le $end){$view.Folds.RemoveAt($index)}
-    $fold=[CodepadFold]::new()
+    $fold=[PowerPadFold]::new()
     $fold.Start=$line
     $fold.End=$end
     $view.Folds.Insert($index,$fold)
@@ -10504,7 +10506,7 @@ function Toggle-EditorFold([int[]]$Target){
     $view.ScrollLimitKey=''
 }
 
-function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='',[CodepadLexerProvider]$Provider,[string]$LexicalKey='',[string[]]$AnsiColors,[CodepadViewport]$Viewport,[double]$Width=0){
+function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='',[PowerPadLexerProvider]$Provider,[string]$LexicalKey='',[string[]]$AnsiColors,[PowerPadViewport]$Viewport,[double]$Width=0){
     if($null -eq $ui.LineLayouts){$ui.LineLayouts=[Collections.Generic.Dictionary[string,IntPtr]]::new();$ui.LineLayoutsUsed=[Collections.Generic.HashSet[string]]::new()}
     if($null -eq $Viewport){$Viewport=$model.Active().View}
     if($Width -le 0){$Width=if($Viewport.Rect){$Viewport.Rect[2]}else{$ui.Width}}
@@ -10516,13 +10518,13 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
     $key="$viewportKey|$fontSize|$($settings.fontFamily)|$($settings.fontStyle)|$($Viewport.Wrap)|$($Viewport.RightToLeft)|$available|$LexicalKey|$SyntaxState|$PaletteKey|$($settings.tabWidth)|$($Viewport.Minimap)|$Text"
     if(-not $ui.LineLayouts.ContainsKey($key)){
         $layout=$graphics.Layout($Text,$settings.fontFamily,$fontSize,$available,[bool]$Viewport.Wrap,$weight,$italic,($fontSize*1.45))
-        if($Viewport.GutterWidth -gt 0 -or $null -ne [CodepadLexerProvider]::ForViewport($model.Active().Document.Path,$Viewport.LanguageId)){
+        if($Viewport.GutterWidth -gt 0 -or $null -ne [PowerPadLexerProvider]::ForViewport($model.Active().Document.Path,$Viewport.LanguageId)){
             $graphics.SetLayoutTabWidth($layout,[single]($fontSize*0.55*$settings.tabWidth))
         }
         if($Viewport.RightToLeft){$graphics.ReadRightToLeft($layout)}
         if($SyntaxState -ge 0){
             $spans=$ui.SyntaxLines.Get($Provider,$Text,$SyntaxState,$LexicalKey)
-            foreach($span in $spans){if($span.Kind -eq [CodepadTokenKind]::Delimiter){continue};$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$AnsiColors[[CodepadSyntaxColors]::Index($span.Kind)])}
+            foreach($span in $spans){if($span.Kind -eq [PowerPadTokenKind]::Delimiter){continue};$graphics.SetLayoutColor($layout,[uint]$span.Start,[uint]$span.Length,$AnsiColors[[PowerPadSyntaxColors]::Index($span.Kind)])}
 
         }
         $ui.LineLayouts[$key]=$layout
@@ -10531,7 +10533,7 @@ function Get-LineLayout([string]$Text,[int]$SyntaxState=-1,[string]$PaletteKey='
     return $ui.LineLayouts[$key]
 }
 
-function Get-InlineLayout([string]$Source,[CodepadInlineLine]$Inline,[bool]$Table=$false,[CodepadViewport]$Viewport,[double]$Width=0){
+function Get-InlineLayout([string]$Source,[PowerPadInlineLine]$Inline,[bool]$Table=$false,[PowerPadViewport]$Viewport,[double]$Width=0){
     if($null -eq $Viewport){$Viewport=$model.Active().View}
     if($Width -le 0){$Width=if($Viewport.Rect){$Viewport.Rect[2]}else{$ui.Width}}
     if($Viewport.Minimap -and $Width -ge 300){$Width-=$settings.MinimapWidthInDips()+8.0}
@@ -10562,30 +10564,30 @@ function Get-InlineLayout([string]$Source,[CodepadInlineLine]$Inline,[bool]$Tabl
     return $ui.LineLayouts[$key]
 }
 
-function Get-TableView([int]$Line,[CodepadTableRow]$Row){
+function Get-TableView([int]$Line,[PowerPadTableRow]$Row){
     $first=$Line
     while($first -gt 0 -and $Line-$first -lt 128){
-        $previous=[CodepadTableRow]::Parse((Get-LineText ($first-1)))
+        $previous=[PowerPadTableRow]::Parse((Get-LineText ($first-1)))
         if(!$previous){break}
         $first--
     }
-    if($first -gt 0 -and [CodepadTableRow]::Parse((Get-LineText ($first-1)))){return $null}
+    if($first -gt 0 -and [PowerPadTableRow]::Parse((Get-LineText ($first-1)))){return $null}
     $rows=[Collections.Generic.List[string]]::new()
     for($number=$first;$number -lt $model.Active().Document.LineCount();$number++){
         $text=Get-LineText $number
-        if(![CodepadTableRow]::Parse($text)){break}
+        if(![PowerPadTableRow]::Parse($text)){break}
         if($number-$first -ge 128){return $null}
         $rows.Add($text)
     }
     if($Line -ge $first+$rows.Count){return $null}
-    return [CodepadTableView]::Resolve($rows.ToArray(),$first)
+    return [PowerPadTableView]::Resolve($rows.ToArray(),$first)
 }
 
-function Move-TableCell([CodepadTab]$Tab,[bool]$Backward){
+function Move-TableCell([PowerPadTab]$Tab,[bool]$Backward){
     if(!$Tab.View.Formatted){return $false}
     Update-EditorRevision $Tab
     $line=$Tab.Document.LineOf($Tab.View.Focus)
-    $row=[CodepadTableRow]::Parse((Get-LineText $line))
+    $row=[PowerPadTableRow]::Parse((Get-LineText $line))
     if(!$row){return $false}
     $view=Get-TableView $line $row
     if(!$view){return $false}
@@ -10608,7 +10610,7 @@ function Move-TableCell([CodepadTab]$Tab,[bool]$Backward){
             $column=0
         }else{return $true}
     }
-    $next=[CodepadTableRow]::Parse((Get-LineText $line))
+    $next=[PowerPadTableRow]::Parse((Get-LineText $line))
     $start=$next.Pipes[$column]+1
     $end=$next.Pipes[$column+1]
     while($start -lt $end -and $next.Source[$start] -eq ' '){$start++}
@@ -10619,11 +10621,11 @@ function Move-TableCell([CodepadTab]$Tab,[bool]$Backward){
     return $true
 }
 
-function Edit-TableStructure([CodepadTab]$Tab,[string]$Operation){
+function Edit-TableStructure([PowerPadTab]$Tab,[string]$Operation){
     if(!$Tab.View.Formatted){return}
     Update-EditorRevision $Tab
     $line=$Tab.Document.LineOf($Tab.View.Focus)
-    $row=[CodepadTableRow]::Parse((Get-LineText $line))
+    $row=[PowerPadTableRow]::Parse((Get-LineText $line))
     if(!$row){return}
     $view=Get-TableView $line $row
     if(!$view){return}
@@ -10637,7 +10639,7 @@ function Edit-TableStructure([CodepadTab]$Tab,[string]$Operation){
         $rowText=Get-LineText $i
         if($Operation -eq 'remove-row' -and $i -eq $line){continue}
         if($Operation -eq 'add-column' -or $Operation -eq 'remove-column'){
-            $current=[CodepadTableRow]::Parse($rowText)
+            $current=[PowerPadTableRow]::Parse($rowText)
             $right=$current.Pipes[$column+1]
             if($Operation -eq 'add-column'){
                 $cell=if($i -eq $view.FirstLine+1){' --- |'}else{'  |'}
@@ -10662,36 +10664,36 @@ function Edit-TableStructure([CodepadTab]$Tab,[string]$Operation){
     if($targetLine -eq 1){$targetLine=0}
     $destination=$start
     for($i=0;$i -lt $targetLine;$i++){$destination+=$entries[$i].Length+1}
-    $targetRow=[CodepadTableRow]::Parse($entries[$targetLine])
+    $targetRow=[PowerPadTableRow]::Parse($entries[$targetLine])
     if($Operation -eq 'add-column'){$column++}
     $column=[Math]::Min($column,$targetRow.Pipes.Length-2)
     $destination+=$targetRow.Pipes[$column]+1
     $model.Select($destination,$destination)
 }
 
-function Get-EditorGeometryLayout([string]$Text,[bool]$Formatted,[CodepadViewport]$Viewport,[double]$Width=0,[CodepadGateLine]$Projection,[CodepadTableView]$Table){
+function Get-EditorGeometryLayout([string]$Text,[bool]$Formatted,[PowerPadViewport]$Viewport,[double]$Width=0,[PowerPadGateLine]$Projection,[PowerPadTableView]$Table){
     if(!$Formatted){return Get-LineLayout $Text -Viewport $Viewport -Width $Width}
     $row=$null
     $divider=$false
     if($null -ne $Projection){
-        $row=[CodepadTableRow]::Parse($Text)
+        $row=[PowerPadTableRow]::Parse($Text)
         if($null -ne $row -and ($null -eq $Table -or $Projection.Line -lt $Table.FirstLine -or $Projection.Line -gt $Table.LastLine)){$Table=Get-TableView $Projection.Line $row}
         if($null -ne $row -and $null -ne $Table -and $Projection.Line -ge $Table.FirstLine -and $Projection.Line -le $Table.LastLine){
             $divider=$Projection.Line -eq $Table.FirstLine+1
         }else{$row=$null}
     }
-    $inline=if($null -ne $row){$row.Project($Table.Widths,$Table.Alignment,$divider)}else{[CodepadInlineLine]::Map($Text)}
+    $inline=if($null -ne $row){$row.Project($Table.Widths,$Table.Alignment,$divider)}else{[PowerPadInlineLine]::Map($Text)}
     if($null -ne $Projection){$Projection.Inline=$inline;$Projection.TableRow=$row;$Projection.TableDivider=$divider}
     return Get-InlineLayout $Text $inline ($null -ne $row) -Viewport $Viewport -Width $Width
 }
 
 
-function Uses-Spelling([CodepadTab]$Tab){
-    return $settings.spellCheck -and $null -eq [CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId) -and [IO.Path]::GetExtension($Tab.Document.Path) -in @('','.txt','.md','.markdown')
+function Uses-Spelling([PowerPadTab]$Tab){
+    return $settings.spellCheck -and $null -eq [PowerPadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId) -and [IO.Path]::GetExtension($Tab.Document.Path) -in @('','.txt','.md','.markdown')
 }
 
 function Check-VisibleSpelling {
-    if($ui.SpellingUnavailable -or $ui.PinchDistance -gt 0 -or $ui.TouchIntent -eq [CodepadTouchIntent]::Pan -or $null -ne $ui.CoastView -or $ui.Settings -or $ui.Minimized -or $ui.EntranceStatus -eq 'Animating' -or $null -eq $ui.GateLines){return}
+    if($ui.SpellingUnavailable -or $ui.PinchDistance -gt 0 -or $ui.TouchIntent -eq [PowerPadTouchIntent]::Pan -or $null -ne $ui.CoastView -or $ui.Settings -or $ui.Minimized -or $ui.EntranceStatus -eq 'Animating' -or $null -eq $ui.GateLines){return}
     $tab=$model.Active()
     if(!(Uses-Spelling $tab) -or $ui.EditorRevisionKey -ne "$($tab.Id)|$($tab.Document.Revision)|$($tab.Document.Length)"){return}
     if(![object]::ReferenceEquals($ui.SpellingGate,$ui.GateLines)){
@@ -10702,10 +10704,10 @@ function Check-VisibleSpelling {
         if($line.Length -eq 0 -or $line.Length -gt 4096){continue}
         $text=$tab.Slice($line.Start,$line.Length)
         if($ui.Spelling.ContainsKey($text) -or [string]::IsNullOrWhiteSpace($text)){continue}
-        if(!$graphics.OpenSpelling([CodepadIdentity]::UserLocale())){$ui.SpellingUnavailable=$true;return}
+        if(!$graphics.OpenSpelling([PowerPadIdentity]::UserLocale())){$ui.SpellingUnavailable=$true;return}
         if($ui.Spelling.Count -ge 256){$ui.Spelling.Clear()}
         try{$ui.Spelling[$text]=$graphics.CheckSpelling($text)}
-        catch{$ui.Spelling[$text]=[CodepadSpellingSpan[]]::new(0)}
+        catch{$ui.Spelling[$text]=[PowerPadSpellingSpan[]]::new(0)}
         if($ui.Spelling[$text].Length -gt 0){Invalidate}
         return
     }
@@ -10741,7 +10743,7 @@ function Paint-Editor {
     }
 }
 
-function Set-EditorViewport([CodepadTab]$Tab,[bool]$Right){
+function Set-EditorViewport([PowerPadTab]$Tab,[bool]$Right){
     $Tab.FocusViewport($Right)
     $ui.EditorRect=$Tab.View.Rect
     $ui.EditorOrigin=$Tab.View.Origin
@@ -10749,12 +10751,12 @@ function Set-EditorViewport([CodepadTab]$Tab,[bool]$Right){
     $ui.ScrollTrack=$Tab.View.ScrollTrack
 }
 
-function Test-CodeViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport){
+function Test-CodeViewport([PowerPadTab]$Tab,[PowerPadViewport]$Viewport){
     $formatted=$Tab.Document.Markdown -and $Viewport.Formatted
-    return !$formatted -and ($null -ne [CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Viewport.LanguageId) -or $Tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal))
+    return !$formatted -and ($null -ne [PowerPadLexerProvider]::ForViewport($Tab.Document.Path,$Viewport.LanguageId) -or $Tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal))
 }
 
-function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Width,[double]$H,[bool]$Right){
+function Paint-EditorViewport([PowerPadTab]$Tab,[PowerPadViewport]$Viewport,[double]$X,[double]$Width,[double]$H,[bool]$Right){
     $active=[object]::ReferenceEquals($Tab.View,$Viewport)
     $Viewport.Rect=@($X,80.0,$Width,$H)
     $nodeId=if($Right){'editor-area-right'}else{'editor-area'}
@@ -10779,8 +10781,8 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         $digits=$Tab.Document.LineCount().ToString().Length
         $Viewport.GutterWidth=[Math]::Ceiling((Measure-LabelWidth ('0'*$digits) 12)+13)
     }
-    $provider=[CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Viewport.LanguageId)
-    $structural=$null -ne $provider -and !$formatted -and $provider.Identity() -notin @([CodepadLexerKind]::Html,[CodepadLexerKind]::Xml,[CodepadLexerKind]::Svg)
+    $provider=[PowerPadLexerProvider]::ForViewport($Tab.Document.Path,$Viewport.LanguageId)
+    $structural=$null -ne $provider -and !$formatted -and $provider.Identity() -notin @([PowerPadLexerKind]::Html,[PowerPadLexerKind]::Xml,[PowerPadLexerKind]::Svg)
     $folding=$structural -and $settings.folding
     if($folding){$Viewport.GutterWidth+=18}
     if($Viewport.FoldRevision -ne $Tab.Document.Revision -or $Viewport.FoldLanguage -cne $Viewport.LanguageId -or !$folding){
@@ -10822,7 +10824,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         $caretPosition=$Viewport.Focus-$Tab.Document.LineStart($caretLine)
         $caretLayout=Get-LineLayout $caretText -Viewport $Viewport -Width $Width
         if($formatted){
-            $caretInline=[CodepadInlineLine]::Map($caretText)
+            $caretInline=[PowerPadInlineLine]::Map($caretText)
             $caretLayout=Get-InlineLayout $caretText $caretInline -Viewport $Viewport -Width $Width
             $caretPosition=$caretInline.VisibleAtSource[$caretPosition]
         }
@@ -10899,7 +10901,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $syntaxPalette=''
     $lexicalKey=''
     if($provider -and !$formatted){
-        if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[CodepadLexicalCache]::new()}
+        if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[PowerPadLexicalCache]::new()}
         $ansi=$settings.EditorSyntax(($ui.Theme -eq 'light'),$Tab.Scheme,$scheme)
         $syntaxPalette=[string]::Join('|',$ansi,0,$ansi.Length)
         $lexicalKey="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
@@ -10908,10 +10910,10 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         Update-DelimiterPair $Tab $Viewport $provider $lexicalKey
     }else{$Viewport.DelimiterPair=$null;$Viewport.DelimiterKey=''}
     $spell=Uses-Spelling $tab
-    $gate=[Collections.Generic.List[CodepadGateLine]]::new()
+    $gate=[Collections.Generic.List[PowerPadGateLine]]::new()
     $tableView=$null
     $findState=$Viewport.Find
-    [CodepadMatch[]]$visibleMatches=$null
+    [PowerPadMatch[]]$visibleMatches=$null
     $matchSlot=0
     if($findState.Open -and !$findState.Stale -and $findState.Revision -eq $Tab.Document.Revision -and $findState.Matches.Length){
         $visibleMatches=$findState.Matches
@@ -10927,7 +10929,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         $line=$Viewport.SourceLine($row)
         $start=$Tab.Document.LineStart($line);$end=$Tab.Document.LineEnd($line,$lineCount)
         $lineText=$tab.Slice($start,$end-$start)
-        $gateLine=[CodepadGateLine]::new();$gateLine.Line=$line;$gateLine.Start=$start;$gateLine.Length=$end-$start;$gateLine.Top=$y
+        $gateLine=[PowerPadGateLine]::new();$gateLine.Line=$line;$gateLine.Start=$start;$gateLine.Length=$end-$start;$gateLine.Top=$y
         $layout=Get-EditorGeometryLayout $lineText $formatted $Viewport $Width $gateLine $tableView
         $gateLine.Layout=$layout;$gateLine.Height=$graphics.Metrics($layout).Height
         $inline=$gateLine.Inline
@@ -10953,7 +10955,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
             foreach($fold in $Viewport.Folds){if($fold.Start -eq $line){$collapsed=$true;break}}
             $opening=-1
             if(!$collapsed){
-                [CodepadStructuralLine]$structure=Get-StructuralLine $Tab $provider $lexicalKey $line
+                [PowerPadStructuralLine]$structure=Get-StructuralLine $Tab $provider $lexicalKey $line
                 $structuralLine=$structure.Tokens
                 $braceDepth=0
                 for($i=$structuralLine.Length-1;$i -ge 0;$i--){
@@ -10988,7 +10990,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         }
         # This line's share of the selection, plus a sliver for its line break when the selection runs past it.
         $from=[Math]::Max($selStart,$start);$to=[Math]::Min($selEnd,$end)
-        [CodepadRect[]]$rects=[CodepadRect[]]::new(0)
+        [PowerPadRect[]]$rects=[PowerPadRect[]]::new(0)
         if($to -gt $from){
             $visibleFrom=$from-$start;$visibleTo=$to-$start
             if($inline){$visibleFrom=$inline.VisibleAtSource[$visibleFrom];$visibleTo=$inline.VisibleAtSource[$visibleTo]}
@@ -11071,7 +11073,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         Paint-ViewportMap $Tab $Viewport ($X+$Width-$mapWidth) $H $lineCount $ansi $Right $provider $lexicalKey $preview
     }
     if($active){
-        $metrics=[CodepadTextMetrics]::new()
+        $metrics=[PowerPadTextMetrics]::new()
         $metrics.Lines=$lineCount
         $metrics.Height=[single]($y-94)
         $ui.EditorMetrics=$metrics
@@ -11099,15 +11101,15 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
         Node $scrollId ($X+$Width-24) 80 24 $h ([FluentAction]::Scrollbar) $Right 'default'
     }
 }
-function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Height,[int]$Count,[string[]]$Ansi,[bool]$Right,[CodepadLexerProvider]$Provider,[string]$LexicalKey,[bool]$Preview=$false){
+function Paint-ViewportMap([PowerPadTab]$Tab,[PowerPadViewport]$Viewport,[double]$X,[double]$Height,[int]$Count,[string[]]$Ansi,[bool]$Right,[PowerPadLexerProvider]$Provider,[string]$LexicalKey,[bool]$Preview=$false){
     $top=84.0
     $height=[Math]::Max(1,$Height-8)
     [double]$width=$settings.MinimapWidthInDips()
     $nodeId=if($Right){'editor-minimap-right'}else{'editor-minimap'}
     $graphics.Fill($X,$top,$width,$height,(Alpha-Color (Color 'bg-window') 0.70),0)
     $graphics.Clip($X,$top,$width,$height)
-    $rows=[CodepadMinimap]::SamplesForHeight($height,$count)
-    $pixelsPerLine=[CodepadMinimap]::Pitch($height,$count)
+    $rows=[PowerPadMinimap]::SamplesForHeight($height,$count)
+    $pixelsPerLine=[PowerPadMinimap]::Pitch($height,$count)
     $trackHeight=$pixelsPerLine*$count
     $markHeight=[Math]::Clamp($trackHeight/[double]$rows*0.82,1.0,3.0)
     $ink=Color 'text-secondary'
@@ -11119,10 +11121,10 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
         for($i=8;$i -le 14 -and $i -lt $Ansi.Length;$i++){$haloAnsi[$i]=Alpha-Color $Ansi[$i] 0.23}
         $ink=Alpha-Color $ink 0.38
     }
-    [CodepadMinimap]$map=$Tab.Document.Map
+    [PowerPadMinimap]$map=$Tab.Document.Map
     if($null -ne $Provider -and $LexicalKey){
         if($null -eq $map -or $map.Key -cne $LexicalKey -or $map.SampleCount -ne $rows){
-            $map=[CodepadMinimap]::new()
+            $map=[PowerPadMinimap]::new()
             $map.Key=$LexicalKey
             $map.Provider=$Provider
             $map.Revision=$Tab.Document.Revision
@@ -11132,7 +11134,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
         }
     }else{$map=$null;$Tab.Document.Map=$null}
     for($sample=0;$sample -lt $rows;$sample++){
-        $line=[CodepadMinimap]::SampleLine($sample,$count,$rows)
+        $line=[PowerPadMinimap]::SampleLine($sample,$count,$rows)
         $end=$Tab.Document.LineEnd($line,$Count)
         $length=[Math]::Min($width-6,($end-$Tab.Document.LineStart($line))*0.6)
         if($length -le 0){continue}
@@ -11141,12 +11143,12 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
         $graphics.Fill(($X+2),$rowY,$length,$markHeight,$ink,0.4)
         if($null -ne $map -and $sample -lt $map.Samples.Count){
             foreach($span in $map.Samples[$sample]){
-                if($span.Kind -eq [CodepadTokenKind]::Delimiter){continue}
+                if($span.Kind -eq [PowerPadTokenKind]::Delimiter){continue}
                 $spanX=$span.Start*0.6
                 if($spanX -ge $width-4){break}
                 $markWidth=[Math]::Max(1.0,$span.Length*0.6)
-                if($soft){$graphics.Fill(($X+2+$spanX),($rowY-0.6),$markWidth,($markHeight+1.2),$haloAnsi[[CodepadSyntaxColors]::Index($span.Kind)],0.7)}
-                $graphics.Fill(($X+2+$spanX),$rowY,$markWidth,$markHeight,$Ansi[[CodepadSyntaxColors]::Index($span.Kind)],0.4)
+                if($soft){$graphics.Fill(($X+2+$spanX),($rowY-0.6),$markWidth,($markHeight+1.2),$haloAnsi[[PowerPadSyntaxColors]::Index($span.Kind)],0.7)}
+                $graphics.Fill(($X+2+$spanX),$rowY,$markWidth,$markHeight,$Ansi[[PowerPadSyntaxColors]::Index($span.Kind)],0.4)
             }
         }
     }
@@ -11181,7 +11183,7 @@ function Paint-ViewportMap([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$
 }
 
 function Step-DocumentMinimap {
-    if($ui.Settings -or $ui.PinchDistance -gt 0 -or $ui.TouchIntent -eq [CodepadTouchIntent]::Pan -or $null -ne $ui.CoastView -or $null -ne $ui.MapDragView){return}
+    if($ui.Settings -or $ui.PinchDistance -gt 0 -or $ui.TouchIntent -eq [PowerPadTouchIntent]::Pan -or $null -ne $ui.CoastView -or $null -ne $ui.MapDragView){return}
     $tab=$model.Active()
     $activeMap=$tab.View.Minimap -and $null -ne $tab.View.Rect -and $tab.View.Rect[2] -ge 300
     $otherMap=$null -ne $tab.OtherView -and $tab.OtherView.Minimap -and $null -ne $tab.OtherView.Rect -and $tab.OtherView.Rect[2] -ge 300
@@ -11197,7 +11199,7 @@ function Step-DocumentMinimap {
     $changed=$false
     $limit=[Math]::Min($rows,$first+6)
     for($sample=$first;$sample -lt $limit;$sample++){
-        $line=[CodepadMinimap]::SampleLine($sample,$lineCount,$rows)
+        $line=[PowerPadMinimap]::SampleLine($sample,$lineCount,$rows)
         if($line -gt $through){
             if($sample -eq $first){$null=$doc.LexicalCache.Entry($doc,$map.Provider,0,$through)}
             break
@@ -11235,7 +11237,7 @@ function Set-MinimapDrag([double]$Y){
     Invalidate
 }
 
-function Start-MinimapDrag([CodepadTab]$Tab,[CodepadHitNode]$Hit,[double]$Y){
+function Start-MinimapDrag([PowerPadTab]$Tab,[PowerPadHitNode]$Hit,[double]$Y){
     $view=$Tab.View
     if($null -ne $Tab.OtherView -and ([bool]$Hit.Data) -ne $Tab.RightFocused){$view=$Tab.OtherView}
     $thumb=$view.MapThumb
@@ -11249,14 +11251,14 @@ function Start-MinimapDrag([CodepadTab]$Tab,[CodepadHitNode]$Hit,[double]$Y){
     Set-MinimapDrag $Y
 }
 
-function Editor-DocumentType([CodepadTab]$Tab){
+function Editor-DocumentType([PowerPadTab]$Tab){
     if($Tab.Document.Markdown){return 'Markdown'}
-    $provider=[CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
+    $provider=[PowerPadLexerProvider]::ForViewport($Tab.Document.Path,$Tab.View.LanguageId)
     if($null -ne $provider){return $provider.DisplayName()}
     return 'Plain text'
 }
 
-function Paint-WorkspaceRibbon([CodepadTab]$Tab,[double]$Left){
+function Paint-WorkspaceRibbon([PowerPadTab]$Tab,[double]$Left){
     $x=$ui.Width-202
     if($x -lt $Left){
         if($ui.Width-80 -ge $Left){
@@ -11265,10 +11267,10 @@ function Paint-WorkspaceRibbon([CodepadTab]$Tab,[double]$Left){
         }
         return
     }
-    [CodepadMenuRow[]]$rows=[CodepadMenuRow]::Workspace($Tab.View.Wrap,$Tab.View.Minimap,($null -ne $ui.Modal -and $ui.Modal.PowerShell),($null -ne $Tab.OtherView))
+    [PowerPadMenuRow[]]$rows=[PowerPadMenuRow]::Workspace($Tab.View.Wrap,$Tab.View.Minimap,($null -ne $ui.Modal -and $ui.Modal.PowerShell),($null -ne $Tab.OtherView))
     $graphics.Fill(($x-5),49,1,22,(Color 'border-subtle'),0)
     for($i=0;$i -lt $rows.Length;$i++){
-        [CodepadMenuRow]$row=$rows[$i]
+        [PowerPadMenuRow]$row=$rows[$i]
         $id='workspace-'+$i
         $width=if($i -eq 2){45}else{38}
         if($row.Checked){$graphics.Fill($x,42,$width,36,(Alpha-Color (Color 'accent-color') 0.19),4)}
@@ -11310,7 +11312,7 @@ function Paint-Chrome {
     $paintChrome=!$settings.gradientEnabled -or ($customChrome -and $opaqueChrome)
     if($paintChrome){$graphics.Fill(0,0,$w,42,(Surface-Hex $titleColor),0)}
     Node 'titlebar-drag' 0 0 $w 42 ([FluentAction]::Drag) $null 'default';Paint-AppIcon 'app-icon' 24 13 14
-    $x=54.0;$right=[CodepadWindow]::CaptionButtonLeft($w,3)
+    $x=54.0;$right=[PowerPadWindow]::CaptionButtonLeft($w,3)
     $tabSpace=$right-$x-42
     $capacity=[Math]::Max(1,[int][Math]::Floor($tabSpace/112))
     $overflow=$state.Tabs.Count -gt $capacity
@@ -11365,12 +11367,12 @@ function Paint-Chrome {
     }
     $x=[Math]::Min($x+4,$right-36)
     Button 'btn-add-tab' $x 6 32 32 ([FluentAction]::NewTab) '' 'plus' $null $false $false 14
-    Button 'btn-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 12
-    Button 'btn-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 12
-    Button 'btn-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 12
+    Button 'btn-win-min' ([PowerPadWindow]::CaptionButtonLeft($w,3)) 0 ([PowerPadWindow]::CaptionButtonWidth()) ([PowerPadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 12
+    Button 'btn-win-max' ([PowerPadWindow]::CaptionButtonLeft($w,2)) 0 ([PowerPadWindow]::CaptionButtonWidth()) ([PowerPadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([PowerPadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 12
+    Button 'btn-win-close' ([PowerPadWindow]::CaptionButtonLeft($w,1)) 0 ([PowerPadWindow]::CaptionButtonWidth()) ([PowerPadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 12
     if($paintChrome){$graphics.Fill(0,42,$w,38,(Surface-Hex $ribbonColor),0)}
     $mx=8.0
-    foreach($entry in [CodepadMenuEntry[]]@(@{Name='file';Text='File';Width=44},@{Name='edit';Text='Edit';Width=44},@{Name='view';Text='View';Width=48})){
+    foreach($entry in [PowerPadMenuEntry[]]@(@{Name='file';Text='File';Width=44},@{Name='edit';Text='Edit';Width=44},@{Name='view';Text='View';Width=48})){
         if($ui.Menu -eq $entry.Name){$graphics.Fill($mx,44,($entry.Width),28,(Color 'bg-control-hover'),4)}
         Button ('menu-btn-'+$entry.Name) $mx 44 $entry.Width 28 ([FluentAction]::ToggleMenu) $entry.Text '' $entry.Name
         $mx+=$entry.Width+2
@@ -11419,7 +11421,7 @@ function Paint-Chrome {
         $y=$ui.Height-37;if(-not $settings.gradientEnabled){$graphics.Fill(0,$y,$w,37,(Surface-Color 'bg-statusbar'),0)}
         $status=$model.Status();$cursor="Ln $($status.Line), Col $($status.Column)";$count=if($status.Selected){"$($status.Selected) selected"}else{"$($status.Characters) characters"}
 
-        [CodepadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=(Editor-DocumentType $tab);Width=100;Action=[FluentAction]::ChooseLanguage},@{Id='sb-zoom-level';Text=([string]$model.Active().View.Zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.Document.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Document.Encoding;Width=74;Action=[FluentAction]::None})
+        [PowerPadStatusItem[]]$items=@(@{Id='sb-doc-type';Text=(Editor-DocumentType $tab);Width=100;Action=[FluentAction]::ChooseLanguage},@{Id='sb-zoom-level';Text=([string]$model.Active().View.Zoom+'%');Width=70;Action=[FluentAction]::ZoomReset},@{Id='sb-line-ending';Text=$tab.Document.LineEnding;Width=114;Action=[FluentAction]::LineEnding},@{Id='sb-encoding';Text=$tab.Document.Encoding;Width=74;Action=[FluentAction]::None})
         # Each item is at least its base width and wide enough for its text at Windows' text size; the row ends 16 px
         # from the right edge.
         foreach($item in $items){$item.Width=[Math]::Max($item.Width,(Measure-LabelWidth $item.Text 12)+20)}
@@ -11448,7 +11450,7 @@ function Paint-Find {
     InputBox 'find-query-input' $model.Active().View.Find.Query ($x+10) ($y+9) $queryWidth 'Find' 28
     Label $count ($x+16+$queryWidth) ($y+16) $counterWidth (Color 'text-secondary') 12
     $bx=$x+244
-    foreach($button in [CodepadFindButton[]]@(@{Id='prev';Icon='arrowUp';Action=[FluentAction]::FindPrevious},@{Id='next';Icon='arrowDown';Action=[FluentAction]::FindNext},@{Id='case';Icon='caseSensitive';Action=[FluentAction]::FindCase},@{Id='wrap';Icon='wrapAround';Action=[FluentAction]::FindWrap},@{Id='replace';Icon='chevronDown';Action=[FluentAction]::ToggleReplace},@{Id='close';Icon='close';Action=[FluentAction]::CloseFind})){
+    foreach($button in [PowerPadFindButton[]]@(@{Id='prev';Icon='arrowUp';Action=[FluentAction]::FindPrevious},@{Id='next';Icon='arrowDown';Action=[FluentAction]::FindNext},@{Id='case';Icon='caseSensitive';Action=[FluentAction]::FindCase},@{Id='wrap';Icon='wrapAround';Action=[FluentAction]::FindWrap},@{Id='replace';Icon='chevronDown';Action=[FluentAction]::ToggleReplace},@{Id='close';Icon='close';Action=[FluentAction]::CloseFind})){
         if(($button.Action -eq [FluentAction]::FindCase -and $model.Active().View.Find.MatchCase) -or ($button.Action -eq [FluentAction]::FindWrap -and $model.Active().View.Find.Wrap)){$graphics.Fill($bx,($y+9),28,28,(Color 'bg-control-active'),4)}
         Button ('find-btn-'+$button.Id) $bx ($y+9) 28 28 $button.Action '' $button.Icon $null $false $false 14;$bx+=34
     }
@@ -11458,7 +11460,7 @@ function Menu-SelectionColor {
     if($ui.Theme -eq 'light'){return '#cce2fc'}
     return '#284b76'
 }
-function Paint-MenuRows([CodepadMenuRow[]]$Rows,[double]$X,[double]$Y,[double]$W,[string]$Prefix,[double]$RowHeight=28,[double]$TopInset=0){
+function Paint-MenuRows([PowerPadMenuRow[]]$Rows,[double]$X,[double]$Y,[double]$W,[string]$Prefix,[double]$RowHeight=28,[double]$TopInset=0){
     $h=8.0+$TopInset;foreach($row in $Rows){$h+=$(if($row.Separator){7}else{$RowHeight})}
     # Opaque: a flyout covers what is under it (acrylic needs the composition renderer, not a translucent fill).
     $graphics.Fill($X,$Y,$W,$h,(Color 'bg-flyout'),8);$graphics.Stroke($X,$Y,$W,$h,(Color 'border-control'),8,1)
@@ -11517,7 +11519,7 @@ function Paint-EditorMenu {
     $mainY=[Math]::Clamp($ui.ContextY,4,($ui.Height-$mainHeight-4))
     $rowHeight=28.0
     $selected=$tab.View.Anchor -ne $tab.View.Focus
-    [CodepadMenuRow[]]$mainRows=@(
+    [PowerPadMenuRow[]]$mainRows=@(
         @{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z';Disabled=$tab.Document.JournalPosition -eq 0},
         @{Text='Redo';Action=[FluentAction]::Redo;Shortcut='Ctrl+Y';Disabled=$tab.Document.JournalPosition -eq $tab.Document.Journal.Count},
         @{Text='Insert Markdown table';Action=[FluentAction]::InsertTable;Disabled=!$tab.Document.Markdown},
@@ -11526,7 +11528,7 @@ function Paint-EditorMenu {
     )
     Paint-MenuRows $mainRows $mainX $mainY $mainWidth 'flyout-context-main' $rowHeight $railHeight
     $graphics.Fill(($mainX+5),($mainY+5),($mainWidth-10),46,(Color 'bg-control'),5)
-    [CodepadMenuRow[]]$tools=@(
+    [PowerPadMenuRow[]]$tools=@(
         @{Text='Cut';Glyph=[string][char]0xE8C6;Action=[FluentAction]::Cut;Disabled=!$selected},
         @{Text='Copy';Glyph=[string][char]0xE8C8;Action=[FluentAction]::Copy;Disabled=!$selected},
         @{Text='Paste';Glyph=[string][char]0xE77F;Action=[FluentAction]::Paste;Disabled=[Win32Clipboard]::IsClipboardFormatAvailable(13) -eq 0},
@@ -11551,9 +11553,9 @@ function Paint-EditorMenu {
     }
 
     if($ui.ContextPage -eq 'edit'){return}
-    [CodepadMenuRow[]]$rows=switch($ui.ContextPage){
+    [PowerPadMenuRow[]]$rows=switch($ui.ContextPage){
         'display' {
-            [CodepadMenuRow[]]@(
+            [PowerPadMenuRow[]]@(
                 @{Text='Right-to-left reading order';Action=[FluentAction]::ReadingDirection;Checked=$model.Active().View.RightToLeft},
                 @{Text='Show Unicode control characters';Action=[FluentAction]::ShowControls;Checked=$model.Active().View.ShowControls},
                 @{Text='Insert Unicode control character ›';Action=[FluentAction]::ContextPage;Data='unicode'}
@@ -11561,7 +11563,7 @@ function Paint-EditorMenu {
         }
         'unicode' {
             $rowHeight=24.0
-            [CodepadMenuRow[]]@(
+            [PowerPadMenuRow[]]@(
                 @{Text='‹ Display and Unicode';Action=[FluentAction]::ContextPage;Data='display'},
                 @{Text='LRM   Left-to-right mark';Action=[FluentAction]::InsertControl;Data=0x200E},
                 @{Text='RLM   Right-to-left mark';Action=[FluentAction]::InsertControl;Data=0x200F},
@@ -11593,13 +11595,13 @@ function Paint-Menus {
     if(!$ui.Menu){return}
     if($ui.Menu -eq 'context'){Paint-EditorMenu;return}
     if($ui.Menu -eq 'tab'){
-        $profileRows=[Collections.Generic.List[CodepadMenuRow]]::new()
+        $profileRows=[Collections.Generic.List[PowerPadMenuRow]]::new()
         $selectedProfile=''
         foreach($workspace in $state.Tabs){if($workspace.Id -eq $ui.ContextTabId){$selectedProfile=$workspace.ProfileId;break}}
-        foreach($profile in [CodepadModel]::BuiltinProfiles()){
-            $profileRows.Add([CodepadMenuRow]@{Text=$profile.Name;Checked=$profile.Id -ceq $selectedProfile;Action=[FluentAction]::ApplyProfile;Data=$profile.Id})
+        foreach($profile in [PowerPadModel]::BuiltinProfiles()){
+            $profileRows.Add([PowerPadMenuRow]@{Text=$profile.Name;Checked=$profile.Id -ceq $selectedProfile;Action=[FluentAction]::ApplyProfile;Data=$profile.Id})
         }
-        [CodepadMenuRow[]]$tabRows=@(
+        [PowerPadMenuRow[]]$tabRows=@(
             @{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab;Data=$ui.ContextTabId},
             @{Text='Profile';Action=[FluentAction]::Submenu;Data='tab-profile';Submenu='tab-profile';Rows=$profileRows.ToArray()},
             @{Text='Close tab';Action=[FluentAction]::CloseSpecific;Data=$ui.ContextTabId}
@@ -11608,7 +11610,7 @@ function Paint-Menus {
         Paint-MenuRows $tabRows $tabX $ui.ContextY 180 'flyout-tab'
         return
     }
-    [CodepadHitNode]$anchor=$null
+    [PowerPadHitNode]$anchor=$null
     foreach($node in $ui.NextHits){
         if($node.Action -eq [FluentAction]::ToggleMenu -and [string]$node.Data -eq $ui.Menu){
             $anchor=$node
@@ -11627,7 +11629,7 @@ function Paint-Menus {
         if($activeTab.View.Formatted){
             Update-EditorRevision $activeTab
             $caretLine=$activeTab.Document.LineOf($activeTab.View.Focus)
-            $caretRow=[CodepadTableRow]::Parse((Get-LineText $caretLine))
+            $caretRow=[PowerPadTableRow]::Parse((Get-LineText $caretLine))
             if($caretRow){$table=Get-TableView $caretLine $caretRow}
         }
         $height=207.0
@@ -11663,28 +11665,28 @@ function Paint-Menus {
         }
         return
     }
-    [CodepadMenuRow[]]$rows=switch($ui.Menu){
+    [PowerPadMenuRow[]]$rows=switch($ui.Menu){
         'workspace'{
             $workspaceTab=$model.Active()
-            [CodepadMenuRow]::Workspace($workspaceTab.View.Wrap,$workspaceTab.View.Minimap,$false,($null -ne $workspaceTab.OtherView))
+            [PowerPadMenuRow]::Workspace($workspaceTab.View.Wrap,$workspaceTab.View.Minimap,$false,($null -ne $workspaceTab.OtherView))
         }
         'file'{
-            $recentList=[Collections.Generic.List[CodepadMenuRow]]::new()
+            $recentList=[Collections.Generic.List[PowerPadMenuRow]]::new()
             if($settings.recentFilesEnabled -and !$NoSession -and [IO.File]::Exists($recentPath)){
                 try{
                     foreach($recentEntry in [IO.File]::ReadLines($recentPath)){
                         if($recentList.Count -ge 10){break}
-                        if([IO.File]::Exists($recentEntry)){$recentList.Add([CodepadMenuRow]@{Text=[IO.Path]::GetFileName($recentEntry);Action=[FluentAction]::OpenRecent;Data=$recentEntry})}
+                        if([IO.File]::Exists($recentEntry)){$recentList.Add([PowerPadMenuRow]@{Text=[IO.Path]::GetFileName($recentEntry);Action=[FluentAction]::OpenRecent;Data=$recentEntry})}
                     }
                 }catch{}
             }
-            if(!$recentList.Count){$recentList.Add([CodepadMenuRow]@{Text='No recent files';Disabled=$true})}
-            $recentRow=[CodepadMenuRow]@{Text='Recent';Action=[FluentAction]::Submenu;Data='recent';Submenu='recent';Disabled=!$settings.recentFilesEnabled}
+            if(!$recentList.Count){$recentList.Add([PowerPadMenuRow]@{Text='No recent files';Disabled=$true})}
+            $recentRow=[PowerPadMenuRow]@{Text='Recent';Action=[FluentAction]::Submenu;Data='recent';Submenu='recent';Disabled=!$settings.recentFilesEnabled}
             $recentRow.Rows=$recentList.ToArray()
-            [CodepadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Separator=$true},@{Text='Print preview';Action=[FluentAction]::Print;Shortcut='Ctrl+P'})}
-        'edit'{$currentTab=$model.Active();[CodepadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.View.Anchor -eq $currentTab.View.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Text='Toggle line comments';Action=[FluentAction]::ToggleLineComment;Shortcut='Ctrl+/'},@{Text='Go to matching delimiter';Action=[FluentAction]::GoToDelimiter;Shortcut='Ctrl+]'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
-        'view'{[CodepadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='Split view';Action=[FluentAction]::ToggleSplit;Shortcut='Ctrl+\';Checked=$null -ne $model.Active().OtherView},@{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$model.Active().View.Minimap},@{Text='Language';Action=[FluentAction]::ChooseLanguage;Data='document'},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Formatted Markdown';Action=[FluentAction]::ToggleMarkdownPreview;Checked=$model.Active().View.Formatted;Disabled=!$model.Active().Document.Markdown})}
-        'headings'{[CodepadMenuRow[]]@(
+            [PowerPadMenuRow[]]@(@{Text='New tab';Action=[FluentAction]::NewTab;Shortcut='Ctrl+N'},@{Text='New window';Action=[FluentAction]::NewActivity;Shortcut='Ctrl+Shift+N'},@{Text='New Markdown tab';Action=[FluentAction]::NewMarkdownTab},@{Text='Duplicate tab';Action=[FluentAction]::DuplicateTab},@{Text='Open';Action=[FluentAction]::OpenFile;Shortcut='Ctrl+O'},$recentRow,@{Text='Save';Action=[FluentAction]::Save;Shortcut='Ctrl+S'},@{Text='Save as';Action=[FluentAction]::SaveAs;Shortcut='Ctrl+Shift+S'},@{Text='Save all';Action=[FluentAction]::SaveAll;Shortcut='Ctrl+Alt+S'},@{Separator=$true},@{Text='Close tab';Action=[FluentAction]::CloseTab;Shortcut='Ctrl+W'},@{Text='Close window';Action=[FluentAction]::CloseWindow;Shortcut='Ctrl+Shift+W'},@{Separator=$true},@{Text='Print preview';Action=[FluentAction]::Print;Shortcut='Ctrl+P'})}
+        'edit'{$currentTab=$model.Active();[PowerPadMenuRow[]]@(@{Text='Undo';Action=[FluentAction]::Undo;Shortcut='Ctrl+Z'},@{Separator=$true},@{Text='Cut';Action=[FluentAction]::Cut;Shortcut='Ctrl+X'},@{Text='Copy';Action=[FluentAction]::Copy;Shortcut='Ctrl+C'},@{Text='Paste';Action=[FluentAction]::Paste;Shortcut='Ctrl+V'},@{Text='Delete';Action=[FluentAction]::Delete;Shortcut='Del'},@{Separator=$true},@{Text='Clear formatting';Action=[FluentAction]::ClearFormatting;Disabled=$currentTab.View.Anchor -eq $currentTab.View.Focus},@{Text='Find';Action=[FluentAction]::Find;Shortcut='Ctrl+F'},@{Text='Find next';Action=[FluentAction]::FindNext;Shortcut='F3'},@{Text='Find previous';Action=[FluentAction]::FindPrevious;Shortcut='Shift+F3'},@{Text='Replace';Action=[FluentAction]::Replace;Shortcut='Ctrl+H'},@{Text='Go to';Action=[FluentAction]::GoTo;Shortcut='Ctrl+G'},@{Text='Toggle line comments';Action=[FluentAction]::ToggleLineComment;Shortcut='Ctrl+/'},@{Text='Go to matching delimiter';Action=[FluentAction]::GoToDelimiter;Shortcut='Ctrl+]'},@{Separator=$true},@{Text='Select all';Action=[FluentAction]::SelectAll;Shortcut='Ctrl+A'},@{Text='Time/Date';Action=[FluentAction]::TimeDate;Shortcut='F5'},@{Separator=$true},@{Text='Font';Action=[FluentAction]::OpenFontSettings})}
+        'view'{[PowerPadMenuRow[]]@(@{Text='Zoom';Action=[FluentAction]::Submenu;Data='zoom';Submenu='zoom';Rows=@(@{Text='Zoom in';Action=[FluentAction]::ZoomIn;Shortcut='Ctrl+Plus'},@{Text='Zoom out';Action=[FluentAction]::ZoomOut;Shortcut='Ctrl+Minus'},@{Text='Restore default zoom';Action=[FluentAction]::ZoomReset;Shortcut='Ctrl+0'})},@{Text='Status bar';Action=[FluentAction]::ToggleStatusBar;Checked=[bool]$settings.showStatusBar},@{Text='Word wrap';Action=[FluentAction]::ToggleWordWrap;Checked=[bool]$model.Active().View.Wrap},@{Text='Split view';Action=[FluentAction]::ToggleSplit;Shortcut='Ctrl+\';Checked=$null -ne $model.Active().OtherView},@{Text='Minimap';Action=[FluentAction]::ToggleMinimap;Checked=$model.Active().View.Minimap},@{Text='Language';Action=[FluentAction]::ChooseLanguage;Data='document'},@{Text='PowerShell';Action=[FluentAction]::OpenPowerShell},@{Text='Formatted Markdown';Action=[FluentAction]::ToggleMarkdownPreview;Checked=$model.Active().View.Formatted;Disabled=!$model.Active().Document.Markdown})}
+        'headings'{[PowerPadMenuRow[]]@(
             @{Text='Title';Shortcut='H1';FontSize=20;Action=[FluentAction]::FormatHeading;Data='# '},
             @{Text='Subtitle';Shortcut='H2';FontSize=18;Action=[FluentAction]::FormatHeading;Data='## '},
             @{Text='Heading';Shortcut='H3';FontSize=17;Action=[FluentAction]::FormatHeading;Data='### '},
@@ -11703,7 +11705,7 @@ function Paint-Menus {
             $selectedLines=$activeTab.Slice($firstLine,$endOfLines-$firstLine)
             $hasList=[Text.RegularExpressions.Regex]::IsMatch($selectedLines,'(?m)^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+')
             $hasIndent=[Text.RegularExpressions.Regex]::IsMatch($selectedLines,'(?m)^[ \t]+(?:[-+*]|[0-9]{1,9}[.)])[ \t]+')
-            [CodepadMenuRow[]]@(
+            [PowerPadMenuRow[]]@(
                 @{Text='Bulleted list';Action=[FluentAction]::FormatList;Data='- '},
                 @{Text='Numbered list';Action=[FluentAction]::FormatList;Data='1. '},
                 @{Text='Checklist';Action=[FluentAction]::FormatList;Data='- [ ] '},
@@ -11715,7 +11717,7 @@ function Paint-Menus {
         'formatMore'{
             $formatTab=$model.Active()
             $selectionEmpty=$formatTab.View.Anchor -eq $formatTab.View.Focus
-            [CodepadMenuRow[]]@(
+            [PowerPadMenuRow[]]@(
                 @{Text='Bold';Action=[FluentAction]::FormatBold;Shortcut='Ctrl+B'},
                 @{Text='Italic';Action=[FluentAction]::FormatItalic;Shortcut='Ctrl+I'},
                 @{Text='Strikethrough';Action=[FluentAction]::FormatStrike;Shortcut='Ctrl+Shift+X'},
@@ -11738,7 +11740,7 @@ function Paint-Menus {
     $menuRowHeight=[Math]::Max(19,[Math]::Min($preferredHeight,$availableHeight/[Math]::Max(1,$optionCount)))
     Paint-MenuRows $rows $x $menuTop 260 ('flyout-'+$ui.Menu) $menuRowHeight
 }
-function Select-Control([string]$Id,[string]$Key,[CodepadOption[]]$Options,[double]$X,[double]$Y,[double]$W){
+function Select-Control([string]$Id,[string]$Key,[PowerPadOption[]]$Options,[double]$X,[double]$Y,[double]$W){
     $text=[string]$settings.Get($Key);foreach($option in $Options){if($option.Value -eq [string]$settings.Get($Key)){$text=$option.Text;break}}
     $data=@{Id=$Id;Key=$Key;Options=$Options;Rect=@($X,$Y,$W,32)}
     Button $Id $X $Y $W 32 ([FluentAction]::SettingSelect) '' '' $data $false $true
@@ -11773,10 +11775,10 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
     if($Domain -eq 'terminal'){
         $schemePreview=$settings.TerminalAppearance($settings.terminalScheme)
         Label 'Terminal scheme' $X ($Y+7) 112 (Color 'text-primary') 14
-        Select-Control 'setting-terminalScheme' 'terminalScheme' ([CodepadColorScheme]::TerminalOptions()) ($X+120) $Y ([Math]::Min(320.0,$W-120))
-        $editorOptions=[Collections.Generic.List[CodepadOption]]::new()
-        $editorOptions.Add([CodepadOption]@{Text='Profile default';Value='profile'})
-        $editorOptions.AddRange([CodepadColorScheme]::TerminalOptions())
+        Select-Control 'setting-terminalScheme' 'terminalScheme' ([PowerPadColorScheme]::TerminalOptions()) ($X+120) $Y ([Math]::Min(320.0,$W-120))
+        $editorOptions=[Collections.Generic.List[PowerPadOption]]::new()
+        $editorOptions.Add([PowerPadOption]@{Text='Profile default';Value='profile'})
+        $editorOptions.AddRange([PowerPadColorScheme]::TerminalOptions())
         Label 'Dark editor scheme' $X ($Y+47) 142 (Color 'text-primary') 14
         Select-Control 'setting-editorSchemeDark' 'editorSchemeDark' $editorOptions.ToArray() ($X+146) ($Y+40) ([Math]::Min(320.0,$W-146))
         Label 'Light editor scheme' $X ($Y+87) 142 (Color 'text-primary') 14
@@ -11845,24 +11847,24 @@ function Paint-ColorControls([double]$X,[double]$Y,[double]$W,[string]$Domain='a
     }
 
     if($Domain -eq 'syntax'){
-        [CodepadOption[]]$themes=@(
-            @{Text='Automatic (profile or appearance)';Value='automatic'},@{Text='Codepad Default Dark';Value='codepad-dark'},
-            @{Text='Codepad Default Light';Value='codepad-light'},@{Text='Visual Studio Dark+ colors';Value='vs-dark'},
+        [PowerPadOption[]]$themes=@(
+            @{Text='Automatic (profile or appearance)';Value='automatic'},@{Text='PowerPad Default Dark';Value='powerpad-dark'},
+            @{Text='PowerPad Default Light';Value='powerpad-light'},@{Text='Visual Studio Dark+ colors';Value='vs-dark'},
             @{Text='Visual Studio Light+ colors';Value='vs-light'},@{Text='Custom';Value='custom'}
         )
         $themeWidth=($W-58)*0.66
         Select-Control 'setting-syntaxTheme' 'syntaxTheme' $themes ($X+24) $Y $themeWidth
-        $previewLanguage=[CodepadLexerProvider]::Language($settings.syntaxPreview)
-        if($null -eq $previewLanguage){$previewLanguage=[CodepadLexerProvider]::Languages()[0]}
+        $previewLanguage=[PowerPadLexerProvider]::Language($settings.syntaxPreview)
+        if($null -eq $previewLanguage){$previewLanguage=[PowerPadLexerProvider]::Languages()[0]}
         Button 'setting-syntaxPreview' ($X+34+$themeWidth) $Y ($W-58-$themeWidth) 34 ([FluentAction]::ChooseLanguage) $previewLanguage.Name '' 'preview' $false $true
         $activePalette=$settings.EditorSyntax(($ui.Theme -eq 'light'),$model.Active().Scheme)
         $sample=$previewLanguage.Preview
         $sampleProvider=$previewLanguage.Provider
-        $sampleSpans=[Collections.Generic.List[CodepadSourceSpan]]::new()
+        $sampleSpans=[Collections.Generic.List[PowerPadSourceSpan]]::new()
         $null=$sampleProvider.Scan($sample,0,$sampleSpans)
         $sampleLayout=$graphics.Layout($sample,'Consolas',16,($W-76),$true,400,$false,0)
         try{
-            foreach($sampleSpan in $sampleSpans){if($sampleSpan.Kind -eq [CodepadTokenKind]::Delimiter){continue};$graphics.SetLayoutColor($sampleLayout,[uint]$sampleSpan.Start,[uint]$sampleSpan.Length,$activePalette[[CodepadSyntaxColors]::Index($sampleSpan.Kind)])}
+            foreach($sampleSpan in $sampleSpans){if($sampleSpan.Kind -eq [PowerPadTokenKind]::Delimiter){continue};$graphics.SetLayoutColor($sampleLayout,[uint]$sampleSpan.Start,[uint]$sampleSpan.Length,$activePalette[[PowerPadSyntaxColors]::Index($sampleSpan.Kind)])}
             $graphics.Fill(($X+24),($Y+47),($W-48),47,(Alpha-Color (Color 'bg-editor') (Get-BackgroundAlpha)),0)
             if($settings.gradientEnabled){$graphics.FourCorner(($X+24),($Y+47),($W-48),47,$gradient,$gradientAlpha)}
             $graphics.DrawLayout($sampleLayout,($X+38),($Y+60),(Role-Color 'foreground'))
@@ -11897,10 +11899,10 @@ function Paint-Settings {
     $graphics.Fill(0,39.2,$w,0.8,(Color 'border-subtle'),0)
     # The title bar drags the window, as on the editor page; the buttons drawn after it take their own clicks.
     Node 'titlebar-drag' 0 0 $w 40 ([FluentAction]::Drag) $null 'default'
-    Button 'settings-btn-back' 0 0 48 40 ([FluentAction]::Back) '' 'back';Paint-AppIcon 'settings-app-icon' 48 11 18;Label 'Codepad' 88 12 200 (Color 'text-primary') 12
-    Button 'settings-win-min' ([CodepadWindow]::CaptionButtonLeft($w,3)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 12
-    Button 'settings-win-max' ([CodepadWindow]::CaptionButtonLeft($w,2)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([CodepadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 12
-    Button 'settings-win-close' ([CodepadWindow]::CaptionButtonLeft($w,1)) 0 ([CodepadWindow]::CaptionButtonWidth()) ([CodepadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 12
+    Button 'settings-btn-back' 0 0 48 40 ([FluentAction]::Back) '' 'back';Paint-AppIcon 'settings-app-icon' 48 11 18;Label 'PowerPad' 88 12 200 (Color 'text-primary') 12
+    Button 'settings-win-min' ([PowerPadWindow]::CaptionButtonLeft($w,3)) 0 ([PowerPadWindow]::CaptionButtonWidth()) ([PowerPadWindow]::CaptionButtonHeight()) ([FluentAction]::Minimize) '' 'minimize' $null $false $false 12
+    Button 'settings-win-max' ([PowerPadWindow]::CaptionButtonLeft($w,2)) 0 ([PowerPadWindow]::CaptionButtonWidth()) ([PowerPadWindow]::CaptionButtonHeight()) ([FluentAction]::Maximize) '' $(if([PowerPadWindow]::IsZoomed($window.Handle()) -ne 0){'restore'}else{'maximize'}) $null $false $false 12
+    Button 'settings-win-close' ([PowerPadWindow]::CaptionButtonLeft($w,1)) 0 ([PowerPadWindow]::CaptionButtonWidth()) ([PowerPadWindow]::CaptionButtonHeight()) ([FluentAction]::CloseWindow) '' 'close' $null $false $false 12
     $rail=if($w -ge 690){176.0}else{52.0}
     $category=$ui.SettingsDomain
     if(!$category){$category='appearance'}
@@ -11938,11 +11940,11 @@ function Paint-Settings {
         Paint-ColorControls $left $y $col 'syntax'
         $y+=356
     }else{
-    [CodepadSettingCard[]]$cards=@(
+    [PowerPadSettingCard[]]$cards=@(
         @{Title='App theme';Subtitle='Select which app theme to display';Icon='theme';Key='theme';Select=@(@{Text='Dark';Value='dark'},@{Text='Light';Value='light'},@{Text='Use system setting';Value='system'});SelectWidth=170}
         # MansfieldPlumbing additions: native DWM material, geometry and whole-document clipboard.
         @{Title='Window backdrop';Subtitle='Choose the material behind the window';Icon='theme';Key='backdrop';Select=@(@{Text='Solid';Value='solid'},@{Text='Mica';Value='mica'},@{Text='Acrylic';Value='acrylic'},@{Text='Reverse Mica';Value='reverseMica'},@{Text='Clear';Value='clear'});SelectWidth=170}
-        @{Title='Opening animation';Subtitle='How the window appears when Codepad starts';Icon='theme';Key='entranceAnimation';Select=@(@{Text='Fade in';Value='fade'},@{Text='Slide in';Value='slide'});SelectWidth=170}
+        @{Title='Opening animation';Subtitle='How the window appears when PowerPad starts';Icon='theme';Key='entranceAnimation';Select=@(@{Text='Fade in';Value='fade'},@{Text='Slide in';Value='slide'});SelectWidth=170}
         @{Title='Background opacity';Subtitle='Lower it to reveal the backdrop. Use Clear for an unblurred view.';Icon='theme';Key='backgroundOpacity';Slider=$true}
         @{Title='Four-corner gradient';Subtitle='Blend the four corner colors across the background';Icon='theme';Key='gradientEnabled';Toggle=$true}
         @{Title='Gradient strength';Subtitle='How strongly the four corner colors show, on any backdrop';Icon='theme';Key='gradientStrength';Slider=$true}
@@ -11969,16 +11971,16 @@ function Paint-Settings {
         @{Title='Visible whitespace';Subtitle='Mark spaces and tabs in source documents';Icon='wordWrap';Key='visibleWhitespace';Toggle=$true}
         @{Title='Minimap blur';Subtitle='Soften the text and syntax marks in the minimap';Icon='theme';Key='minimapSoft';Toggle=$true}
         @{Title='Live zoom reflow';Subtitle='Rewrap text during pinch zoom';Icon='theme';Key='livePinchReflow';Toggle=$true}
-        @{Section='Opening Codepad'}
+        @{Section='Opening PowerPad'}
         @{Title='Opening files';Subtitle='Choose where your files are opened';Icon='openFiles';Key='openingFiles';Select=@(@{Text='Open in a new tab';Value='newTab'},@{Text='Open in a new window';Value='newWindow'});SelectWidth=184}
-        @{Title='When Codepad starts';Icon='tabsApp';Accordion='card-startup-setting'}
+        @{Title='When PowerPad starts';Icon='tabsApp';Accordion='card-startup-setting'}
         @{Title='Recent Files';Icon='recentFiles';Key='recentFilesEnabled';Toggle=$true}
     )
     $cardCategory='appearance'
     foreach($card in $cards){
         if($card.Section){
-            $cardCategory=if($card.Section -eq 'Opening Codepad'){'startup'}else{'editor'}
-            if($cardCategory -eq $category -and $card.Section -ne 'Opening Codepad'){$y+=10;Label $card.Section $left $y $col (Color 'text-secondary') 14;$y+=27}
+            $cardCategory=if($card.Section -eq 'Opening PowerPad'){'startup'}else{'editor'}
+            if($cardCategory -eq $category -and $card.Section -ne 'Opening PowerPad'){$y+=10;Label $card.Section $left $y $col (Color 'text-secondary') 14;$y+=27}
             continue
         }
         if($cardCategory -ne $category){continue}
@@ -12011,8 +12013,8 @@ function Paint-Settings {
                 $graphics.Fill(($left+16),($y+51.6),($col-32),0.8,(Color 'border-subtle'),0)
                 if($card.Accordion -eq 'card-font-setting'){
                     $fy=$y+68
-                    [CodepadFontRow[]]$fontOptions=@(@{Label='Family';Key='fontFamily';Options=@('Consolas','Cascadia Code','Segoe UI','Courier New');Width=130},@{Label='Style';Key='fontStyle';Options=@('Regular','Bold','Italic','Bold Italic');Width=112},@{Label='Size';Key='fontSize';Options=@('8','9','10','11','12','14','16','18','20','24','28','36');Width=68})
-                    foreach($row in $fontOptions){Label $row.Label ($left+24) ($fy+7) 150 (Color 'text-primary') 13;$options=[Collections.Generic.List[CodepadOption]]::new();foreach($choice in $row.Options){$options.Add([CodepadOption]@{Text=$choice;Value=$choice})};Select-Control ('setting-'+$row.Key) $row.Key $options.ToArray() ($left+$col-24-$row.Width) $fy $row.Width;$fy+=46}
+                    [PowerPadFontRow[]]$fontOptions=@(@{Label='Family';Key='fontFamily';Options=@('Consolas','Cascadia Code','Segoe UI','Courier New');Width=130},@{Label='Style';Key='fontStyle';Options=@('Regular','Bold','Italic','Bold Italic');Width=112},@{Label='Size';Key='fontSize';Options=@('8','9','10','11','12','14','16','18','20','24','28','36');Width=68})
+                    foreach($row in $fontOptions){Label $row.Label ($left+24) ($fy+7) 150 (Color 'text-primary') 13;$options=[Collections.Generic.List[PowerPadOption]]::new();foreach($choice in $row.Options){$options.Add([PowerPadOption]@{Text=$choice;Value=$choice})};Select-Control ('setting-'+$row.Key) $row.Key $options.ToArray() ($left+$col-24-$row.Width) $fy $row.Width;$fy+=46}
                     $fy+=5;$graphics.Fill(($left+16),$fy,($col-32),70.125,$(if($ui.Theme -eq 'light'){'#f7f7f7'}else{'#202020'}),6);$graphics.Stroke(($left+16),$fy,($col-32),70.125,(Color 'border-subtle'),6,0.8)
                     $sample='The sound of ocean waves calms my soul.'
                     $sampleSize=[double]$settings.fontSize*96/72
@@ -12048,19 +12050,19 @@ function Paint-Settings {
     $y+=28
     if($category -eq 'about'){
     Label 'About this app' $left $y $col (Color 'text-primary') 15 'Segoe UI' 600
-    Label 'Codepad' $left ($y+28) $col (Color 'text-primary') 14
+    Label 'PowerPad' $left ($y+28) $col (Color 'text-primary') 14
     Label '© 2026 Scott Mansfield' $left ($y+49) $col (Color 'text-secondary') 13
     $y+=84
-    Label 'Codepad website' $left $y $col (Color 'text-link') 13
-    Node 'about-website' $left ($y-4) $col 30 ([FluentAction]::Link) 'http://www.mansfieldplumbing.dev/codepad'
+    Label 'PowerPad website' $left $y $col (Color 'text-link') 13
+    Node 'about-website' $left ($y-4) $col 30 ([FluentAction]::Link) 'http://www.mansfieldplumbing.dev/powerpad'
     $y+=34
     Label 'Source and releases' $left $y $col (Color 'text-link') 13
-    Node 'about-source' $left ($y-4) $col 30 ([FluentAction]::Link) 'https://github.com/MansfieldPlumbing/Codepad'
+    Node 'about-source' $left ($y-4) $col 30 ([FluentAction]::Link) 'https://github.com/MansfieldPlumbing/PowerPad'
     $y+=34
     Label 'MIT license' $left $y $col (Color 'text-link') 13
-    Node 'about-license' $left ($y-4) $col 30 ([FluentAction]::Link) 'https://github.com/MansfieldPlumbing/Codepad/blob/main/LICENSE'
+    Node 'about-license' $left ($y-4) $col 30 ([FluentAction]::Link) 'https://github.com/MansfieldPlumbing/PowerPad/blob/main/LICENSE'
     $y+=39
-    Button 'about-help' $left $y 136 34 ([FluentAction]::Link) 'Get help' '' 'https://github.com/MansfieldPlumbing/Codepad/issues' $false $true
+    Button 'about-help' $left $y 136 34 ([FluentAction]::Link) 'Get help' '' 'https://github.com/MansfieldPlumbing/PowerPad/issues' $false $true
     $y+=50
     }
     }
@@ -12087,8 +12089,8 @@ function Paint-Dropdown {
     $height=$rowCount*28+8;$y=$r[1]+$r[3]+2
     if($y+$height -gt $ui.Height-8){$y=[Math]::Max(42,$r[1]-$height-2)}
     [string]$current=if($drop.Key -eq 'pickerMode'){$ui.ColorPicker.Mode}else{$settings.Get($drop.Key)}
-    $rows=[Collections.Generic.List[CodepadMenuRow]]::new()
-    foreach($option in $drop.Options){$rows.Add([CodepadMenuRow]@{Text=$option.Text;Action=[FluentAction]::ChooseSetting;Data=[CodepadSettingChoice]@{Key=$drop.Key;Value=$option.Value};Checked=($current -eq $option.Value)})}
+    $rows=[Collections.Generic.List[PowerPadMenuRow]]::new()
+    foreach($option in $drop.Options){$rows.Add([PowerPadMenuRow]@{Text=$option.Text;Action=[FluentAction]::ChooseSetting;Data=[PowerPadSettingChoice]@{Key=$drop.Key;Value=$option.Value};Checked=($current -eq $option.Value)})}
     if($twoColumns){
         $half=$width/2
         Paint-MenuRows ($rows.GetRange(0,$rowCount).ToArray()) $x $y $half ('dropdown-'+$drop.Key)
@@ -12120,7 +12122,7 @@ function Paint-Modal {
             $row+=20
         }
         $count=0
-        foreach($language in [CodepadLexerProvider]::Languages()){
+        foreach($language in [PowerPadLexerProvider]::Languages()){
             $extensions=[string]::Join(', ',$language.Extensions)
             if($query -and $language.Name.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0 -and $extensions.IndexOf($query,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
             if($row+20 -gt $limit){break}
@@ -12185,7 +12187,7 @@ function Paint-Modal {
         if($m.Link){$height+=86}
         if($m.Input){$height+=54};if($null -ne $m.Markdown){$height+=[Math]::Min(380,[Math]::Max(60,($m.Markdown.Split("`n").Count*23+24)))}
         $height=[Math]::Min($height,$ui.Height-40);$x=($ui.Width-$width)/2;$y=($ui.Height-$height)/2
-        $graphics.Fill(0,0,$ui.Width,$ui.Height,'rgba(0,0,0,0.5)',0);Node 'notepad-modal' 0 0 $ui.Width $ui.Height ([FluentAction]::None) $null 'default'
+        $graphics.Fill(0,0,$ui.Width,$ui.Height,'rgba(0,0,0,0.5)',0);Node 'powerpad-modal' 0 0 $ui.Width $ui.Height ([FluentAction]::None) $null 'default'
         $graphics.Fill($x,$y,$width,$height,(Color 'bg-dialog'),8);$graphics.Stroke($x,$y,$width,$height,(Color 'border-control'),8,1)
         Label $m.Title ($x+24) ($y+24) $bodyWidth (Color 'text-primary') 18 'Segoe UI' 600
         $by=$y+65.2
@@ -12328,7 +12330,7 @@ function Recover-RenderTarget {
 }
 
 function Paint {
-    $ui.NextHits=[Collections.Generic.List[CodepadHitNode]]::new()
+    $ui.NextHits=[Collections.Generic.List[PowerPadHitNode]]::new()
     $baseAlpha=1.0
     $gradientAlpha=[double]$settings.gradientStrength/100.0
     if($ui.BackdropActive){
@@ -12388,13 +12390,13 @@ function Step-DragScroll([datetime]$Instant){
 
 # A point in the editor to a text position, through the line of the last frame's gate under it (the last line when
 # the point is below them all).
-function Move-InlineCaret([CodepadTab]$Tab,[bool]$Backward,[bool]$Extend){
+function Move-InlineCaret([PowerPadTab]$Tab,[bool]$Backward,[bool]$Extend){
     if(!$Tab.View.Formatted){return $false}
     $line=$Tab.Document.LineOf($Tab.View.Focus)
     $start=$Tab.Document.LineStart($line)
     $end=$Tab.Length()
     if($line+1 -lt $Tab.Document.LineCount()){$end=$Tab.Document.LineStart($line+1)-1}
-    $inline=[CodepadInlineLine]::Map($Tab.Slice($start,$end-$start))
+    $inline=[PowerPadInlineLine]::Map($Tab.Slice($start,$end-$start))
     if($inline.Text.Length -eq $end-$start){return $false}
     $position=$inline.VisibleAtSource[$Tab.View.Focus-$start]
     $bounds=[Globalization.StringInfo]::ParseCombiningCharacters($inline.Text)
@@ -12419,13 +12421,13 @@ function Move-InlineCaret([CodepadTab]$Tab,[bool]$Backward,[bool]$Extend){
     return $true
 }
 
-function Get-SelectedDisplayText([CodepadTab]$Tab,[int]$Start,[int]$Length){
+function Get-SelectedDisplayText([PowerPadTab]$Tab,[int]$Start,[int]$Length){
     if(!$Tab.View.Formatted){return $Tab.Slice($Start,$Length)}
     $end=$Start+$Length
     Update-EditorRevision $Tab
     $firstLine=$Tab.Document.LineOf($Start)
     $lastLine=$Tab.Document.LineOf($end)
-    $row=[CodepadTableRow]::Parse((Get-LineText $firstLine))
+    $row=[PowerPadTableRow]::Parse((Get-LineText $firstLine))
     if($row){
         $view=Get-TableView $firstLine $row
         if($view){
@@ -12448,7 +12450,7 @@ function Get-SelectedDisplayText([CodepadTab]$Tab,[int]$Start,[int]$Length){
     $blockStart=$Tab.Document.LineStart($Tab.Document.LineOf($Start))
     $blockEnd=$Tab.Length()
     if($lastLine+1 -lt $Tab.Document.LineCount()){$blockEnd=$Tab.Document.LineStart($lastLine+1)-1}
-    $inline=[CodepadInlineLine]::MapBlock($Tab.Slice($blockStart,$blockEnd-$blockStart))
+    $inline=[PowerPadInlineLine]::MapBlock($Tab.Slice($blockStart,$blockEnd-$blockStart))
     $first=$inline.VisibleAtSource[$Start-$blockStart]
     $last=$inline.VisibleAtSource[$end-$blockStart]
     return $inline.Text.Substring($first,$last-$first)
@@ -12466,14 +12468,14 @@ function Write-InlineBlock([int]$Start,[string]$Source,[string]$Serialized){
     $model.Insert($Serialized.Substring($prefix,$Serialized.Length-$prefix-$suffix),$false)
 }
 
-function Edit-InlineText([CodepadTab]$Tab,[string]$Replacement,[int]$Direction){
+function Edit-InlineText([PowerPadTab]$Tab,[string]$Replacement,[int]$Direction){
     if(!$Tab.View.Formatted){return $false}
     $from=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus)
     $to=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
     $firstLine=$Tab.Document.LineOf($from)
     $lastLine=$Tab.Document.LineOf($to)
     Update-EditorRevision $Tab
-    $tableRow=[CodepadTableRow]::Parse((Get-LineText $firstLine))
+    $tableRow=[PowerPadTableRow]::Parse((Get-LineText $firstLine))
     if($tableRow){
         $table=Get-TableView $firstLine $tableRow
         if($table){
@@ -12506,7 +12508,7 @@ function Edit-InlineText([CodepadTab]$Tab,[string]$Replacement,[int]$Direction){
     $end=$Tab.Length()
     if($lastLine+1 -lt $Tab.Document.LineCount()){$end=$Tab.Document.LineStart($lastLine+1)-1}
     $source=$Tab.Slice($start,$end-$start)
-    $inline=[CodepadInlineLine]::MapBlock($source)
+    $inline=[PowerPadInlineLine]::MapBlock($source)
     $hasPending=$ui.InlineTyping.ContainsKey($Tab.Id)
     if(!$hasPending -and $inline.Text.Length -eq $source.Length){return $false}
     $first=$inline.VisibleAtSource[$from-$start]
@@ -12535,9 +12537,9 @@ function Edit-InlineText([CodepadTab]$Tab,[string]$Replacement,[int]$Direction){
         if($visible[$i] -ne [char]10){$flags[$i]=$insertStyle}
     }
     [Array]::Copy($inline.Styles,$last,$flags,$first+$Replacement.Length,$inline.Styles.Length-$last)
-    [CodepadInlineLine]::NormalizeWhitespace($visible,$flags)
-    $serialized=[CodepadInlineLine]::SerializeBlock($visible,$flags)
-    $next=[CodepadInlineLine]::MapBlock($serialized)
+    [PowerPadInlineLine]::NormalizeWhitespace($visible,$flags)
+    $serialized=[PowerPadInlineLine]::SerializeBlock($visible,$flags)
+    $next=[PowerPadInlineLine]::MapBlock($serialized)
     if(!$next.Matches($visible,$flags)){
         Open-Modal 'Edit formatted text' 'This edit cannot preserve the Markdown formatting. Switch to Source view to edit the original Markdown.' @(@{Text='Close';Action=[FluentAction]::Dismiss;Primary=$true})
         return $true
@@ -12552,7 +12554,7 @@ function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
     $tab=$model.Active();$viewport=$tab.View;$position=$viewport.Focus
     $null=$ui.InlineTyping.Remove($tab.Id)
     if($null -ne $viewport.Gate -and $viewport.Gate.Count){
-        [CodepadGateLine]$under=$viewport.Gate[$viewport.Gate.Count-1]
+        [PowerPadGateLine]$under=$viewport.Gate[$viewport.Gate.Count-1]
         foreach($gateLine in $viewport.Gate){if($Y -lt $gateLine.Top+$gateLine.Height){$under=$gateLine;break}}
         $hit=$graphics.HitText($under.Layout,($X-$viewport.Origin[0]),[Math]::Max(0,$Y-$under.Top))
         $offset=[Math]::Min($hit.Position,$under.Length)
@@ -12561,7 +12563,7 @@ function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
     }
     $anchor=if($Extend){$tab.View.Anchor}else{$position};$model.Select($anchor,$position);$ui.Focus='editor-area';Invalidate $true
 }
-function Key-Input([CodepadWindowEvent]$Event){
+function Key-Input([PowerPadWindowEvent]$Event){
     $key=[int]$Event.W;$ctrl=$Event.Ctrl;$shift=$Event.Shift
     if($ctrl -and $Event.Alt){
         if(!$Event.RightAlt -and !$ui.Modal -and $key -eq 83){Command ([FluentAction]::SaveAll)}
@@ -12583,8 +12585,8 @@ function Key-Input([CodepadWindowEvent]$Event){
             }
             if($key -in @(13,32)){
                 $workspaceTab=$model.Active()
-                [CodepadMenuRow[]]$workspaceRows=[CodepadMenuRow]::Workspace($workspaceTab.View.Wrap,$workspaceTab.View.Minimap,$false,($null -ne $workspaceTab.OtherView))
-                [CodepadMenuRow]$row=$workspaceRows[$index]
+                [PowerPadMenuRow[]]$workspaceRows=[PowerPadMenuRow]::Workspace($workspaceTab.View.Wrap,$workspaceTab.View.Minimap,$false,($null -ne $workspaceTab.OtherView))
+                [PowerPadMenuRow]$row=$workspaceRows[$index]
                 $ui.Focus='editor-area';Command $row.Action;return
             }
         }
@@ -12634,7 +12636,7 @@ function Key-Input([CodepadWindowEvent]$Event){
         return
     }
     if($ui.Menu -eq 'context' -and $key -in @(13,38,40,36,35)){
-        $items=[Collections.Generic.List[CodepadHitNode]]::new()
+        $items=[Collections.Generic.List[PowerPadHitNode]]::new()
         $current=-1
         $activePrefix=if($ui.ContextPage -eq 'edit'){'flyout-context-'}else{'flyout-context-side-'}
         foreach($node in $ui.Hits){
@@ -12716,7 +12718,7 @@ function Key-Input([CodepadWindowEvent]$Event){
             $visibleRowIndex=$view.VisibleRow($line)
             $lines=$tab.Document.LineCount()
             $formatted=$tab.Document.Markdown -and $view.Formatted
-            $navigationLine=[CodepadGateLine]::new()
+            $navigationLine=[PowerPadGateLine]::new()
             $navigationLine.Line=$line
             $layout=Get-EditorGeometryLayout (Get-LineText $line) $formatted $view -Projection $navigationLine
             $offset=$view.Focus-$tab.Document.LineStart($line)
@@ -12759,7 +12761,7 @@ function Key-Input([CodepadWindowEvent]$Event){
     # Only a key that edits or moves the caret brings the caret into view; Shift, Ctrl, Alt and the like only repaint.
     Invalidate ($key -in @(8,46,37,39,36,35,38,40,33,34))
 }
-function Resize-EditorSplit([CodepadTab]$Tab,[double]$X){
+function Resize-EditorSplit([PowerPadTab]$Tab,[double]$X){
     $width=[Math]::Max(1.0,$ui.Width)
     $Tab.SplitFraction=[Math]::Clamp($X/$width,0.0,1.0)
     $Tab.SplitFraction=$Tab.Divider($width)/$width
@@ -12768,24 +12770,24 @@ function Resize-EditorSplit([CodepadTab]$Tab,[double]$X){
 
 function Step-TouchSelection([long]$Now){
     if($ui.TouchSettings){return}
-    if($ui.TouchIntent -ne [CodepadTouchIntent]::Pending -and $ui.TouchIntent -ne [CodepadTouchIntent]::Selected){return}
+    if($ui.TouchIntent -ne [PowerPadTouchIntent]::Pending -and $ui.TouchIntent -ne [PowerPadTouchIntent]::Selected){return}
     $tab=$model.Active()
     if($ui.Settings -or $ui.Modal -or $tab.Id -ne $ui.TouchTabId){
-        $ui.TouchIntent=[CodepadTouchIntent]::Cancelled
+        $ui.TouchIntent=[PowerPadTouchIntent]::Cancelled
         return
     }
     $seconds=($Now-$ui.TouchStart)/[double][Diagnostics.Stopwatch]::Frequency
-    if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending -and $seconds -ge 0.5){
+    if($ui.TouchIntent -eq [PowerPadTouchIntent]::Pending -and $seconds -ge 0.5){
         if([object]::ReferenceEquals($ui.TouchView,$tab.OtherView)){Set-EditorViewport $tab (!$tab.RightFocused)}
         Editor-Hit $ui.TouchX $ui.TouchY
         $word=Get-WordRange $tab $tab.View.Focus
         $model.Select($word[0],$word[1])
-        $ui.TouchIntent=[CodepadTouchIntent]::Selected
+        $ui.TouchIntent=[PowerPadTouchIntent]::Selected
         Invalidate
     }
-    if($ui.TouchIntent -eq [CodepadTouchIntent]::Selected -and $seconds -ge 1.1){
+    if($ui.TouchIntent -eq [PowerPadTouchIntent]::Selected -and $seconds -ge 1.1){
         Open-EditorMenu $ui.TouchX $ui.TouchY
-        $ui.TouchIntent=[CodepadTouchIntent]::Menu
+        $ui.TouchIntent=[PowerPadTouchIntent]::Menu
     }
 }
 
@@ -12820,7 +12822,7 @@ function Step-TouchCoast([long]$Now){
     Invalidate
 }
 
-function Handle-TouchContact([CodepadWindowEvent]$Event){
+function Handle-TouchContact([PowerPadWindowEvent]$Event){
     $tab=$model.Active()
     $x=$Event.GestureX*96.0/$ui.Dpi
     $y=$Event.GestureY*96.0/$ui.Dpi
@@ -12828,8 +12830,8 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
     if($Event.Message -eq 0x0246){
         $ui.CoastView=$null;$ui.CoastSettings=$false
         if($ui.TouchId -ne 0){
-            if($ui.TouchIntent -ne [CodepadTouchIntent]::Divider){
-                $ui.TouchIntent=[CodepadTouchIntent]::Cancelled
+            if($ui.TouchIntent -ne [PowerPadTouchIntent]::Divider){
+                $ui.TouchIntent=[PowerPadTouchIntent]::Cancelled
                 $ui.MapDragView=$null
             }
             return
@@ -12837,17 +12839,17 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
         $ui.SuppressTouchActivation=$false
         $ui.TouchSettings=$false
         if($ui.Modal -or $ui.Menu -or $ui.Dropdown -or $ui.ColorPicker){return}
-        [CodepadHitNode]$hit=Hit $x $y
+        [PowerPadHitNode]$hit=Hit $x $y
         if($ui.Settings){
             if($y -lt 40 -or ($hit -and ($hit.Action -eq [FluentAction]::OpacitySlider -or $hit.Action -eq [FluentAction]::Scrollbar))){return}
             $ui.TouchSettings=$true
-            $ui.TouchIntent=[CodepadTouchIntent]::Pending
-        }elseif($hit -and $hit.Action -eq [FluentAction]::ResizeSplit){$ui.TouchIntent=[CodepadTouchIntent]::Divider}
+            $ui.TouchIntent=[PowerPadTouchIntent]::Pending
+        }elseif($hit -and $hit.Action -eq [FluentAction]::ResizeSplit){$ui.TouchIntent=[PowerPadTouchIntent]::Divider}
         elseif($hit -and $hit.Action -eq [FluentAction]::Minimap){
-            $ui.TouchIntent=[CodepadTouchIntent]::Minimap
+            $ui.TouchIntent=[PowerPadTouchIntent]::Minimap
             Start-MinimapDrag $tab $hit $y
         }
-        elseif($hit -and $hit.Action -eq [FluentAction]::Editor){$ui.TouchIntent=[CodepadTouchIntent]::Pending}
+        elseif($hit -and $hit.Action -eq [FluentAction]::Editor){$ui.TouchIntent=[PowerPadTouchIntent]::Pending}
         else{return}
         $ui.TouchId=[int]$Event.W;$ui.TouchTabId=$tab.Id
         if($ui.TouchSettings){$ui.TouchView=$null}else{$ui.TouchView=$tab.ViewportAt($x,$y)}
@@ -12858,20 +12860,20 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
     }
     if($ui.TouchId -eq 0 -or $Event.W -ne $ui.TouchId){return}
     if($Event.Message -eq 0x024C -or $ui.TouchTabId -ne $tab.Id){
-        $ui.TouchId=0;$ui.TouchIntent=[CodepadTouchIntent]::None;$ui.TouchView=$null;$ui.MapDragView=$null
+        $ui.TouchId=0;$ui.TouchIntent=[PowerPadTouchIntent]::None;$ui.TouchView=$null;$ui.MapDragView=$null
         return
     }
     $target=$ui.TouchView
     if($Event.Message -eq 0x0245){
-        if($ui.TouchIntent -eq [CodepadTouchIntent]::Divider){Resize-EditorSplit $tab $x;return}
-        if($ui.TouchIntent -eq [CodepadTouchIntent]::Minimap){Set-MinimapDrag $y;return}
+        if($ui.TouchIntent -eq [PowerPadTouchIntent]::Divider){Resize-EditorSplit $tab $x;return}
+        if($ui.TouchIntent -eq [PowerPadTouchIntent]::Minimap){Set-MinimapDrag $y;return}
         $moved=[Math]::Max([Math]::Abs($x-$ui.TouchX),[Math]::Abs($y-$ui.TouchY)) -gt 8
-        if($moved -and $ui.TouchIntent -eq [CodepadTouchIntent]::Pending){
-            $ui.TouchIntent=[CodepadTouchIntent]::Pan
+        if($moved -and $ui.TouchIntent -eq [PowerPadTouchIntent]::Pending){
+            $ui.TouchIntent=[PowerPadTouchIntent]::Pan
             if($ui.TouchSettings){$ui.SuppressTouchActivation=$true;$ui.Pressed=''}
         }
-        if($moved -and $ui.TouchIntent -eq [CodepadTouchIntent]::Selected){$ui.TouchIntent=[CodepadTouchIntent]::Cancelled}
-        if($ui.TouchIntent -eq [CodepadTouchIntent]::Pan){
+        if($moved -and $ui.TouchIntent -eq [PowerPadTouchIntent]::Selected){$ui.TouchIntent=[PowerPadTouchIntent]::Cancelled}
+        if($ui.TouchIntent -eq [PowerPadTouchIntent]::Pan){
             $delta=$ui.TouchLastY-$y
             $speedLimit=120.0
             if($ui.TouchSettings){
@@ -12890,28 +12892,28 @@ function Handle-TouchContact([CodepadWindowEvent]$Event){
         }
         return
     }
-    if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending -and !$ui.TouchSettings){
+    if($ui.TouchIntent -eq [PowerPadTouchIntent]::Pending -and !$ui.TouchSettings){
         Step-TouchSelection $now
-        if($ui.TouchIntent -eq [CodepadTouchIntent]::Pending -and !$ui.TouchSettings){
+        if($ui.TouchIntent -eq [PowerPadTouchIntent]::Pending -and !$ui.TouchSettings){
             if([object]::ReferenceEquals($target,$tab.OtherView)){Set-EditorViewport $tab (!$tab.RightFocused)}
             Editor-Hit $x $y
         }
-    }elseif($ui.TouchIntent -eq [CodepadTouchIntent]::Pan -and
+    }elseif($ui.TouchIntent -eq [PowerPadTouchIntent]::Pan -and
            $now-$ui.TouchTick -lt 0.12*[Diagnostics.Stopwatch]::Frequency){
         $ui.CoastView=$target;$ui.CoastSettings=$ui.TouchSettings;$ui.CoastTick=$now;$ui.CoastTabId=$tab.Id
     }
-    if($ui.TouchIntent -eq [CodepadTouchIntent]::Minimap){$ui.MapDragView=$null}
+    if($ui.TouchIntent -eq [PowerPadTouchIntent]::Minimap){$ui.MapDragView=$null}
     $ui.SuppressPanUntil=$now+[Diagnostics.Stopwatch]::Frequency
-    $ui.TouchId=0;$ui.TouchIntent=[CodepadTouchIntent]::None;$ui.TouchView=$null
+    $ui.TouchId=0;$ui.TouchIntent=[PowerPadTouchIntent]::None;$ui.TouchView=$null
 }
 
-function Handle-TouchGesture([CodepadWindowEvent]$Event){
+function Handle-TouchGesture([PowerPadWindowEvent]$Event){
     $begin=($Event.L -band 1) -ne 0
     $ending=($Event.L -band 4) -ne 0
     if($Event.W -eq 4 -and ($ui.TouchId -ne 0 -or [Diagnostics.Stopwatch]::GetTimestamp() -lt $ui.SuppressPanUntil)){return}
     if($Event.W -eq 3 -and $begin){
         $ui.CoastView=$null
-        if($ui.TouchId -ne 0){$ui.TouchIntent=[CodepadTouchIntent]::Cancelled;$ui.MapDragView=$null}
+        if($ui.TouchId -ne 0){$ui.TouchIntent=[PowerPadTouchIntent]::Cancelled;$ui.MapDragView=$null}
     }
     $x=$Event.GestureX*96.0/$ui.Dpi
     $y=$Event.GestureY*96.0/$ui.Dpi
@@ -12985,7 +12987,7 @@ function Handle-TouchGesture([CodepadWindowEvent]$Event){
     }
 }
 
-function Handle-Event([CodepadWindowEvent]$Event){
+function Handle-Event([PowerPadWindowEvent]$Event){
     if($Event.Kind -eq 'gesture'){Handle-TouchGesture $Event;return}
     if($Event.Kind -eq 'touchContact'){Handle-TouchContact $Event;return}
     if($Event.Kind -eq 'captureChanged'){
@@ -13020,7 +13022,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
     if($Event.Kind -eq 'minimized'){$ui.Minimized=$true;Write-ApplicationDiagnostic;return}
     if($Event.Kind -eq 'close'){Request-Close;return}
     if($Event.Kind -eq 'paint'){Invalidate;return}
-    if($Event.Kind -eq 'settingChange'){$ui.TextScale=[CodepadWindow]::TextScaleFactor();Resolve-Theme;Apply-WindowAppearance;Invalidate;return}
+    if($Event.Kind -eq 'settingChange'){$ui.TextScale=[PowerPadWindow]::TextScaleFactor();Resolve-Theme;Apply-WindowAppearance;Invalidate;return}
     if($Event.Kind -in @('focus','blur')){$ui.PendingHigh='';$ui.Focused=$Event.Kind -eq 'focus';Invalidate;return}
     if($Event.Kind -eq 'resize'){
         $info=$window.Info()
@@ -13046,7 +13048,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if([char]::IsLowSurrogate($char)){if(-not $high){return};$text=$high+$text}
         if($ui.Focus -eq 'editor-area' -and !$ui.Modal -and !$ui.Settings){
             $tab=$model.Active()
-            $provider=[CodepadLexerProvider]::ForViewport($tab.Document.Path,$tab.View.LanguageId)
+            $provider=[PowerPadLexerProvider]::ForViewport($tab.Document.Path,$tab.View.LanguageId)
             $code=(!$tab.Document.Markdown -or !$tab.View.Formatted) -and ($null -ne $provider -or $tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal))
             if($Event.W -eq 9 -and $code){
                 if(!$model.IndentCodeBlock($Event.Shift,$settings.tabWidth,$settings.indentWithSpaces)){
@@ -13062,12 +13064,12 @@ function Handle-Event([CodepadWindowEvent]$Event){
             if(!(Edit-InlineText $tab $text 0)){
                 if($Event.W -eq 13 -and $code -and $settings.autoIndent){
                     $extra=''
-                    if($null -ne $provider -and $provider.Identity() -notin @([CodepadLexerKind]::Html,[CodepadLexerKind]::Xml,[CodepadLexerKind]::Svg)){
+                    if($null -ne $provider -and $provider.Identity() -notin @([PowerPadLexerKind]::Html,[PowerPadLexerKind]::Xml,[PowerPadLexerKind]::Svg)){
                         $position=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
                         $line=$tab.Document.LineOf($position)
                         $start=$tab.Document.LineStart($line)
                         $source=Get-LineText $line
-                        if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[CodepadLexicalCache]::new()}
+                        if($null -eq $tab.Document.LexicalCache){$tab.Document.LexicalCache=[PowerPadLexicalCache]::new()}
                         $incoming=$tab.Document.LexicalCache.Entry($tab.Document,$provider,0,$line)
                         $key="$($provider.Identity())|$($provider.GrammarRevision)|$($provider.ProviderRevision)"
                         $before=$source.Substring(0,$position-$start).TrimEnd()
@@ -13107,7 +13109,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         }
         $ui.ScrollSequence++;Invalidate;return
     }
-    [CodepadHitNode]$hit=Hit $x $y;$id=if($hit){$hit.Id}else{''}
+    [PowerPadHitNode]$hit=Hit $x $y;$id=if($hit){$hit.Id}else{''}
     if($Event.TouchMouse -and ($ui.SuppressTouchActivation -or ($ui.TouchId -ne 0 -and !$ui.TouchSettings) -or ($hit -and
        ($hit.Action -eq [FluentAction]::Editor -or $hit.Action -eq [FluentAction]::ResizeSplit -or $hit.Action -eq [FluentAction]::Minimap)))){return}
     if($msg -eq 0x208){
@@ -13225,9 +13227,9 @@ function Handle-Event([CodepadWindowEvent]$Event){
                 $word=Get-WordRange $tab $tab.View.Focus
                 $model.Select($word[0],$word[1])
                 $ui.WordClickTime=$clickTime;$ui.WordClickX=$px;$ui.WordClickY=$py
-            }elseif(($clickTime-$ui.WordClickTime).TotalMilliseconds -le [CodepadWindow]::GetDoubleClickTime() -and
-                [Math]::Abs($px-$ui.WordClickX)*2 -le [CodepadWindow]::GetSystemMetrics(36) -and
-                [Math]::Abs($py-$ui.WordClickY)*2 -le [CodepadWindow]::GetSystemMetrics(37)){
+            }elseif(($clickTime-$ui.WordClickTime).TotalMilliseconds -le [PowerPadWindow]::GetDoubleClickTime() -and
+                [Math]::Abs($px-$ui.WordClickX)*2 -le [PowerPadWindow]::GetSystemMetrics(36) -and
+                [Math]::Abs($py-$ui.WordClickY)*2 -le [PowerPadWindow]::GetSystemMetrics(37)){
                 $line=$tab.Document.LineOf($tab.View.Focus)
                 $lineEnd=if($line+1 -lt $tab.Document.LineCount()){$tab.Document.LineStart($line+1)}else{$tab.Length()}
                 $model.Select($tab.Document.LineStart($line),$lineEnd)
@@ -13276,7 +13278,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
         if($ui.SliderDrag){Set-SliderFromPoint $x;$ui.SliderDrag=$false;$ui.Pressed='';$window.Capture($false);$ui.ClickSequence++;Persist;Invalidate;return}
         if($ui.Drag){$ui.Drag=$false;$window.Capture($false)}
         if($hit -and $id -eq $ui.Pressed -and $hit.Action -notin @([FluentAction]::Editor,[FluentAction]::Drag)){
-            if($hit.Action -eq [FluentAction]::ModalAction){Invoke-ModalButton ([CodepadModalButton]$hit.Data)}
+            if($hit.Action -eq [FluentAction]::ModalAction){Invoke-ModalButton ([PowerPadModalButton]$hit.Data)}
             else{if($id.StartsWith('flyout-') -and $hit.Action -notin @([FluentAction]::Submenu,[FluentAction]::ContextPage,[FluentAction]::ShowControls)){$ui.Menu='';$ui.Submenu=''};Command $hit.Action $hit.Data}
         }
         $ui.Pressed='';$ui.ClickSequence++;Invalidate
@@ -13286,16 +13288,16 @@ function Handle-Event([CodepadWindowEvent]$Event){
 if($Path -and !$SeparateWindow){try{Remember-RecentFile $Path}catch{}}
 Resolve-Theme
 try{
-    $window=Invoke-Window.Windows -Width $Width -Height $Height -Title ([CodepadIdentity]::Name())
+    $window=Invoke-Window.Windows -Width $Width -Height $Height -Title ([PowerPadIdentity]::Name())
     if($detachedPoint){$window.PlaceNearDrop($detachedPoint[0],$detachedPoint[1])}
     elseif($placement){$window.Place($placement)}
     # A window opening maximized fills its monitor at once; the entrance moves a restored window.
     [bool]$animateEntrance=-not $NoAnimation -and -not ($placement -and $placement.Maximized)
-    $info=$window.Info();$ui.Dpi=$info.Dpi;$ui.Width=$info.Width*96/$info.Dpi;$ui.Height=$info.Height*96/$info.Dpi;$ui.TextScale=[CodepadWindow]::TextScaleFactor()
+    $info=$window.Info();$ui.Dpi=$info.Dpi;$ui.Width=$info.Width*96/$info.Dpi;$ui.Height=$info.Height*96/$info.Dpi;$ui.TextScale=[PowerPadWindow]::TextScaleFactor()
     $graphics=Invoke-Graphics.Windows -Hwnd $window.Handle() -Width $info.Width -Height $info.Height -Dpi $info.Dpi
     
     Apply-WindowAppearance
-    $shortcutExists=[IO.File]::Exists([CodepadIdentity]::Shortcut())
+    $shortcutExists=[IO.File]::Exists([PowerPadIdentity]::Shortcut())
     Apply-WindowIcon ($settings.windowIcon -ne 'default' -or $shortcutExists)
     if($animateEntrance){$ui.BackdropActive=$false}
     if($animateEntrance){$travel=[int]$(if($DetachedSession){64}else{0});$ui.Entrance=$window.BeginEntrance(($settings.entranceAnimation -eq 'slide'),$travel);$initialEntrance=$window.Entrance(0);$null=Entrance-Easing 0.5}

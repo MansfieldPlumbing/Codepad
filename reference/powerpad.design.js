@@ -1,6 +1,6 @@
 "use strict";
 /**
- * Windows 11 Notepad - High-Performance Semantic Web Implementation
+ * Windows 11 PowerPad - High-Performance Semantic Web Implementation
  * Version: 11.2606.15.0
  * Self-Contained JavaScript Architecture with Integrated Fluent Stylesheet
  * Pure Vanilla JavaScript | Zero Third-Party Dependencies | Zero Bing/AI Integrations
@@ -12,20 +12,21 @@
     // --- Dynamic Fluent Stylesheet Injection ---
     const DESIGN_TOKENS = {
         spacing: {
-            titlebarHeight: '40px', menubarHeight: '38px', statusbarHeight: '28px',
+            titlebarHeight: '42px', menubarHeight: '38px', statusbarHeight: '37px',
+            minimumWindowWidth: '768px', minimumWindowHeight: '478px',
             editorPadding: '14px 16px', titlebarInset: '10px',
             menubarPadding: '0 8px', statusbarPadding: '0 16px'
         },
         typeScale: {
-            ui: '14px', menu: '13px', status: '12px', editor: '11pt',
+            ui: '14px', menu: '16px', status: '14px', editor: '11pt',
             dialogTitle: '18px'
         },
         colors: {
             dark: {
-                window: '#1f1f1f', titlebar: '#1f1f1f', menubar: '#1f1f1f',
-                editor: '#282828', tabActive: '#2c2c2c', tabHover: '#262626',
+                window: '#202020', titlebar: '#202020', menubar: '#2c2c2c',
+                editor: '#272727', tabActive: '#2c2c2c', tabHover: '#262626',
                 card: '#2d2d2d', flyout: '#2c2c2c', control: '#323232',
-                statusbar: '#1f1f1f', dialog: '#2c2c2c', textPrimary: '#ffffff',
+                statusbar: '#2c2c2c', dialog: '#2c2c2c', textPrimary: '#ffffff',
                 textSecondary: '#9d9d9d', accent: '#0090f1', selection: '#005fb8'
             },
             light: {
@@ -42,17 +43,22 @@
             light: { flyout: '0 8px 24px rgba(0, 0, 0, 0.15)', modal: '0 16px 36px rgba(0, 0, 0, 0.25)' }
         },
         motion: {
+            // MansfieldPlumbing feature addition. Native target: paint a complete opaque frame
+            // while hidden, start 24 px beyond the virtual desktop's right edge at alpha 0,
+            // then use this cubic for both position and opacity. At alpha 255 restore the
+            // ordinary HWND style and DWM material. DWMWA_BORDER_COLOR is COLOR_NONE.
+            windowEntrance: '320ms cubic-bezier(0.2, 0, 0, 1)',
             tabHover: '0.1s ease', menuHover: '0.1s ease',
             flyout: '0.1s ease-out', find: '0.12s ease-out', dialog: '0.15s ease-out'
         },
-        stylesheet: `/* Windows 11 Modern Notepad - WinUI 3 Fluent Integrated Stylesheet */
+        stylesheet: `/* Windows 11 Modern PowerPad - WinUI 3 Fluent Integrated Stylesheet */
 
 :root {
   /* WinUI 3 Fluent Dark Palette */
-  --bg-window: #1f1f1f;
-  --bg-titlebar: #1f1f1f;
-  --bg-menubar: #1f1f1f;
-  --bg-editor: #282828;
+  --bg-window: #202020;
+  --bg-titlebar: #202020;
+  --bg-menubar: #2c2c2c;
+  --bg-editor: #272727;
   --bg-tab-active: #2c2c2c;
   --bg-tab-hover: #262626;
   --bg-card: #2d2d2d;
@@ -62,7 +68,7 @@
   --bg-control: #323232;
   --bg-control-hover: #3c3c3c;
   --bg-control-active: #2a2a2a;
-  --bg-statusbar: #1f1f1f;
+  --bg-statusbar: #2c2c2c;
   --bg-dialog: #2c2c2c;
 
   --text-primary: #ffffff;
@@ -149,22 +155,25 @@ html, body {
 }
 
 /* Base Window Frame */
-.notepad-window {
+.powerpad-window {
   display: flex;
   flex-direction: column;
   width: 100vw;
   height: 100vh;
+  /* MansfieldPlumbing addition: keep the toolbar and settings usable when resized. */
+  min-width: 768px;
+  min-height: 478px;
   background-color: var(--bg-window);
   position: relative;
 }
 
 /* 1. Title Bar & Tabs Strip */
-.notepad-titlebar {
+.powerpad-titlebar {
   display: flex;
   align-items: center;
-  height: 40px;
+  height: 42px;
   background-color: var(--bg-titlebar);
-  padding: 0 0 0 10px;
+  padding: 0 0 0 16px;
   position: relative;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
@@ -178,22 +187,22 @@ html, body {
   overflow: hidden;
 }
 
-.notepad-app-icon {
+.powerpad-app-icon {
   width: 18px;
   height: 18px;
-  margin-right: 12px;
+  margin-right: 20px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.notepad-app-icon svg {
+.powerpad-app-icon svg {
   width: 100%;
   height: 100%;
 }
 
-.notepad-tabs-container {
+.powerpad-tabs-container {
   display: flex;
   align-items: flex-end;
   height: 100%;
@@ -201,16 +210,17 @@ html, body {
   overflow-y: hidden;
   scrollbar-width: none;
 }
-.notepad-tabs-container::-webkit-scrollbar {
+.powerpad-tabs-container::-webkit-scrollbar {
   display: none;
 }
 
-.notepad-tab {
+.powerpad-tab {
   display: flex;
   align-items: center;
-  height: 34px;
-  min-width: 130px;
-  max-width: 220px;
+  height: 32px;
+  width: 240px;
+  min-width: 240px;
+  max-width: 240px;
   padding: 0 8px 0 12px;
   background-color: transparent;
   color: var(--text-secondary);
@@ -218,16 +228,16 @@ html, body {
   cursor: pointer;
   position: relative;
   transition: background-color 0.1s ease, color 0.1s ease;
-  font-size: 12px;
+  font-size: 14px;
   margin-right: 2px;
 }
 
-.notepad-tab:hover {
+.powerpad-tab:hover {
   background-color: var(--bg-tab-hover);
   color: var(--text-primary);
 }
 
-.notepad-tab.active {
+.powerpad-tab.active {
   background-color: var(--bg-tab-active);
   color: var(--text-primary);
   border-top: 1px solid var(--border-subtle);
@@ -280,21 +290,21 @@ html, body {
   color: var(--text-primary);
 }
 
-.notepad-tab:hover .tab-close-btn,
-.notepad-tab.active .tab-close-btn {
+.powerpad-tab:hover .tab-close-btn,
+.powerpad-tab.active .tab-close-btn {
   display: flex;
 }
-.notepad-tab:hover .tab-dot,
-.notepad-tab.active .tab-dot {
+.powerpad-tab:hover .tab-dot,
+.powerpad-tab.active .tab-dot {
   display: none;
 }
-.notepad-tab.unsaved .tab-dot {
+.powerpad-tab.unsaved .tab-dot {
   display: block;
 }
-.notepad-tab.unsaved:hover .tab-dot {
+.powerpad-tab.unsaved:hover .tab-dot {
   display: none;
 }
-.notepad-tab.unsaved:hover .tab-close-btn {
+.powerpad-tab.unsaved:hover .tab-close-btn {
   display: flex;
 }
 
@@ -362,7 +372,7 @@ html, body {
 }
 
 /* 2. Menu Bar */
-.notepad-menubar {
+.powerpad-menubar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -380,6 +390,37 @@ html, body {
   align-items: center;
 }
 
+.menubar-center {
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  height: 32px;
+}
+
+.format-btn {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-primary);
+  background: transparent;
+  font: 16px 'Segoe Fluent Icons';
+  cursor: pointer;
+}
+
+.format-btn.wide { width: 56px; gap: 5px; }
+.format-btn:hover { background: var(--bg-control-hover); }
+.format-btn .chevron { font-size: 12px; }
+.format-btn.bold { font-weight: 700; font-family: var(--font-ui); }
+.format-btn.italic { font-style: italic; font-family: var(--font-ui); }
+.format-btn.strike { text-decoration: line-through; font-family: var(--font-ui); }
+
 .menu-item-btn {
   padding: 5px 10px;
   border-radius: 4px;
@@ -387,7 +428,7 @@ html, body {
   border: none;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: 16px;
   cursor: pointer;
   margin-right: 2px;
   transition: background-color 0.1s ease;
@@ -405,8 +446,8 @@ html, body {
 }
 
 .menu-action-btn {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 4px;
   background: transparent;
   border: none;
@@ -418,6 +459,10 @@ html, body {
   position: relative;
   transition: background-color 0.1s ease;
 }
+
+.menu-action-btn.writing-tools { width: 56px; }
+.menu-action-btn.copy-document { width: 32px; }
+.fluent-glyph { font-family: 'Segoe Fluent Icons'; font-size: 16px; line-height: 1; }
 
 .menu-action-btn:hover {
   background-color: var(--bg-control-hover);
@@ -571,7 +616,7 @@ html, body {
 }
 
 /* 4. Main Body: Editor & Find/Replace */
-.notepad-main-content {
+.powerpad-main-content {
   flex: 1;
   position: relative;
   display: flex;
@@ -757,15 +802,15 @@ html, body {
 }
 
 /* 5. Status Bar */
-.notepad-statusbar {
+.powerpad-statusbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 28px;
+  height: 37px;
   background-color: var(--bg-statusbar);
-  border-top: 1px solid var(--border-subtle);
-  padding: 0 16px;
-  font-size: 12px;
+  border-top: 0;
+  padding: 0 21px;
+  font-size: 14px;
   color: var(--text-secondary);
   z-index: 5;
   flex-shrink: 0;
@@ -777,6 +822,22 @@ html, body {
   align-items: center;
   height: 100%;
 }
+
+.statusbar-left { flex: 0 0 33%; }
+.statusbar-right { flex: 1; justify-content: space-between; }
+.statusbar-right .statusbar-item { flex: 1; }
+.statusbar-right #sb-zoom-level { flex: 0 0 67px; }
+
+/* MansfieldPlumbing feature additions; the native renderer supplies DWM materials. */
+[data-backdrop="acrylic"] .powerpad-titlebar,
+[data-backdrop="acrylic"] .powerpad-menubar { backdrop-filter: blur(20px); }
+[data-backdrop="reverseMica"] .powerpad-titlebar,
+[data-backdrop="reverseMica"] .powerpad-menubar { background-color: var(--bg-editor); }
+[data-corners="straight"] button,
+[data-corners="straight"] .powerpad-tab,
+[data-corners="straight"] .settings-card,
+[data-corners="straight"] .flyout-menu,
+[data-corners="straight"] .fluent-dialog { border-radius: 0; }
 
 .statusbar-item {
   display: flex;
@@ -803,7 +864,7 @@ html, body {
 }
 
 /* 6. Settings View */
-.notepad-settings-view {
+.powerpad-settings-view {
   position: absolute;
   top: 0;
   left: 0;
@@ -815,7 +876,7 @@ html, body {
   flex-direction: column;
 }
 
-.notepad-settings-view.open {
+.powerpad-settings-view.open {
   display: flex;
 }
 
@@ -864,17 +925,17 @@ html, body {
 .settings-scroll-area {
   flex: 1;
   overflow-y: auto;
-  padding: 24px 40px 60px 40px;
+  padding: 34px 59px 60px 59px;
   display: flex;
   justify-content: center;
 }
 
 .settings-layout-grid {
   display: grid;
-  grid-template-columns: 1fr 280px;
-  gap: 40px;
+  grid-template-columns: 1fr;
+  gap: 24px;
   width: 100%;
-  max-width: 1080px;
+  max-width: 650px;
 }
 
 .settings-main-col {
@@ -1298,9 +1359,9 @@ html, body {
 `
     };
     function ensureStylesInjected() {
-        if (!document.getElementById('notepad-fluent-styles')) {
+        if (!document.getElementById('powerpad-fluent-styles')) {
             const styleTag = document.createElement('style');
-            styleTag.id = 'notepad-fluent-styles';
+            styleTag.id = 'powerpad-fluent-styles';
             styleTag.textContent = DESIGN_TOKENS.stylesheet;
             document.head.appendChild(styleTag);
         }
@@ -1335,7 +1396,7 @@ html, body {
     };
     // --- Default State Definition ---
     const DEFAULT_SETTINGS = {
-        theme: 'dark',
+        theme: 'system',
         fontFamily: 'Consolas',
         fontStyle: 'Regular',
         fontSize: '11',
@@ -1346,9 +1407,12 @@ html, body {
         recentFilesEnabled: false,
         spellCheck: true,
         showStatusBar: true,
-        zoom: 100
+        zoom: 100,
+        backdrop: 'mica',
+        cornerStyle: 'curved',
+        copyMode: 'text'
     };
-    class NotepadApp {
+    class PowerPadApp {
         container;
         settings;
         tabs;
@@ -1360,7 +1424,7 @@ html, body {
         dom;
         constructor(container) {
             ensureStylesInjected();
-            this.container = container || document.getElementById('notepad-root') || document.body;
+            this.container = container || document.getElementById('powerpad-root') || document.body;
             this.settings = this.loadSettings();
             this.tabs = [];
             this.activeTabId = null;
@@ -1382,7 +1446,7 @@ html, body {
         // --- Settings & Persistence ---
         loadSettings() {
             try {
-                const saved = localStorage.getItem('win11_notepad_settings');
+                const saved = localStorage.getItem('win11_powerpad_settings');
                 return saved ? Object.assign({}, DEFAULT_SETTINGS, JSON.parse(saved)) : Object.assign({}, DEFAULT_SETTINGS);
             }
             catch (e) {
@@ -1391,14 +1455,14 @@ html, body {
         }
         saveSettings() {
             try {
-                localStorage.setItem('win11_notepad_settings', JSON.stringify(this.settings));
+                localStorage.setItem('win11_powerpad_settings', JSON.stringify(this.settings));
             }
             catch (e) { }
         }
         loadSavedSession() {
             if (this.settings.startupOption === 'continueSession') {
                 try {
-                    const saved = localStorage.getItem('win11_notepad_session');
+                    const saved = localStorage.getItem('win11_powerpad_session');
                     if (saved) {
                         const data = JSON.parse(saved);
                         if (Array.isArray(data.tabs) && data.tabs.length > 0) {
@@ -1419,7 +1483,7 @@ html, body {
                     isModified: false,
                     filePath: null,
                     encoding: 'UTF-8',
-                    lineEnding: 'Unix (LF)',
+                    lineEnding: 'Windows (CRLF)',
                     cursorLine: 1,
                     cursorCol: 1,
                     isMarkdown: false
@@ -1434,7 +1498,7 @@ html, body {
                         nextTabId: this.nextTabId,
                         activeTabId: this.activeTabId
                     };
-                    localStorage.setItem('win11_notepad_session', JSON.stringify(data));
+                    localStorage.setItem('win11_powerpad_session', JSON.stringify(data));
                 }
                 catch (e) { }
             }
@@ -1456,14 +1520,16 @@ html, body {
                 theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
             }
             document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.setAttribute('data-backdrop', this.settings.backdrop);
+            document.documentElement.setAttribute('data-corners', this.settings.cornerStyle);
         }
         renderAppSkeleton() {
             this.container.innerHTML = `
         <!-- Titlebar with Tabs & Window Controls -->
-        <header class="notepad-titlebar">
+        <header class="powerpad-titlebar">
           <div class="titlebar-left">
-            <div class="notepad-app-icon" title="Notepad">${ICONS.app}</div>
-            <div class="notepad-tabs-container" id="tabs-container"></div>
+            <div class="powerpad-app-icon" title="PowerPad">${ICONS.app}</div>
+            <div class="powerpad-tabs-container" id="tabs-container"></div>
             <button class="add-tab-btn" id="btn-add-tab" title="New tab (Ctrl+N)">${ICONS.plus}</button>
           </div>
           <div class="window-controls">
@@ -1474,17 +1540,30 @@ html, body {
         </header>
 
         <!-- Menu Bar -->
-        <nav class="notepad-menubar">
+        <nav class="powerpad-menubar">
           <div class="menubar-left">
             <button class="menu-item-btn" id="menu-btn-file">File</button>
             <button class="menu-item-btn" id="menu-btn-edit">Edit</button>
             <button class="menu-item-btn" id="menu-btn-view">View</button>
           </div>
+          <div class="menubar-center" aria-label="Text formatting">
+            <button class="format-btn wide" title="Headings" aria-label="Headings"><span class="fluent-glyph">&#xEA19;</span><span class="chevron">⌄</span></button>
+            <button class="format-btn wide" title="Lists" aria-label="Lists"><span class="fluent-glyph">&#xE8FD;</span><span class="chevron">⌄</span></button>
+            <button class="format-btn bold" title="Bold (Ctrl+B)" aria-label="Bold">B</button>
+            <button class="format-btn italic" title="Italic (Ctrl+I)" aria-label="Italic">I</button>
+            <button class="format-btn strike" title="Strikethrough (Ctrl+Shift+X)" aria-label="Strikethrough">S</button>
+            <button class="format-btn" title="Link (Ctrl+K)" aria-label="Link"><span class="fluent-glyph">&#xE71B;</span></button>
+            <button class="format-btn" title="More options" aria-label="More options"><span class="fluent-glyph">&#xE712;</span></button>
+          </div>
           <div class="menubar-right">
+            <!-- MansfieldPlumbing feature addition: whole-document Copy, controlled by Settings. -->
+            <button class="menu-action-btn copy-document" id="btn-copy-document" title="Copy whole document" aria-label="Copy whole document"><span class="fluent-glyph">&#xE8C8;</span></button>
+            <button class="menu-action-btn writing-tools" title="Writing tools" aria-label="Writing tools"><span class="fluent-glyph">&#xF6C7;</span><span class="chevron">⌄</span></button>
             <button class="menu-action-btn" id="btn-whats-new" title="What's new">
-              ${ICONS.megaphone}
+              <span class="fluent-glyph">&#xE789;</span>
               <span class="notification-badge-dot"></span>
             </button>
+            <button class="menu-action-btn" title="User avatar" aria-label="User avatar"><span class="fluent-glyph">&#xE77B;</span></button>
             <button class="menu-action-btn" id="btn-settings-toggle" title="Settings">
               ${ICONS.gear}
             </button>
@@ -1654,7 +1733,7 @@ html, body {
         </nav>
 
         <!-- Main Workspace Body -->
-        <main class="notepad-main-content">
+        <main class="powerpad-main-content">
           <div class="editor-view-container">
             <textarea
               class="editor-textarea ${this.settings.wordWrap ? 'wrap' : 'nowrap'}"
@@ -1691,7 +1770,7 @@ html, body {
         </main>
 
         <!-- Status Bar -->
-        <footer class="notepad-statusbar" id="notepad-statusbar">
+        <footer class="powerpad-statusbar" id="powerpad-statusbar">
           <div class="statusbar-left">
             <div class="statusbar-item" id="sb-cursor-pos">Ln 1, Col 1</div>
             <div class="statusbar-divider"></div>
@@ -1709,12 +1788,12 @@ html, body {
         </footer>
 
         <!-- Settings View (Default Closed Accordions) -->
-        <div class="notepad-settings-view" id="settings-view">
+        <div class="powerpad-settings-view" id="settings-view">
           <header class="settings-titlebar">
             <button class="settings-back-btn" id="settings-btn-back" title="Back">${ICONS.back}</button>
             <div class="settings-titlebar-name">
-              <div class="notepad-app-icon">${ICONS.app}</div>
-              <span>Notepad</span>
+              <div class="powerpad-app-icon">${ICONS.app}</div>
+              <span>PowerPad</span>
             </div>
             <div class="window-controls">
               <button class="win-btn win-minimize">${ICONS.minimize}</button>
@@ -1744,6 +1823,50 @@ html, body {
                       <option value="light">Light</option>
                       <option value="system">Use system setting</option>
                     </select>
+                  </div>
+                </div>
+
+                <!-- MansfieldPlumbing feature addition: DWM backdrop material in the native renderer.
+                     Reverse Mica maps to QuickPS MicaAlt / DWMWA_SYSTEMBACKDROP_TYPE 4. -->
+                <div class="settings-card">
+                  <div class="settings-card-header">
+                    <div class="card-info-left"><div class="card-text-titles">
+                      <div class="card-primary-title">Window backdrop</div>
+                      <div class="card-subtitle">Choose the material behind the window</div>
+                    </div></div>
+                    <select class="fluent-select" id="setting-backdrop-select">
+                      <option value="mica">Mica</option>
+                      <option value="acrylic">Acrylic</option>
+                      <option value="reverseMica">Reverse Mica</option>
+                    </select>
+                  </div>
+                </div>
+                <!-- MansfieldPlumbing feature addition: corner geometry. -->
+                <div class="settings-card">
+                  <div class="settings-card-header">
+                    <div class="card-info-left"><div class="card-text-titles">
+                      <div class="card-primary-title">Corners</div>
+                      <div class="card-subtitle">Choose curved or straight control corners</div>
+                    </div></div>
+                    <select class="fluent-select" id="setting-corner-select">
+                      <option value="curved">Curved</option>
+                      <option value="straight">Straight</option>
+                    </select>
+                  </div>
+                </div>
+                <!-- MansfieldPlumbing feature addition: one-click whole-document Copy. No selection is required. -->
+                <div class="settings-section-header">Copy</div>
+                <div class="settings-card">
+                  <div class="settings-card-header">
+                    <div class="card-info-left"><div class="card-text-titles">
+                      <div class="card-primary-title">Copy document as .txt file</div>
+                      <div class="card-subtitle">Copy always uses the whole active document. Choose text or a .txt file.</div>
+                    </div></div>
+                    <div class="fluent-toggle-wrapper ${this.settings.copyMode === 'file' ? 'on' : ''}"
+                         id="toggle-setting-copy-mode" role="switch" aria-checked="${this.settings.copyMode === 'file'}">
+                      <div class="toggle-switch"><div class="toggle-knob"></div></div>
+                      <span class="toggle-label">${this.settings.copyMode === 'file' ? '.txt file' : 'Text'}</span>
+                    </div>
                   </div>
                 </div>
 
@@ -1836,8 +1959,8 @@ html, body {
                   </div>
                 </div>
 
-                <!-- Opening Notepad -->
-                <div class="settings-section-header">Opening Notepad</div>
+                <!-- Opening PowerPad -->
+                <div class="settings-section-header">Opening PowerPad</div>
 
                 <!-- Opening Files Dropdown Card -->
                 <div class="settings-card">
@@ -1856,13 +1979,13 @@ html, body {
                   </div>
                 </div>
 
-                <!-- When Notepad Starts Accordion Card (Default Closed) -->
+                <!-- When PowerPad Starts Accordion Card (Default Closed) -->
                 <div class="settings-card expandable" id="card-startup-setting">
                   <div class="settings-card-header" id="header-startup-setting">
                     <div class="card-info-left">
                       <div class="card-icon">${ICONS.tabsApp}</div>
                       <div class="card-text-titles">
-                        <div class="card-primary-title">When Notepad starts</div>
+                        <div class="card-primary-title">When PowerPad starts</div>
                       </div>
                     </div>
                     <button class="accordion-toggle-btn" id="btn-startup-accordion">${ICONS.chevronDown}</button>
@@ -1918,14 +2041,13 @@ html, body {
               <!-- About Side Column -->
               <div class="settings-side-col">
                 <div class="about-header">About this app</div>
-                <div class="about-app-name">Windows Notepad 11.2606.15.0</div>
-                <div class="about-copyright">&copy; 2026 Microsoft. All rights reserved.</div>
+                <div class="about-app-name">PowerPad-PS1 by MansfieldPlumbing</div>
+                <div class="about-copyright">Built by MansfieldPlumbing · 2026</div>
 
                 <div class="about-links">
-                  <a class="about-link" href="https://www.microsoft.com/useterms" target="_blank" rel="noopener">Microsoft Software License Terms</a>
-                  <a class="about-link" href="https://www.microsoft.com/servicesagreement" target="_blank" rel="noopener">Microsoft Services Agreement</a>
-                  <a class="about-link" href="https://privacy.microsoft.com" target="_blank" rel="noopener">Microsoft Privacy Statement</a>
-                  <a class="about-link" href="#acknowledgments" id="link-third-party">Third-Party Software Acknowledgments</a>
+                  <a class="about-link" href="https://github.com/MansfieldPlumbing/JS2PS" target="_blank" rel="noopener">MansfieldPlumbing / JS2PS</a>
+                  <a class="about-link" href="https://github.com/MansfieldPlumbing/QuickPS" target="_blank" rel="noopener">MansfieldPlumbing / QuickPS</a>
+                  <a class="about-link" href="../QuickPS-LICENSE" target="_blank" rel="noopener">QuickPS license</a>
                 </div>
 
                 <div class="about-buttons">
@@ -1938,9 +2060,9 @@ html, body {
         </div>
 
         <!-- Semantic Fluent Modal Dialog Container -->
-        <div class="modal-overlay" id="notepad-modal">
+        <div class="modal-overlay" id="powerpad-modal">
           <div class="fluent-dialog" id="fluent-dialog-box">
-            <div class="dialog-title" id="dialog-title-text">Notepad</div>
+            <div class="dialog-title" id="dialog-title-text">PowerPad</div>
             <div class="dialog-message" id="dialog-message-text">Do you want to save changes?</div>
             <div id="dialog-custom-body"></div>
             <div class="dialog-buttons" id="dialog-btn-container"></div>
@@ -1964,7 +2086,7 @@ html, body {
                 btnSettingsToggle: document.getElementById('btn-settings-toggle'),
                 settingsView: document.getElementById('settings-view'),
                 settingsBtnBack: document.getElementById('settings-btn-back'),
-                statusBar: document.getElementById('notepad-statusbar'),
+                statusBar: document.getElementById('powerpad-statusbar'),
                 sbCursorPos: document.getElementById('sb-cursor-pos'),
                 sbCharCount: document.getElementById('sb-char-count'),
                 sbDocType: document.getElementById('sb-doc-type'),
@@ -1986,7 +2108,7 @@ html, body {
                 findBtnClose: document.getElementById('find-btn-close'),
                 btnDoReplace: document.getElementById('btn-do-replace'),
                 btnDoReplaceAll: document.getElementById('btn-do-replace-all'),
-                modalOverlay: document.getElementById('notepad-modal'),
+                modalOverlay: document.getElementById('powerpad-modal'),
                 dialogTitle: document.getElementById('dialog-title-text'),
                 dialogMessage: document.getElementById('dialog-message-text'),
                 dialogCustomBody: document.getElementById('dialog-custom-body'),
@@ -2003,7 +2125,7 @@ html, body {
             this.dom.tabsContainer.innerHTML = '';
             this.tabs.forEach(tab => {
                 const tabEl = document.createElement('div');
-                tabEl.className = `notepad-tab ${tab.id === this.activeTabId ? 'active' : ''} ${tab.isModified ? 'unsaved' : ''}`;
+                tabEl.className = `powerpad-tab ${tab.id === this.activeTabId ? 'active' : ''} ${tab.isModified ? 'unsaved' : ''}`;
                 tabEl.dataset.tabId = String(tab.id);
                 tabEl.title = tab.filePath || tab.title;
                 tabEl.innerHTML = `
@@ -2033,7 +2155,7 @@ html, body {
                 isModified: false,
                 filePath: filePath,
                 encoding: 'UTF-8',
-                lineEnding: content.includes('\r\n') ? 'Windows (CRLF)' : 'Unix (LF)',
+                lineEnding: !content || content.includes('\r\n') ? 'Windows (CRLF)' : 'Unix (LF)',
                 cursorLine: 1,
                 cursorCol: 1,
                 isMarkdown: isMarkdown
@@ -2067,7 +2189,7 @@ html, body {
                 return;
             if (tab.isModified) {
                 this.showModal({
-                    title: 'Notepad',
+                    title: 'PowerPad',
                     message: `Do you want to save changes to ${tab.title}?`,
                     buttons: [
                         { text: 'Save', primary: true, action: async () => {
@@ -2496,11 +2618,31 @@ html, body {
             this.dom.settingsView.classList.remove('open');
             this.dom.editor.focus();
         }
+        updateCopyButton() {
+            const button = document.getElementById('btn-copy-document');
+            if (!button)
+                return;
+            const fileMode = this.settings.copyMode === 'file';
+            const icon = document.createElement('span');
+            icon.className = 'fluent-glyph';
+            icon.textContent = String.fromCharCode(0xE8C8); // Segoe Fluent Icons: Copy
+            button.replaceChildren(icon);
+            const description = fileMode ? 'Copy whole document as .txt file' : 'Copy whole document';
+            button.title = description;
+            button.setAttribute('aria-label', description);
+        }
         syncSettingsUI() {
             // Theme
             const themeSelect = document.getElementById('setting-theme-select');
             if (themeSelect)
                 themeSelect.value = this.settings.theme;
+            document.getElementById('setting-backdrop-select').value = this.settings.backdrop;
+            document.getElementById('setting-corner-select').value = this.settings.cornerStyle;
+            this.updateToggleState('toggle-setting-copy-mode', this.settings.copyMode === 'file');
+            const copyLabel = document.querySelector('#toggle-setting-copy-mode .toggle-label');
+            if (copyLabel)
+                copyLabel.textContent = this.settings.copyMode === 'file' ? '.txt file' : 'Text';
+            this.updateCopyButton();
             // Font
             const fontFam = document.getElementById('setting-font-family');
             if (fontFam)
@@ -2613,7 +2755,7 @@ html, body {
                 const hasUnsaved = this.tabs.some(t => t.isModified);
                 if (hasUnsaved) {
                     this.showModal({
-                        title: 'Notepad',
+                        title: 'PowerPad',
                         message: 'You have unsaved changes. Do you want to save before closing?',
                         buttons: [
                             { text: 'Save All', primary: true, action: () => { this.saveAllTabs(); window.close(); } },
@@ -2661,7 +2803,7 @@ html, body {
                 settingsWinClose.addEventListener('click', () => this.closeSettings());
             // Outside click closes menus
             window.addEventListener('click', (e) => {
-                if (!e.target.closest('.notepad-menubar') && !e.target.closest('.flyout-menu')) {
+                if (!e.target.closest('.powerpad-menubar') && !e.target.closest('.flyout-menu')) {
                     this.closeMenus();
                 }
             });
@@ -2736,6 +2878,27 @@ html, body {
                 this.applyTheme();
                 this.saveSettings();
             });
+            document.getElementById('setting-backdrop-select').addEventListener('change', (e) => {
+                this.settings.backdrop = e.target.value;
+                this.applyTheme();
+                this.saveSettings();
+            });
+            document.getElementById('setting-corner-select').addEventListener('change', (e) => {
+                this.settings.cornerStyle = e.target.value;
+                this.applyTheme();
+                this.saveSettings();
+            });
+            document.getElementById('toggle-setting-copy-mode').addEventListener('click', () => {
+                this.settings.copyMode = this.settings.copyMode === 'text' ? 'file' : 'text';
+                this.updateToggleState('toggle-setting-copy-mode', this.settings.copyMode === 'file');
+                document.getElementById('toggle-setting-copy-mode').setAttribute('aria-checked', String(this.settings.copyMode === 'file'));
+                const label = document.querySelector('#toggle-setting-copy-mode .toggle-label');
+                if (label)
+                    label.textContent = this.settings.copyMode === 'file' ? '.txt file' : 'Text';
+                this.updateCopyButton();
+                this.saveSettings();
+            });
+            document.getElementById('btn-copy-document').addEventListener('click', () => this.handleAction('copyDocument'));
             const updateFontSettings = () => {
                 this.settings.fontFamily = document.getElementById('setting-font-family').value;
                 this.settings.fontStyle = document.getElementById('setting-font-style').value;
@@ -3029,6 +3192,22 @@ html, body {
                     this.updateStatusBar();
                     this.updateToggleState('toggle-setting-wordwrap', this.settings.wordWrap);
                     break;
+                case 'copyDocument': {
+                    const content = this.getActiveTab()?.content ?? '';
+                    if (this.settings.copyMode === 'text') {
+                        void navigator.clipboard.writeText(content);
+                    }
+                    else {
+                        // Feature addition: native renderer must place a .txt file in CF_HDROP.
+                        // Browser preview cannot set the Windows file-drop clipboard format.
+                        this.showModal({
+                            title: 'Copy as .txt file',
+                            message: 'This copy mode is available in the native PowerPad-PS1 renderer.',
+                            buttons: [{ text: 'Close', primary: true, action: () => { } }]
+                        });
+                    }
+                    break;
+                }
                 case 'toggleMarkdownPreview':
                     this.showMarkdownPreview();
                     break;
@@ -3072,12 +3251,12 @@ html, body {
     }
     // Auto-initialize when DOM is ready
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', () => new NotepadApp());
+        document.addEventListener('DOMContentLoaded', () => new PowerPadApp());
     }
     else {
-        new NotepadApp();
+        new PowerPadApp();
     }
     // Export for modular usage
-    window.NotepadApp = NotepadApp;
+    window.PowerPadApp = PowerPadApp;
 })();
-//# sourceMappingURL=notepad.compiled.js.map
+//# sourceMappingURL=powerpad.design.js.map

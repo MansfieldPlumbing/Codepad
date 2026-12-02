@@ -5,7 +5,7 @@
       <T>System.Object</T>
     </TN>
     <MS>
-      <S N="Telos">It's Notepad until it isn't.</S>
+      <S N="Telos">It's PowerPad until it isn't.</S>
       <Obj N="InteractionContract" RefId="1">
         <TN RefId="1">
           <T>System.Object[]</T>

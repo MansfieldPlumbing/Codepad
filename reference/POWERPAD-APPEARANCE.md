@@ -1,6 +1,6 @@
 # Appearance settings
 
-Codepad keeps application surface colors, syntax colors, and the terminal palette in separate settings. Syntax presets affect token ink. The existing document profile supplies document foreground, background, cursor, and selection defaults independently of the syntax selection.
+PowerPad keeps application surface colors, syntax colors, and the terminal palette in separate settings. Syntax presets affect token ink. The existing document profile supplies document foreground, background, cursor, and selection defaults independently of the syntax selection.
 
 ## Windows Terminal
 
@@ -8,11 +8,11 @@ The 16 bundled terminal schemes are from Microsoft's [defaults.json](https://git
 
 The settings reference is Windows Terminal revision `d000b62a5eda3c3082376e3bdd7b13134f4276c9`. The scheme catalog is global, profiles reference schemes by name, and the runtime adapter applies the theme-specific scheme before explicit foreground, background, cursor, and selection overrides. The settings editor distinguishes managing schemes from assigning them. [Runtime resolution](https://github.com/microsoft/terminal/blob/d000b62a5eda3c3082376e3bdd7b13134f4276c9/src/cascadia/TerminalSettingsAppAdapterLib/TerminalSettings.cpp#L216-L294) · [Scheme management](https://github.com/microsoft/terminal/blob/d000b62a5eda3c3082376e3bdd7b13134f4276c9/src/cascadia/TerminalSettingsEditor/ColorSchemesPageViewModel.cpp)
 
-Codepad has separate Color schemes and Syntax pages in its fixed category rail. The scheme view pairs normal and bright ANSI swatches with terminal roles and application gradient corners. Syntax shows token colors and a live sample rendered through the selected language's lexer. Change the sample through the searchable language picker. The language catalog also drives file detection and View → Language.
+PowerPad has separate Color schemes and Syntax pages in its fixed category rail. The scheme view pairs normal and bright ANSI swatches with terminal roles and application gradient corners. Syntax shows token colors and a live sample rendered through the selected language's lexer. Change the sample through the searchable language picker. The language catalog also drives file detection and View → Language.
 
 ## Syntax mapping
 
-The Visual Studio Dark+ and Light+ color presets map a subset of the [VS Code default definitions](https://github.com/microsoft/vscode/tree/0f8fa0e451656f88bee144eb40e935067f7e71ad/extensions/theme-defaults/themes) at revision `0f8fa0e451656f88bee144eb40e935067f7e71ad`. They use colors from the base and included themes. Codepad resolves the existing lexical classes by slot.
+The Visual Studio Dark+ and Light+ color presets map a subset of the [VS Code default definitions](https://github.com/microsoft/vscode/tree/0f8fa0e451656f88bee144eb40e935067f7e71ad/extensions/theme-defaults/themes) at revision `0f8fa0e451656f88bee144eb40e935067f7e71ad`. They use colors from the base and included themes. PowerPad resolves the existing lexical classes by slot.
 
 | Existing slot | Settings label | Representative VS Code scope |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ An old INI with active ANSI overrides is copied into the custom syntax palette o
 
 ## Third-party notices
 
-The following licenses cover the upstream color data used in Codepad.
+The following licenses cover the upstream color data used in PowerPad.
 
 ### Windows Terminal
 

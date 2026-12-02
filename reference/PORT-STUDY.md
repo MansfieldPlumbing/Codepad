@@ -1,4 +1,4 @@
-# Notepad: PowerShell port study
+# PowerPad: PowerShell port study
 
 Studied October 16, 2026. This is a design study and an executable data extraction, not a completed native application. The supplied HTML is the fidelity reference, including its generated HTML, CSS, SVG, and interactive states.
 
@@ -10,15 +10,15 @@ This is feasible as a staged native implementation, but exact visual parity is a
 
 ## Evidence and delivered files
 
-- `notepad.html`: unchanged reference; 101,175 bytes and 3,095 lines when split on LF.
+- `powerpad.html`: unchanged reference; 101,175 bytes and 3,095 lines when split on LF.
 - Source Git blob: `9786ee25a52ba6ee9dc984e6dbe4809b63bc216e`.
 - Source SHA-256: `3f0981401c086bc4eb9d1bb0c8716ac57797c59b1b30e3078c07f820044236e7`.
 - QuickPS local commit inspected: `62747ebf088d79fd45e704a09bfcdc5e998f6dfc`.
 - Read QuickPS README, WORKORDER, Native, Window, Composition, demonstration composition/presentation flows, and verification constraints. Existing untracked SoundRecorder files were left alone.
-- `Notepad.Design.ps1`: executable extraction containing restricted `data { ... }` literal data. Includes ordered stylesheet blocks/declarations, exact raw CSS, SVG strings, the static generated view tree, original view templates, binding expressions, defaults, menu actions, and source method locations.
+- `PowerPad.Design.ps1`: executable extraction containing restricted `data { ... }` literal data. Includes ordered stylesheet blocks/declarations, exact raw CSS, SVG strings, the static generated view tree, original view templates, binding expressions, defaults, menu actions, and source method locations.
 - `extract-design.cjs`: reproducible extractor for this specific source. It is a study utility, not part of the proposed application runtime or a general HTML/CSS parser.
 - `Verify-Design.ps1`: validates restricted data syntax, reference hash, and complete JSON value round-trip.
-- `Notepad.Contracts.ts`: proposed interface vocabulary for an optional typed intermediate; not a translated implementation.
+- `PowerPad.Contracts.ts`: proposed interface vocabulary for an optional typed intermediate; not a translated implementation.
 
 Inventory: 156 top-level stylesheet blocks (including one keyframes block), 749 declarations including keyframes, 25 SVG icon entries, 353 static generated view nodes including symbolic SVG references, 72 static IDs, 12 dynamic skeleton expressions, 32 unique menu actions, 42 class methods including the constructor. Runtime tabs, modal controls and Markdown elements are additional instantiated nodes, not included in the static count.
 
@@ -48,7 +48,7 @@ The source has limited accessibility: many menu rows, tabs, toggles, and radio c
 
 ## Inline PSD1: keep the full style semantics
 
-`$Design = data { @{ ... } }` inside the PS1 gives literal, restricted data without a separate PSD1 dependency. Keep application callbacks outside it. The supplied `Notepad.Design.ps1` demonstrates this with the entire extracted design.
+`$Design = data { @{ ... } }` inside the PS1 gives literal, restricted data without a separate PSD1 dependency. Keep application callbacks outside it. The supplied `PowerPad.Design.ps1` demonstrates this with the entire extracted design.
 
 A selector-keyed hashtable alone loses duplicate rules and declaration order. Use an ordered array of rule records, with ordered declaration records and nested keyframes. Keep CSS values as authored strings in the first representation: `11pt`, `rgba(...)`, `var(...)`, percentages and compound shorthands must not be guessed into integers. Compile those records once into the renderer's measured styles, not repeatedly during every paint.
 
@@ -143,7 +143,7 @@ Appearance is fixed by the user's requirement. Existing behavioral defects shoul
 
 Use a typed intermediate if it makes document identity, editor snapshots, selection affinity, effect completion, view state and native-facing interfaces explicit. Keep the current HTML/CSS as the visual oracle. First isolate state transitions and host adapters in the original JS, annotate/check it or port that small boundary to TS, then replay the same commands in PS1. Do not rewrite the entire DOM application in TS merely to translate syntax a second time.
 
-`Notepad.Contracts.ts` sketches those boundaries. It deliberately distinguishes persisted document state from native handles, an editor snapshot from the whole application, paint geometry from hit regions, and a requested save from a completed save. These distinctions address concrete problems in the source. The final PS1 can express the same concepts with private functions, scriptblocks, hashtables and explicitly typed native arguments. TypeScript need not ship with it.
+`PowerPad.Contracts.ts` sketches those boundaries. It deliberately distinguishes persisted document state from native handles, an editor snapshot from the whole application, paint geometry from hit regions, and a requested save from a completed save. These distinctions address concrete problems in the source. The final PS1 can express the same concepts with private functions, scriptblocks, hashtables and explicitly typed native arguments. TypeScript need not ship with it.
 
 ## Implementation sequence and acceptance
 
@@ -151,7 +151,7 @@ Use a typed intermediate if it makes document identity, editor snapshots, select
 2. Prove an invoked PS1 creating a native window, receiving input safely on its UI thread, and rendering DirectWrite text plus the exact icon paths. Match one caret's geometry and one wrapped selection before building the rest of the application. This is the first feasibility gate.
 3. Implement this file's layout/style subset and retained state. Match empty dark/light views, tabs, flyouts, settings and dialogs at multiple sizes and DPI values. Keep measure/arrange and hit testing deterministic and independently inspectable.
 4. Port document/edit/find transitions, add correct target-document save outcomes, and replay fixtures against the browser/typed reference. Clearly mark source defects corrected by the native app.
-5. Complete text input services, clipboard, undo, IME, accessibility, file dialogs, persistence and printing. Bind missing OS mechanisms directly as QuickPS components; keep app policy in Notepad.ps1.
+5. Complete text input services, clipboard, undo, IME, accessibility, file dialogs, persistence and printing. Bind missing OS mechanisms directly as QuickPS components; keep app policy in PowerPad.ps1.
 6. Demonstrate fidelity through screenshots, text metrics and interaction traces. Only then optimize repaint area or buffering.
 
 The verification matrix should include: dark/light/system theme; hovered/pressed/disabled states; active/inactive clean/dirty tabs; long titles and tab overflow; all menus/submenus; find empty/no-result/multiple matches with case/wrap; replace; Go To; cancel/save/discard prompts; both accordions; all font families/styles/sizes; 20/100/500% zoom; word wrap; statusbar visibility; light scrollbars; Markdown preview; resize and scrolling.
