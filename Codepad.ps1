@@ -536,7 +536,8 @@ class CodepadModel {
             }
         }
         if (-not $this.modelState.Tabs.Count) { $null = $this.NewTab() }
-        $this.Find()
+        $find=$this.Active().View.Find
+        if($find.Open -and ($find.Stale -or $find.DocumentId -ne $this.modelState.ActiveId)){$this.Find()}
     }
 
     [void] SmartHome([bool]$Extend){
@@ -1455,6 +1456,17 @@ try{
     $origin.View.Find.Query='abc'
     $clone=$workspace.DuplicateTab($origin.Id)
     Assert ($clone.Id -ne $origin.Id -and [object]::ReferenceEquals($origin.Document,$clone.Document) -and ![object]::ReferenceEquals($origin.View,$clone.View)) 'Duplicate must share only the document.'
+    $findModel=[CodepadModel]::new([CodepadSettings]::new())
+    $findTab=$findModel.NewTab('retained','needle')
+    $findTab.View.Find.Query='needle'
+    $findTab.View.Find.Stale=$true
+    $findTemp=$findModel.NewTab('temporary','')
+    $findModel.CloseTab($findTemp.Id)
+    Assert ($findTab.View.Find.Stale -and $findTab.View.Find.Matches.Length -eq 0) 'Closing a tab ran a hidden find.'
+    $findTab.View.Find.Open=$true
+    $findTemp=$findModel.NewTab('temporary','')
+    $findModel.CloseTab($findTemp.Id)
+    Assert (!$findTab.View.Find.Stale -and $findTab.View.Find.Matches.Length -eq 1) 'Closing a tab failed to refresh visible find.'
     $lineIndex=$origin.Document.LineStarts()
     Assert ([object]::ReferenceEquals($lineIndex,$clone.Document.LineStarts())) 'Shared views rebuilt one revision of the line index.'
     Assert ($clone.View.Zoom -eq 170 -and !$clone.View.Wrap -and $clone.View.Formatted -and $clone.View.ScrollY -eq 4) 'Duplicate did not inherit viewport preferences.'
@@ -1799,6 +1811,7 @@ class CodepadWindowEvent {
     [bool]$Ctrl
     [bool]$Shift
     [bool]$Alt
+    [bool]$RightAlt
 }
 
 class CodepadTabDrop {
@@ -2452,6 +2465,7 @@ class CodepadWindow {
                 $event.Ctrl = ([CodepadWindow]::GetKeyState(0x11) -band 0x8000) -ne 0
                 $event.Shift = ([CodepadWindow]::GetKeyState(0x10) -band 0x8000) -ne 0
                 $event.Alt = ([CodepadWindow]::GetKeyState(0x12) -band 0x8000) -ne 0
+                $event.RightAlt = ([CodepadWindow]::GetKeyState(0xA5) -band 0x8000) -ne 0
                 $this.QueueEvent($event)
                 return [IntPtr]::Zero
             }
@@ -4922,6 +4936,7 @@ class CodepadDocument {
     }
 
     [int] LineCount() {
+        if($null -ne $this.cachedLineStarts){return $this.cachedLineStarts.Length}
         [int] $breaks = 0
         for ([int] $i = 0; $i -lt $this.Pieces.Count; $i++) { $breaks = $breaks + $this.Pieces[$i].LineBreaks }
         return $breaks + 1
@@ -4930,6 +4945,10 @@ class CodepadDocument {
     # Position of the first character of a zero-based line.
     [int] LineStart([int] $line) {
         if ($line -le 0) { return 0 }
+        if($null -ne $this.cachedLineStarts){
+            if($line -lt $this.cachedLineStarts.Length){return $this.cachedLineStarts[$line]}
+            return $this.Length
+        }
         [int] $offset = 0
         [int] $seen = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
@@ -4947,6 +4966,15 @@ class CodepadDocument {
     }
 
     [int] LineOf([int] $position) {
+        if($null -ne $this.cachedLineStarts){
+            $first=0
+            $last=$this.cachedLineStarts.Length-1
+            while($first -lt $last){
+                $mid=$first+(($last-$first+1) -shr 1)
+                if($this.cachedLineStarts[$mid] -le $position){$first=$mid}else{$last=$mid-1}
+            }
+            return $first
+        }
         [int] $offset = 0
         [int] $line = 0
         for ([int] $index = 0; $index -lt $this.Pieces.Count; $index++) {
@@ -10637,6 +10665,11 @@ function Set-EditorViewport([CodepadTab]$Tab,[bool]$Right){
     $ui.ScrollTrack=$Tab.View.ScrollTrack
 }
 
+function Test-CodeViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport){
+    $formatted=$Tab.Document.Markdown -and $Viewport.Formatted
+    return !$formatted -and ($null -ne [CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Viewport.LanguageId) -or $Tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal))
+}
+
 function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[double]$X,[double]$Width,[double]$H,[bool]$Right){
     $active=[object]::ReferenceEquals($Tab.View,$Viewport)
     $Viewport.Rect=@($X,80.0,$Width,$H)
@@ -10656,7 +10689,7 @@ function Paint-EditorViewport([CodepadTab]$Tab,[CodepadViewport]$Viewport,[doubl
     $showMap=$Viewport.Minimap -and $Width -ge 300
     [double]$mapWidth=if($showMap){$settings.MinimapWidthInDips()+8.0}else{0.0}
     $formatted=$Tab.Document.Markdown -and $Viewport.Formatted
-    $codeView=!$formatted -and ($null -ne [CodepadLexerProvider]::ForViewport($Tab.Document.Path,$Viewport.LanguageId) -or $Tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal))
+    $codeView=Test-CodeViewport $Tab $Viewport
     $Viewport.GutterWidth=0
     if($codeView -and $settings.lineNumbers){
         $digits=$Tab.Document.LineCount().ToString().Length
@@ -12446,6 +12479,10 @@ function Editor-Hit([double]$X,[double]$Y,[bool]$Extend=$false){
 }
 function Key-Input([CodepadWindowEvent]$Event){
     $key=[int]$Event.W;$ctrl=$Event.Ctrl;$shift=$Event.Shift
+    if($ctrl -and $Event.Alt){
+        if(!$Event.RightAlt -and !$ui.Modal -and $key -eq 83){Command ([FluentAction]::SaveAll)}
+        return
+    }
     if(!$ctrl -and !$ui.Settings -and !$ui.Modal){
         if($key -eq 117){
             if($ui.Focus.StartsWith('workspace-')){$ui.Focus='editor-area';$ui.Menu=''}
@@ -12576,7 +12613,7 @@ function Key-Input([CodepadWindowEvent]$Event){
             if($key -eq 191){Command ([FluentAction]::ToggleLineComment);return}
             if($key -eq 221){Command ([FluentAction]::GoToDelimiter);return}
         }
-        $action=switch($key){78{if($shift){[FluentAction]::NewActivity}else{[FluentAction]::NewTab}};79{[FluentAction]::OpenFile};83{if($Event.Alt){[FluentAction]::SaveAll}elseif($shift){[FluentAction]::SaveAs}else{[FluentAction]::Save}};87{if($shift){[FluentAction]::CloseWindow}else{[FluentAction]::CloseTab}};70{[FluentAction]::Find};72{[FluentAction]::Replace};71{[FluentAction]::GoTo};65{[FluentAction]::SelectAll};67{[FluentAction]::Copy};88{[FluentAction]::Cut};86{[FluentAction]::Paste};90{if($shift){[FluentAction]::Redo}else{[FluentAction]::Undo}};89{[FluentAction]::Redo};187{[FluentAction]::ZoomIn};107{[FluentAction]::ZoomIn};189{[FluentAction]::ZoomOut};109{[FluentAction]::ZoomOut};48{[FluentAction]::ZoomReset}}
+        $action=switch($key){78{if($shift){[FluentAction]::NewActivity}else{[FluentAction]::NewTab}};79{[FluentAction]::OpenFile};83{if($shift){[FluentAction]::SaveAs}else{[FluentAction]::Save}};87{if($shift){[FluentAction]::CloseWindow}else{[FluentAction]::CloseTab}};70{[FluentAction]::Find};72{[FluentAction]::Replace};71{[FluentAction]::GoTo};65{[FluentAction]::SelectAll};67{[FluentAction]::Copy};88{[FluentAction]::Cut};86{[FluentAction]::Paste};90{if($shift){[FluentAction]::Redo}else{[FluentAction]::Undo}};89{[FluentAction]::Redo};187{[FluentAction]::ZoomIn};107{[FluentAction]::ZoomIn};189{[FluentAction]::ZoomOut};109{[FluentAction]::ZoomOut};48{[FluentAction]::ZoomReset}}
         if($action){Command $action;return}
     }
     if($key -eq 114){Command $(if($shift){[FluentAction]::FindPrevious}else{[FluentAction]::FindNext});return}
@@ -12587,7 +12624,7 @@ function Key-Input([CodepadWindowEvent]$Event){
         8{if(!(Edit-InlineText $tab '' -1)){$model.Delete($true)}};46{if(!(Edit-InlineText $tab '' 1)){$model.Delete($false)}}
         37{if($ctrl -or (!$shift -and $tab.View.Anchor -ne $tab.View.Focus) -or !(Move-InlineCaret $tab $true $shift)){$model.Move('left',$shift,$ctrl)}}
         39{if($ctrl -or (!$shift -and $tab.View.Anchor -ne $tab.View.Focus) -or !(Move-InlineCaret $tab $false $shift)){$model.Move('right',$shift,$ctrl)}}
-        36{if(!$ctrl -and $tab.ProfileId.StartsWith('code-',[StringComparison]::Ordinal)){$model.SmartHome($shift)}else{$model.Move('home',$shift,$ctrl)}};35{$model.Move('end',$shift,$ctrl)}
+        36{if(!$ctrl -and (Test-CodeViewport $tab $tab.View)){$model.SmartHome($shift)}else{$model.Move('home',$shift,$ctrl)}};35{$model.Move('end',$shift,$ctrl)}
         {$_ -in @(38,40,33,34)}{
             $view=$tab.View
             $revision=$tab.Document.Revision
@@ -13207,7 +13244,7 @@ try{
             }
         }
         if($ui.CopyNoticeUntil -ne [DateTime]::MinValue -and $now -ge $ui.CopyNoticeUntil){$ui.CopyNoticeUntil=[DateTime]::MinValue;Invalidate}
-        $blinking=$ui.Focused -and !$ui.Minimized -and $ui.Focus -in @('editor-area','find-query-input','replace-query-input','dialog-input','link-text-input')
+        $blinking=$ui.Focused -and !$ui.Minimized -and ($ui.Focus -in @('editor-area','find-query-input','replace-query-input','dialog-input','link-text-input') -or ($ui.ColorPicker -and $ui.Focus.StartsWith('picker-input-')))
         if($blinking -and ($now-$ui.LastBlink).TotalMilliseconds -ge 530){$ui.Blink=-not $ui.Blink;$ui.LastBlink=$now;Invalidate}
         if($ui.Dirty -and -not $ui.Minimized -and $ui.Width -gt 0 -and $ui.Height -gt 0 -and $ui.EntranceStatus -ne 'Animating'){Paint}
         if($ui.ClipboardError -and $now -ge $ui.ClipboardErrorUntil){$ui.ClipboardError='';Invalidate}
