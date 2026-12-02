@@ -131,6 +131,10 @@ $graph = & $psc -Mode Graph -ProjectPath ./build/codepad-graph
 
 ## Checks
 
+The comparison harness discovers Edge on PATH or in its Windows install locations. TypeScript rebuilds use Node on PATH and look for TypeScript in the checkout, next to `tsc.cmd`, or in Visual Studio. The optional stock-icon labels use an installed Windows SDK header.
+
+Set `CODEPAD_EDGE_EXE`, `CODEPAD_NODE_EXE`, `CODEPAD_TSC_JS`, or `CODEPAD_SHELLAPI_H` to a full file path to override discovery. The TypeScript compiler file needs its companion `typescript.js` in the same directory. Browser comparisons that reuse the generated JavaScript run without Node or TypeScript.
+
 ```powershell
 pwsh -NoProfile -STA -File '.\Start Codepad from Source.ps1' -VerifyModel
 pwsh -NoProfile -STA -File '.\Start Codepad from Source.ps1' -VerifyGraphics

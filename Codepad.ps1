@@ -1899,7 +1899,7 @@ class CodepadWindow {
     hidden [Exception]$callbackError
     # Set by the window thread once the window exists (or creating it failed), and when the thread ends.
     hidden [Threading.ManualResetEventSlim]$ready = [Threading.ManualResetEventSlim]::new($false)
-    hidden [Threading.ManualResetEventSlim]$exited = [Threading.ManualResetEventSlim]::new($false)
+    hidden [IntPtr]$windowThread
     # The window thread's own buffers: its MSG and the window procedure's scratch, apart from the app thread's.
     hidden [IntPtr]$pumpMessage
     [System.Runtime.InteropServices.LibraryImport('user32.dll')]
@@ -1932,6 +1932,7 @@ class CodepadWindow {
     hidden [IntPtr]$arrow
     hidden [IntPtr]$ibeam
     hidden [IntPtr]$hand
+    hidden [IntPtr]$sizeWe
     hidden [IntPtr]$currentCursor
     hidden [IntPtr]$scratch
     hidden [IntPtr]$previousDpi
@@ -2073,6 +2074,8 @@ class CodepadWindow {
     static [int] CreateProcessW([IntPtr]$application, [IntPtr]$commandLine, [IntPtr]$processAttributes, [IntPtr]$threadAttributes, [int]$inheritHandles, [uint]$flags, [IntPtr]$environment, [IntPtr]$directory, [IntPtr]$startupInfo, [IntPtr]$processInformation) { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('kernel32.dll')]
     static [int] CloseHandle([IntPtr]$handle) { throw 'native' }
+    [System.Runtime.InteropServices.LibraryImport('kernel32.dll')]
+    static [uint] WaitForSingleObject([IntPtr]$handle, [uint]$milliseconds) { throw 'native' }
     [System.Runtime.InteropServices.LibraryImport('shell32.dll')]
     static [IntPtr] ShellExecuteW([IntPtr]$hwnd, [IntPtr]$operation, [IntPtr]$file, [IntPtr]$fileArguments, [IntPtr]$directory, [int]$show) { throw 'native' }
 
@@ -2251,7 +2254,7 @@ class CodepadWindow {
             }
         }
         catch { $this.callbackError = $_.Exception; $this.alive = $false }
-        finally { $this.ready.Set(); $null=$this.eventReady.Set(); $this.exited.Set() }
+        finally { $this.ready.Set(); $null=$this.eventReady.Set() }
         return [uint]0
     }
 
@@ -2479,6 +2482,7 @@ class CodepadWindow {
         $this.arrow = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32512)
         $this.ibeam = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32513)
         $this.hand = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32649)
+        $this.sizeWe = [CodepadWindow]::LoadCursorW([IntPtr]::Zero, [IntPtr]32644)
         $this.currentCursor = $this.arrow
         $this.scratch = [Runtime.InteropServices.Marshal]::AllocHGlobal(1024)
         for ($i = 0; $i -lt 128; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($this.scratch, $i, 0) }
@@ -2497,9 +2501,8 @@ class CodepadWindow {
             if ($this.sourceMode) { $this.CreateNativeWindow(); return }
             $start = [CodepadWindow].GetMethod('WindowThread').MethodHandle.GetFunctionPointer()
             $argument = [Runtime.InteropServices.GCHandle]::ToIntPtr($this.callbackOwner)
-            $thread = [CodepadWindow]::CreateThread([IntPtr]::Zero, [IntPtr]::Zero, $start, $argument, [uint]0, [IntPtr]::Zero)
-            if ($thread -eq [IntPtr]::Zero) { $this.exited.Set(); throw 'CreateThread failed' }
-            $null = [CodepadWindow]::CloseHandle($thread)
+            $this.windowThread = [CodepadWindow]::CreateThread([IntPtr]::Zero, [IntPtr]::Zero, $start, $argument, [uint]0, [IntPtr]::Zero)
+            if ($this.windowThread -eq [IntPtr]::Zero) { throw 'CreateThread failed' }
             $this.ready.Wait()
             if ($null -ne $this.callbackError) { throw $this.callbackError }
             if ($this.hwnd -eq [IntPtr]::Zero) { throw 'CreateWindowExW failed' }
@@ -2860,7 +2863,7 @@ class CodepadWindow {
     }
     [void] Cursor([string]$Kind) {
         $this.currentCursor = $this.arrow
-        if ($Kind -eq 'text') { $this.currentCursor = $this.ibeam } elseif ($Kind -eq 'pointer') { $this.currentCursor = $this.hand } elseif ($Kind -eq 'size-we') { $this.currentCursor = [CodepadWindow]::LoadCursorW([IntPtr]::Zero,[IntPtr]32644) }
+        if ($Kind -eq 'text') { $this.currentCursor = $this.ibeam } elseif ($Kind -eq 'pointer') { $this.currentCursor = $this.hand } elseif ($Kind -eq 'size-we') { $this.currentCursor = $this.sizeWe }
         $null = [CodepadWindow]::SetCursor($this.currentCursor)
     }
     [void] Caption([FluentWindowDecoration]$Decoration) {
@@ -2879,9 +2882,14 @@ class CodepadWindow {
         if ($this.sourceMode) {
             if ($this.alive -and $this.hwnd -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyWindow($this.hwnd) }
         } else {
-            if ($this.alive) { $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8002, [IntPtr]::Zero, [IntPtr]::Zero) }
-            if (!$this.exited.Wait(5000)) { throw 'Window thread did not exit.' }
+            if ($this.alive -and $this.hwnd -ne [IntPtr]::Zero) { $null = [CodepadWindow]::PostMessageW($this.hwnd, [uint]0x8002, [IntPtr]::Zero, [IntPtr]::Zero) }
+            if ($this.windowThread -ne [IntPtr]::Zero) {
+                if ([CodepadWindow]::WaitForSingleObject($this.windowThread, [uint]5000) -ne 0) { throw 'Window thread did not exit.' }
+                $null = [CodepadWindow]::CloseHandle($this.windowThread)
+                $this.windowThread = [IntPtr]::Zero
+            }
         }
+        $this.ready.Dispose()
         $this.eventReady.Dispose()
         if ($this.ownsWindowIcon -and $this.windowIcon -ne [IntPtr]::Zero) { $null = [CodepadWindow]::DestroyIcon($this.windowIcon) }
         $null = [CodepadWindow]::UnregisterClassW($this.classPtr, $this.hmodule)
@@ -5089,10 +5097,67 @@ function New-NativeDelegateType {
     return $builder.CreateType()
 }
 
+function Resolve-ComparisonFile([string]$OverrideName,[string[]]$Candidates,[switch]$Optional) {
+    $override = [Environment]::GetEnvironmentVariable($OverrideName)
+    if ($override) {
+        if (![IO.File]::Exists($override)) { throw "$OverrideName does not point to an existing file." }
+        return [IO.Path]::GetFullPath($override)
+    }
+    foreach ($candidate in $Candidates) {
+        if ($candidate -and [IO.File]::Exists($candidate)) { return [IO.Path]::GetFullPath($candidate) }
+    }
+    if (!$Optional) { throw "Tool unavailable. Set $OverrideName to its full path." }
+}
+
+function Get-ComparisonTypeScript([string]$Root) {
+    $nodeCommand = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $node = Resolve-ComparisonFile 'CODEPAD_NODE_EXE' @($nodeCommand | Select-Object -ExpandProperty Source)
+    $candidates = [Collections.Generic.List[string]]::new()
+    $candidates.Add((Join-Path $Root 'node_modules/typescript/lib/tsc.js'))
+    $tscCommand = Get-Command tsc.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($tscCommand) { $candidates.Add((Join-Path (Split-Path $tscCommand.Source -Parent) 'node_modules/typescript/lib/tsc.js')) }
+    if (!$env:CODEPAD_TSC_JS) {
+        $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+        if ([IO.File]::Exists($vswhere)) {
+            foreach ($installation in @(& $vswhere -products '*' -property installationPath)) {
+                if ($installation) {
+                    $server = Join-Path $installation 'Common7/IDE/CommonExtensions/Microsoft/TSServer'
+                    $candidates.Add((Join-Path $server 'tsc.js'))
+                    $candidates.Add((Join-Path $server '_tsc.js'))
+                }
+            }
+        }
+    }
+    $compiler = Resolve-ComparisonFile 'CODEPAD_TSC_JS' $candidates.ToArray()
+    $api = Join-Path (Split-Path $compiler -Parent) 'typescript.js'
+    if (![IO.File]::Exists($api)) { throw "TypeScript API module missing beside $compiler." }
+    return [pscustomobject]@{ Node = $node; Compiler = $compiler; Api = $api }
+}
+
+function Get-ComparisonShellHeader {
+    $candidates = [Collections.Generic.List[string]]::new()
+    if ($env:WindowsSdkDir -and $env:WindowsSDKVersion) {
+        $candidates.Add((Join-Path $env:WindowsSdkDir ('Include/' + $env:WindowsSDKVersion.TrimEnd([char]92) + '/um/shellapi.h')))
+    }
+    $kits = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10 -ErrorAction SilentlyContinue
+    if ($kits) {
+        $versions = Get-ChildItem -LiteralPath (Join-Path $kits 'Include') -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending
+        foreach ($version in $versions) { $candidates.Add((Join-Path $version.FullName 'um/shellapi.h')) }
+    }
+    return Resolve-ComparisonFile 'CODEPAD_SHELLAPI_H' $candidates.ToArray() -Optional
+}
+
 function Connect-EdgePage {
     param([string] $HtmlPath)
-    $edgePath = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-    if (-not (Test-Path $edgePath)) { throw 'Microsoft Edge is unavailable.' }
+    $edgeCommand = Get-Command msedge.exe -CommandType Application -ErrorAction SilentlyContinue
+    $edgeCandidates = @(
+        $edgeCommand | Select-Object -ExpandProperty Source
+        foreach ($root in @([Environment]::GetFolderPath('ProgramFilesX86'),[Environment]::GetFolderPath('ProgramFiles'),$env:LOCALAPPDATA)) {
+            if ($root) { Join-Path $root 'Microsoft/Edge/Application/msedge.exe' }
+        }
+    )
+    $edgePath = Resolve-ComparisonFile 'CODEPAD_EDGE_EXE' $edgeCandidates
     $profileDirectory = Join-Path $env:TEMP ('notepad-ps1-edge-' + [guid]::NewGuid().ToString('N'))
     $url = [uri]$HtmlPath
     $edge = Start-Process -FilePath $edgePath -ArgumentList @(
@@ -5116,7 +5181,7 @@ function Connect-EdgePage {
     if (-not $target) { throw "Edge did not open $($url.AbsoluteUri)." }
     $socket = [Net.WebSockets.ClientWebSocket]::new()
     [void]$socket.ConnectAsync([uri]$target.webSocketDebuggerUrl, [threading.CancellationToken]::None).GetAwaiter().GetResult()
-    return [pscustomobject]@{ Process = $edge; Profile = $profileDirectory; Socket = $socket; Url = $url.AbsoluteUri; NextId = 1 }
+    return [pscustomobject]@{ Process = $edge; Executable = $edgePath; Profile = $profileDirectory; Socket = $socket; Url = $url.AbsoluteUri; NextId = 1 }
 }
 
 function Close-EdgePage {
@@ -5617,7 +5682,7 @@ function Get-ImageMeasurements {
 function Get-CubicGlyphEvidence {
     param($RealEvidence)
     [void][Reflection.Assembly]::Load('PresentationCore')
-    $systemFontPath = 'C:\Windows\Fonts\SegoeIcons.ttf'
+    $systemFontPath = (Join-Path ([Environment]::GetFolderPath('Fonts')) 'SegoeIcons.ttf')
     $appFontPath = Join-Path (Split-Path $RealEvidence.Metadata.NotepadPath -Parent) 'Assets\NotepadIcons.ttf'
     $systemFont = [Windows.Media.GlyphTypeface]::new([uri]$systemFontPath)
     $appFont = [Windows.Media.GlyphTypeface]::new([uri]$appFontPath)
@@ -5756,9 +5821,9 @@ if($CatalogIcons){
         $handle=$load.DynamicInvoke([object[]]@([IntPtr]::Zero,[IntPtr][int]$pair[0]))
         if($handle -ne [IntPtr]::Zero){$icons.Add([pscustomobject]@{Key=('standard:'+$pair[0]);Kind='standard';Id=[int]$pair[0];Name=$pair[1];Provenance='LoadIconW documented system resource'})}
     }
-    $header='C:\Program Files (x86)\Windows Kits\10\Include\10.0.26100.0\um\shellapi.h'
+    $header=(Get-ComparisonShellHeader)
     $names=@{}
-    if(Test-Path $header){$source=[IO.File]::ReadAllText($header);foreach($match in [regex]::Matches($source,'SIID_(\w+)\s*=\s*(\d+)')){if($match.Groups[1].Value -ne 'MAX_ICONS'){$names[[int]$match.Groups[2].Value]=$match.Groups[1].Value}}}
+    if($header){$source=[IO.File]::ReadAllText($header);foreach($match in [regex]::Matches($source,'SIID_(\w+)\s*=\s*(\d+)')){if($match.Groups[1].Value -ne 'MAX_ICONS'){$names[[int]$match.Groups[2].Value]=$match.Groups[1].Value}}}
     $buffer=[Runtime.InteropServices.Marshal]::AllocHGlobal(544)
     try{
         foreach($id in 0..180){
@@ -6064,7 +6129,7 @@ if ($VerifyNativeFeatures) {
             $selectedTable.VisibleSelection -ceq 'x|y' -and $selectedTable.Session.Tabs[-1].Text.Contains('x\|y')
         $replayChecks.Add([pscustomobject]@{Property='Escaped pipe survives projection and cell selection';Expected='x|y';Observed=$selectedTable.VisibleSelection;Verdict=if($escapedOk){'TRUE'}else{'FALSE'}})
         Capture-Replay 'escaped-table'
-        Add-Type -AssemblyName System.Windows.Forms
+        [void][Reflection.Assembly]::Load('System.Windows.Forms')
         $sequenceType=New-NativeDelegateType 'ReplayClipboardSequence' ([uint32]) ([type[]]@())
         $sequence=Get-NativeFunction 'user32.dll' 'GetClipboardSequenceNumber' $sequenceType
         $ownerType=New-NativeDelegateType 'ReplayClipboardOwner' ([IntPtr]) ([type[]]@())
@@ -6207,12 +6272,12 @@ $name = [IO.Path]::GetFileName($probeFile)
 $probe = $null
 for ($attempt = 0; $attempt -lt 50; $attempt++) {
     Start-Sleep -Milliseconds 100
-    $probe = Get-Process Codepad -ErrorAction SilentlyContinue |
+    $probe = Get-Process Notepad -ErrorAction SilentlyContinue |
         Where-Object { $_.MainWindowTitle.StartsWith($name) } |
         Select-Object -First 1
     if ($probe) { break }
 }
-if (-not $probe) { throw "The new Codepad window for $name did not appear." }
+if (-not $probe) { throw "The new Notepad window for $name did not appear." }
 
 try {
     $uiaClass = [type]::GetTypeFromCLSID([guid]'ff48dba4-60ef-4201-aa87-54103eef594e')
@@ -6235,7 +6300,7 @@ try {
             $foreground = Get-NativeFunction 'user32.dll' 'SetForegroundWindow' $script:SetForegroundType
             [void]$foreground.DynamicInvoke([object[]]@([IntPtr]$probe.MainWindowHandle))
             $editor = Find-UiaElement $root $walker 'Text editor'
-            if ($editor -eq [IntPtr]::Zero) { throw 'The fresh Codepad editor was not found via UIA.' }
+            if ($editor -eq [IntPtr]::Zero) { throw 'The fresh Notepad editor was not found via UIA.' }
             try { $null = Invoke-ComSlot $editor 3 $script:ComNoArgType @() }
             finally { [void][Runtime.InteropServices.Marshal]::Release($editor) }
             $realCommands = @(
@@ -6380,6 +6445,7 @@ $iconEvidence | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'fluent-
 
 if (-not $SkipBrowser) {
     $originalPath = Join-Path $PSScriptRoot 'reference\notepad.html'
+    $typeScript = if ($BuildTypeScript -or $BuildDesign) { Get-ComparisonTypeScript $PSScriptRoot }
     $browser = Connect-EdgePage $originalPath
     try {
         $null = Invoke-Cdp $browser 'Page.enable'
@@ -6396,8 +6462,8 @@ if (-not $SkipBrowser) {
             [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'reference\notepad.ts'), $scriptText, [Text.UTF8Encoding]::new($false))
         }
         if ($BuildTypeScript) {
-            $compiler = 'C:\bin\vs\Common7\IDE\CommonExtensions\Microsoft\TSServer\_tsc.js'
-            $node = 'C:\bin\node-v26.5.0-win-x64\node.exe'
+            $compiler = $typeScript.Compiler
+            $node = $typeScript.Node
             $tsSource = Join-Path $PSScriptRoot 'reference\notepad.ts'
             $compiled = Join-Path $PSScriptRoot 'reference\notepad.compiled.js'
             $compileArguments = @('--strict','--target','es2022','--lib','dom,es2022','--sourceMap','--inlineSources','--outFile',$compiled,$tsSource)
@@ -6417,7 +6483,7 @@ if (-not $SkipBrowser) {
             $compilation | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'typescript-compilation.clixml')
             $semanticProbe = @'
 const fs = require('fs');
-const ts = require('C:/bin/vs/Common7/IDE/CommonExtensions/Microsoft/TSServer/typescript.js');
+const ts = require(process.argv[3]);
 const file = process.argv[1];
 const options = { strict: true, target: ts.ScriptTarget.ES2022, lib: ['lib.dom.d.ts','lib.es2022.d.ts'], sourceMap: true, inlineSources: true, outFile: process.argv[2] };
 const program = ts.createProgram([file], options);
@@ -6521,12 +6587,12 @@ for(const n of nodes) n.generatedOffsets = generatedBySource.get(n.start) || [];
 const diagnostics = ts.getPreEmitDiagnostics(program).concat(emitResult.diagnostics).map(d => ({ code: d.code, message: ts.flattenDiagnosticMessageText(d.messageText, '\n') }));
 process.stdout.write(JSON.stringify({ source: file, nodes, unjoinedEmitted: emitted.filter(e => !e.sourceId || !byId.has(e.sourceId)), diagnostics }));
 '@
-            $semanticJson = & $node -e $semanticProbe $tsSource $compiled
+            $semanticJson = & $node -e $semanticProbe $tsSource $compiled $typeScript.Api
             if ($LASTEXITCODE -ne 0) { throw 'TypeScript semantic extraction failed.' }
             $semanticLedger = $semanticJson | ConvertFrom-Json -Depth 100
             $semanticLedger | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'typescript-node-semantics.clixml')
             $traceCompiler = @'
-const ts = require('C:/bin/vs/Common7/IDE/CommonExtensions/Microsoft/TSServer/typescript.js');
+const ts = require(process.argv[3]);
 const sourcePath = process.argv[1], outputPath = process.argv[2];
 const options = { strict: true, target: ts.ScriptTarget.ES2022, lib: ['lib.dom.d.ts','lib.es2022.d.ts'], outFile: outputPath };
 const program = ts.createProgram([sourcePath], options);
@@ -6565,7 +6631,7 @@ if (diagnostics.length) { process.stderr.write(diagnostics.map(d => ts.flattenDi
 process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath }));
 '@
             $traceFile = Join-Path $PSScriptRoot 'reference\notepad.trace.js'
-            $traceResultJson = & $node -e $traceCompiler $tsSource $traceFile
+            $traceResultJson = & $node -e $traceCompiler $tsSource $traceFile $typeScript.Api
             if ($LASTEXITCODE -ne 0) { throw 'Expression trace compilation failed.' }
             $traceCompilerResult = $traceResultJson | ConvertFrom-Json -Depth 20
             $traceCompilerResult | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'typescript-trace-map.clixml')
@@ -6625,8 +6691,8 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
         if ($BuildDesign) {
             $designSource = Join-Path $PSScriptRoot 'reference\notepad.design.ts'
             $designOutput = Join-Path $PSScriptRoot 'reference\notepad.design.js'
-            $compiler = 'C:\bin\vs\Common7\IDE\CommonExtensions\Microsoft\TSServer\_tsc.js'
-            $node = 'C:\bin\node-v26.5.0-win-x64\node.exe'
+            $compiler = $typeScript.Compiler
+            $node = $typeScript.Node
             $designDiagnostics = @(& $node $compiler --strict --target es2022 --lib dom,es2022 --sourceMap --inlineSources --outFile $designOutput $designSource 2>&1 | ForEach-Object ToString)
             if ($LASTEXITCODE -ne 0) { throw 'Corrected reference TypeScript compilation failed.' }
             $designCompilation = [pscustomobject]@{
@@ -6640,7 +6706,7 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
             }
             $designCompilation | Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'design-compilation.clixml')
             if ($BuildTypeScript) {
-                $designSemanticsJson = & $node -e $semanticProbe $designSource $designOutput
+                $designSemanticsJson = & $node -e $semanticProbe $designSource $designOutput $typeScript.Api
                 if ($LASTEXITCODE -ne 0) { throw 'Corrected reference semantic extraction failed.' }
                 ($designSemanticsJson | ConvertFrom-Json -Depth 100) |
                     Export-Clixml (Join-Path $UIAutomationTestDataDirectory 'design-node-semantics.clixml')
@@ -6688,10 +6754,10 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
         Add-BrowserReplayStates $browser 'original' $UIAutomationTestDataDirectory $states
         $browserEvidence = [pscustomobject]@{
             Metadata = [pscustomobject]@{
-                EdgeVersion = (Get-Item 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe').VersionInfo.FileVersion
+                EdgeVersion = (Get-Item -LiteralPath $browser.Executable).VersionInfo.FileVersion
                 SourceSHA256 = (Get-FileHash $originalPath -Algorithm SHA256).Hash
-                TypeScriptCompilerVersion = (& 'C:\bin\node-v26.5.0-win-x64\node.exe' 'C:\bin\vs\Common7\IDE\CommonExtensions\Microsoft\TSServer\_tsc.js' --version)
-                TypeScriptCompilerSHA256 = (Get-FileHash 'C:\bin\vs\Common7\IDE\CommonExtensions\Microsoft\TSServer\_tsc.js' -Algorithm SHA256).Hash
+                TypeScriptCompilerVersion = if ($typeScript) { & $typeScript.Node $typeScript.Compiler --version }
+                TypeScriptCompilerSHA256 = if ($typeScript) { (Get-FileHash -LiteralPath $typeScript.Compiler -Algorithm SHA256).Hash }
                 TimeUtc = [datetime]::UtcNow
             }
             States = $states.ToArray()
@@ -6936,8 +7002,8 @@ process.stdout.write(JSON.stringify({ instrumentedNodeIds: recorded, outputPath 
     }
 }
 
-$nativeProcess = Start-Process -FilePath 'C:\bin\pwsh\pwsh.exe' -ArgumentList @(
-    '-NoProfile', '-STA', '-File', ('"' + (Join-Path $PSScriptRoot 'Codepad.ps1') + '"'),
+$nativeProcess = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList @(
+    '-NoProfile', '-STA', '-File', ('"' + (Join-Path $PSScriptRoot 'Start Codepad from Source.ps1') + '"'),
     '-NoSession', '-NoAnimation', '-RunSeconds', '15', '-Width', '768', '-Height', '478'
 ) -PassThru
 try {
