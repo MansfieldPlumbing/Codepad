@@ -177,14 +177,48 @@ class PdfLexer {
     }
 }
 
+class PdfFont {
+    [Collections.Generic.Dictionary[int,string]]$Map
+    [int]$Width
+
+    static [int] Code([PdfString]$value) {
+        $code = 0
+        foreach ($byte in $value.Bytes) { $code = ($code -shl 8) -bor $byte }
+        return $code
+    }
+
+    static [string] Unicode([object]$value) {
+        if ($value -isnot [PdfString]) { return '' }
+        return [Text.Encoding]::BigEndianUnicode.GetString(([PdfString]$value).Bytes)
+    }
+
+    static [void] Append([Text.StringBuilder]$output, [PdfFont]$font, [object]$value) {
+        if ($null -eq $font -or $value -isnot [PdfString]) { return }
+        $bytes = ([PdfString]$value).Bytes
+        for ($i = 0; $i -lt $bytes.Length; $i += $font.Width) {
+            $code = 0
+            for ($j = 0; $j -lt $font.Width -and $i + $j -lt $bytes.Length; $j++) { $code = ($code -shl 8) -bor $bytes[$i + $j] }
+            [string]$text = $null
+            if ($font.Map.TryGetValue($code, [ref]$text)) { [void]$output.Append($text) }
+            elseif ($font.Width -eq 1 -and $code -ge 32) { [void]$output.Append([char]$code) }
+        }
+    }
+}
+
+class PdfPageEntry {
+    [int]$Number
+    [Collections.Specialized.OrderedDictionary]$Dict
+    [Collections.Specialized.OrderedDictionary]$Resources
+}
+
 class PdfDocument {
     [byte[]]$B
     [Collections.Generic.Dictionary[int, long]]$Offsets = [Collections.Generic.Dictionary[int, long]]::new()
     [Collections.Generic.Dictionary[int, int[]]]$InStream = [Collections.Generic.Dictionary[int, int[]]]::new()
     [Collections.Generic.Dictionary[int, object]]$Cache = [Collections.Generic.Dictionary[int, object]]::new()
     [Collections.Specialized.OrderedDictionary]$Trailer
-    [object[]]$PageList
-    [hashtable]$Fonts = @{}
+    hidden [PdfPageEntry[]]$PageList
+    [Collections.Generic.Dictionary[string,PdfFont]]$Fonts = [Collections.Generic.Dictionary[string,PdfFont]]::new()
 
     PdfDocument([string]$file) {
         $this.B = [IO.File]::ReadAllBytes($file)
@@ -202,6 +236,28 @@ class PdfDocument {
         throw 'No startxref: not a PDF file or truncated.'
     }
 
+    static [Collections.Specialized.OrderedDictionary] RequireDictionary([object]$value, [string]$role) {
+        if ($value -isnot [Collections.Specialized.OrderedDictionary]) { throw ('Expected a PDF dictionary for ' + $role + '.') }
+        return [Collections.Specialized.OrderedDictionary]$value
+    }
+
+    hidden static [PdfStream] RequireStream([object]$value, [string]$role) {
+        if ($value -isnot [PdfStream]) { throw ('Expected a PDF stream for ' + $role + '.') }
+        return [PdfStream]$value
+    }
+
+    hidden static [int[]] XrefIntegers([object]$value, [string]$field) {
+        if ($value -isnot [Collections.Generic.List[object]]) { throw ('Expected an integer array for PDF ' + $field + '.') }
+        $items = [Collections.Generic.List[object]]$value
+        $result = [int[]]::new($items.Count)
+        for ($i = 0; $i -lt $items.Count; $i++) {
+            if ($items[$i] -isnot [long]) { throw ('Expected an integer in PDF ' + $field + '.') }
+            $result[$i] = [int]$items[$i]
+            if ($result[$i] -lt 0) { throw ('Negative integer in PDF ' + $field + '.') }
+        }
+        return $result
+    }
+
     # Newest section first; an object number keeps the first (newest) entry found.
     [void] ReadXref([long]$offset) {
         $seen = [Collections.Generic.HashSet[long]]::new()
@@ -212,15 +268,18 @@ class PdfDocument {
                 while ($true) {
                     $a = $lx.Next()
                     if ($null -eq $a) { throw 'Truncated PDF cross-reference table.' }
-                    if ($a -is [PdfKeyword]) { break }                               # 'trailer'
+                    if ($a -is [PdfKeyword] -and $a.Value -ceq 'trailer') { break }
+                    if ($a -isnot [long]) { throw 'Invalid PDF cross-reference subsection.' }
                     $count = [int]$lx.Next()
                     for ($i = 0; $i -lt $count; $i++) {
                         $off = [long]$lx.Next(); $null = $lx.Next(); $kind = $lx.Next()
                         $num = [int]$a + $i
-                        if ($kind.Value -eq 'n' -and -not $this.Offsets.ContainsKey($num) -and -not $this.InStream.ContainsKey($num)) { $this.Offsets[$num] = $off }
+                        if ($kind -isnot [PdfKeyword]) { throw 'Invalid PDF cross-reference entry marker.' }
+                        [PdfKeyword]$entry = [PdfKeyword]$kind
+                        if ($entry.Value -ceq 'n' -and -not $this.Offsets.ContainsKey($num) -and -not $this.InStream.ContainsKey($num)) { $this.Offsets[$num] = $off }
                     }
                 }
-                $tr = $lx.Value()
+                $tr = [PdfDocument]::RequireDictionary($lx.Value(), 'the cross-reference trailer')
                 if ($null -eq $this.Trailer) { $this.Trailer = $tr }
                 if ($tr.Contains('XRefStm')) { $this.ReadXrefStream([long]$tr['XRefStm']) }
                 $offset = if ($tr.Contains('Prev')) { [long]$tr['Prev'] } else { 0 }
@@ -233,12 +292,19 @@ class PdfDocument {
     # Cross-reference stream (7.5.8): /W field widths, /Index subsections; type 1 offset, type 2 object stream + index.
     [long] ReadXrefStream([long]$offset) {
         $lx = [PdfLexer]::new($this.B, [int]$offset); $null = $lx.Next(); $null = $lx.Next(); $null = $lx.Next()
-        $s = $this.ReadStreamAt($lx)
+        $s = [PdfDocument]::RequireStream($this.ReadStreamAt($lx), 'the cross-reference section')
         if ($null -eq $this.Trailer) { $this.Trailer = $s.Dict }
-        $data = $this.Decode($s); $w = @($s.Dict['W'] | ForEach-Object { [int]$_ })
-        $index = if ($s.Dict.Contains('Index')) { @($s.Dict['Index'] | ForEach-Object { [int]$_ }) } else { @(0, [int]$s.Dict['Size']) }
-        $row = $w[0] + $w[1] + $w[2]; $p = 0
-        for ($j = 0; $j -lt $index.Count; $j += 2) {
+        $data = $this.Decode($s)
+        $w = [PdfDocument]::XrefIntegers($s.Dict['W'], '/W')
+        if ($w.Length -ne 3 -or $w[0] -gt 8 -or $w[1] -gt 8 -or $w[2] -gt 8) { throw 'Invalid PDF cross-reference stream field widths.' }
+        [int[]]$index = [int[]]@(0, [int]$s.Dict['Size'])
+        if ($s.Dict.Contains('Index')) { $index = [PdfDocument]::XrefIntegers($s.Dict['Index'], '/Index') }
+        if ($index.Length % 2 -ne 0) { throw 'Invalid PDF cross-reference stream subsection pairs.' }
+        $row = $w[0] + $w[1] + $w[2]
+        if ($row -eq 0) { throw 'PDF cross-reference stream entries have no fields.' }
+        $p = 0
+        for ($j = 0; $j -lt $index.Length; $j += 2) {
+            if ($index[$j + 1] -lt 0 -or [long]$index[$j + 1] * $row -gt $data.Length - $p) { throw 'Truncated PDF cross-reference stream.' }
             for ($i = 0; $i -lt $index[$j + 1]; $i++) {
                 $f = [long[]]::new(3)
                 for ($k = 0; $k -lt 3; $k++) { $v = 0L; for ($n = 0; $n -lt $w[$k]; $n++) { $v = ($v -shl 8) -bor $data[$p]; $p++ }; $f[$k] = $v }
@@ -254,13 +320,18 @@ class PdfDocument {
 
     # After "n g obj": the value, and its stream data when "stream" follows a dictionary.
     [object] ReadStreamAt([PdfLexer]$lx) {
-        $v = $lx.Value()
-        if ($v -isnot [Collections.Specialized.OrderedDictionary]) { return $v }
+        $value = $lx.Value()
+        if ($value -isnot [Collections.Specialized.OrderedDictionary]) { return $value }
+        [Collections.Specialized.OrderedDictionary]$v = [Collections.Specialized.OrderedDictionary]$value
         $save = $lx.Pos; $k = $lx.Next()
         if (-not ($k -is [PdfKeyword] -and $k.Value -eq 'stream')) { $lx.Pending.Clear(); $lx.Pos = $save; return $v }
         $p = $lx.Pos; if ($p -lt $this.B.Length -and $this.B[$p] -eq 13) { $p++ }; if ($p -lt $this.B.Length -and $this.B[$p] -eq 10) { $p++ }
-        $len = $this.Resolve($v['Length'])
-        $n = if ($len -is [long] -and $len -ge 0 -and $len -le $this.B.Length - $p) { [int]$len } else { $this.FindEndStream($p) - $p }
+        $lengthValue = $this.Resolve($v['Length'])
+        [long]$length = -1L
+        if ($lengthValue -is [long]) { $length = [long]$lengthValue }
+        [int]$n = 0
+        if ($length -ge 0L -and $length -le [long]($this.B.Length - $p)) { $n = [int]$length }
+        else { $n = $this.FindEndStream($p) - $p }
         $raw = [byte[]]::new($n); [Array]::Copy($this.B, $p, $raw, 0, $n)
         return [PdfStream]::new($v, $raw)
     }
@@ -288,7 +359,8 @@ class PdfDocument {
             $lx = [PdfLexer]::new($this.B, [int]$this.Offsets[$num]); $null = $lx.Next(); $null = $lx.Next(); $null = $lx.Next()
             $v = $this.ReadStreamAt($lx)
         } elseif ($this.InStream.ContainsKey($num)) {
-            $loc = $this.InStream[$num]; $os = $this.Get($loc[0])
+            $loc = $this.InStream[$num]
+            $os = [PdfDocument]::RequireStream($this.Get($loc[0]), 'the compressed object container')
             $data = $this.Decode($os); $lx = [PdfLexer]::new($data, 0)
             $count = [int]$os.Dict['N']; $first = [int]$os.Dict['First']; $offset = -1
             for ($i = 0; $i -lt $count; $i++) { $n = [int]$lx.Next(); $o = [int]$lx.Next(); if ($i -eq $loc[1] -or $n -eq $num) { $offset = $o; if ($n -eq $num) { break } } }
@@ -305,8 +377,11 @@ class PdfDocument {
         $filters = @($this.Resolve($s.Dict['Filter'])); $parms = @($this.Resolve($s.Dict['DecodeParms']))
         $data = $s.Raw
         for ($i = 0; $i -lt $filters.Count; $i++) {
-            $f = $filters[$i]; if ($null -eq $f) { continue }
-            if ($f.Value -ne 'FlateDecode' -and $f.Value -ne 'Fl') { return $data }
+            $filter = $filters[$i]
+            if ($null -eq $filter) { continue }
+            if ($filter -isnot [PdfName]) { throw 'Invalid PDF stream filter.' }
+            $name = [PdfName]$filter
+            if ($name.Value -cne 'FlateDecode' -and $name.Value -cne 'Fl') { return $data }
             $in = [IO.MemoryStream]::new($data); $z = [IO.Compression.ZLibStream]::new($in, [IO.Compression.CompressionMode]::Decompress); $out = [IO.MemoryStream]::new()
             $buffer = [byte[]]::new(65536)
             try {
@@ -319,8 +394,11 @@ class PdfDocument {
                 }
             } finally { $z.Dispose(); $in.Dispose(); $out.Dispose() }
             $data = $out.ToArray()
-            $dp = if ($i -lt $parms.Count) { $this.Resolve($parms[$i]) } else { $null }
-            if ($dp -is [Collections.Specialized.OrderedDictionary] -and $dp.Contains('Predictor') -and [int]$dp['Predictor'] -ge 10) {
+            if ($i -ge $parms.Count) { continue }
+            $parameters = $this.Resolve($parms[$i])
+            if ($parameters -isnot [Collections.Specialized.OrderedDictionary]) { continue }
+            $dp = [Collections.Specialized.OrderedDictionary]$parameters
+            if ($dp.Contains('Predictor') -and [int]$dp['Predictor'] -ge 10) {
                 $cols = if ($dp.Contains('Columns')) { [int]$dp['Columns'] } else { 1 }; $bpp = if ($dp.Contains('Colors')) { [int]$dp['Colors'] } else { 1 }
                 $data = [PdfDocument]::Unpredict($data, $cols * $bpp, $bpp)
             }
@@ -344,52 +422,75 @@ class PdfDocument {
         }
         return $out
     }
-}
-
-function Get-PdfPages {
-    <# .SYNOPSIS Pages in document order (7.7.3): Number, Ref, Dict and inherited Resources. #>
-    param([Parameter(Mandatory)][PdfDocument]$Doc)
-    if ($Doc.PageList) { return $Doc.PageList }
-    $list = [Collections.Generic.List[object]]::new()
-    $stack = [Collections.Generic.Stack[object]]::new()
-    $root = $Doc.Resolve($Doc.Trailer['Root'])
-    $seen = [Collections.Generic.HashSet[int]]::new()
-    $stack.Push(@($root['Pages'], $null))
-    while ($stack.Count) {
-        $item = $stack.Pop(); $ref = $item[0]
-        if ($ref -is [PdfRef] -and !$seen.Add($ref.Number)) { throw 'Repeated PDF page tree reference.' }
-        $node = $Doc.Resolve($ref); if ($node -isnot [Collections.Specialized.OrderedDictionary]) { continue }
-        $res = if ($node.Contains('Resources')) { $Doc.Resolve($node['Resources']) } else { $item[1] }
-        if ($node.Contains('Kids')) { $kids = @($Doc.Resolve($node['Kids'])); for ($i = $kids.Count - 1; $i -ge 0; $i--) { $stack.Push(@($kids[$i], $res)) } }
-        else { $list.Add([pscustomobject]@{ Number = $list.Count + 1; Ref = $ref; Dict = $node; Resources = $res }) }
+    [PdfPageEntry[]] Pages() {
+        if ($null -ne $this.PageList) { return $this.PageList }
+        $pages = [Collections.Generic.List[PdfPageEntry]]::new()
+        $stack = [Collections.Generic.Stack[object[]]]::new()
+        $root = [PdfDocument]::RequireDictionary($this.Resolve($this.Trailer['Root']), 'the document catalog')
+        $seen = [Collections.Generic.HashSet[int]]::new()
+        $stack.Push([object[]]@($root['Pages'], $null))
+        while ($stack.Count) {
+            $item = $stack.Pop()
+            $reference = $item[0]
+            if ($reference -is [PdfRef] -and !$seen.Add(([PdfRef]$reference).Number)) { throw 'Repeated PDF page tree reference.' }
+            $resolved = $this.Resolve($reference)
+            if ($resolved -isnot [Collections.Specialized.OrderedDictionary]) { continue }
+            $node = [Collections.Specialized.OrderedDictionary]$resolved
+            $resources = $item[1]
+            if ($node.Contains('Resources')) { $resources = $this.Resolve($node['Resources']) }
+            if ($node.Contains('Kids')) {
+                $children = $this.Resolve($node['Kids'])
+                if ($children -isnot [Collections.Generic.List[object]]) { throw 'Invalid PDF page tree children.' }
+                $kids = [Collections.Generic.List[object]]$children
+                for ($i = $kids.Count - 1; $i -ge 0; $i--) { $stack.Push([object[]]@($kids[$i], $resources)) }
+            } else {
+                $page = [PdfPageEntry]@{ Number = $pages.Count + 1; Dict = $node }
+                if ($null -ne $resources) { $page.Resources = [PdfDocument]::RequireDictionary($resources, 'page resources') }
+                $pages.Add($page)
+            }
+        }
+        $this.PageList = $pages.ToArray()
+        return $this.PageList
     }
-    $Doc.PageList = $list.ToArray()
-    $Doc.PageList
 }
 
 # Font code -> Unicode text from the font's ToUnicode CMap (9.10.3); code length from its codespace ranges.
-function Get-PdfFont([PdfDocument]$Doc, $Ref) {
+function Get-PdfFont {
+    [OutputType([PdfFont])]
+    param([PdfDocument]$Doc, [object]$Ref)
     $key = "$Ref"; if ($Doc.Fonts.ContainsKey($key)) { return $Doc.Fonts[$key] }
-    $f = $Doc.Resolve($Ref); $map = [Collections.Generic.Dictionary[int, string]]::new(); $width = 1
-    if ($f -is [Collections.Specialized.OrderedDictionary]) {
+    $resolved = $Doc.Resolve($Ref); $map = [Collections.Generic.Dictionary[int, string]]::new(); $width = 1
+    if ($resolved -is [Collections.Specialized.OrderedDictionary]) {
+        $f = [Collections.Specialized.OrderedDictionary]$resolved
         if ("$($f['Subtype'])" -eq '/Type0') { $width = 2 }
         $tu = $Doc.Resolve($f['ToUnicode'])
         if ($tu -is [PdfStream]) {
-            $lx = [PdfLexer]::new($Doc.Decode($tu), 0)
-            $code = { param([PdfString]$s) $v = 0; foreach ($x in $s.Bytes) { $v = ($v -shl 8) -bor $x }; $v }
-            $text = { param($s) if ($s -is [PdfString]) { [Text.Encoding]::BigEndianUnicode.GetString($s.Bytes) } else { '' } }
+            $lx = [PdfLexer]::new($Doc.Decode([PdfStream]$tu), 0)
             while ($null -ne ($t = $lx.Next())) {
                 if ($t -isnot [PdfKeyword]) { continue }
-                switch ($t.Value) {
-                    'begincodespacerange' { while (($a = $lx.Next()) -is [PdfString]) { $null = $lx.Next(); $width = $a.Bytes.Length } }
-                    'beginbfchar' { while (($a = $lx.Next()) -is [PdfString]) { $map[(& $code $a)] = & $text ($lx.Next()); $width = [math]::Max($width, $a.Bytes.Length) } }
+                switch (([PdfKeyword]$t).Value) {
+                    'begincodespacerange' { while (($a = $lx.Next()) -is [PdfString]) { $null = $lx.Next(); $width = ([PdfString]$a).Bytes.Length } }
+                    'beginbfchar' {
+                        while (($a = $lx.Next()) -is [PdfString]) {
+                            $source = [PdfString]$a
+                            $map[[PdfFont]::Code($source)] = [PdfFont]::Unicode($lx.Next())
+                            $width = [math]::Max($width, $source.Bytes.Length)
+                        }
+                    }
                     'beginbfrange' {
                         while (($a = $lx.Next()) -is [PdfString]) {
-                            $b = $lx.Next(); $lx.Pending.Insert(0, $lx.Next()); $dst = $lx.Value()
-                            $lo = & $code $a; $hi = & $code $b
-                            if ($dst -is [Collections.Generic.List[object]]) { for ($c = $lo; $c -le $hi -and $c - $lo -lt $dst.Count; $c++) { $map[$c] = & $text $dst[$c - $lo] } }
-                            elseif ($dst -is [PdfString] -and $dst.Bytes.Length -ge 2) {
-                                for ($c = $lo; $c -le $hi -and $c - $lo -lt 65536; $c++) { $v = [byte[]]$dst.Bytes.Clone(); $carry = $c - $lo; for ($j = $v.Length - 1; $j -ge 0 -and $carry -gt 0; $j--) { $sum = $v[$j] + $carry; $v[$j] = [byte]($sum -band 255); $carry = $sum -shr 8 }; $map[$c] = [Text.Encoding]::BigEndianUnicode.GetString($v) }
+                            $b = $lx.Next()
+                            if ($b -isnot [PdfString]) { throw 'Invalid PDF ToUnicode range end.' }
+                            $dst = $lx.Value()
+                            $lo = [PdfFont]::Code([PdfString]$a)
+                            $hi = [PdfFont]::Code([PdfString]$b)
+                            if ($dst -is [Collections.Generic.List[object]]) {
+                                $destinations = [Collections.Generic.List[object]]$dst
+                                for ($c = $lo; $c -le $hi -and $c - $lo -lt $destinations.Count; $c++) { $map[$c] = [PdfFont]::Unicode($destinations[$c - $lo]) }
+                            } elseif ($dst -is [PdfString]) {
+                                $destination = [PdfString]$dst
+                                if ($destination.Bytes.Length -lt 2) { continue }
+                                for ($c = $lo; $c -le $hi -and $c - $lo -lt 65536; $c++) { $v = [byte[]]$destination.Bytes.Clone(); $carry = $c - $lo; for ($j = $v.Length - 1; $j -ge 0 -and $carry -gt 0; $j--) { $sum = $v[$j] + $carry; $v[$j] = [byte]($sum -band 255); $carry = $sum -shr 8 }; $map[$c] = [Text.Encoding]::BigEndianUnicode.GetString($v) }
                             }
                         }
                     }
@@ -397,32 +498,40 @@ function Get-PdfFont([PdfDocument]$Doc, $Ref) {
             }
         }
     }
-    $font = [pscustomobject]@{ Map = $map; Width = [int]$width; Simple = ($map.Count -eq 0) }
+    if ($width -lt 1 -or $width -gt 4) { throw 'Invalid PDF ToUnicode code width.' }
+    $font = [PdfFont]@{ Map = $map; Width = $width }
     $Doc.Fonts[$key] = $font
-    $font
-}
-
-function ConvertFrom-PdfShowString($Font, [PdfString]$s) {
-    $sb = [Text.StringBuilder]::new(); $b = $s.Bytes
-    for ($i = 0; $i -lt $b.Length; $i += $Font.Width) {
-        $c = 0; for ($k = 0; $k -lt $Font.Width -and $i + $k -lt $b.Length; $k++) { $c = ($c -shl 8) -bor $b[$i + $k] }
-        $u = $null
-        if ($Font.Map.TryGetValue($c, [ref]$u)) { [void]$sb.Append($u) } elseif ($Font.Width -eq 1 -and $c -ge 32) { [void]$sb.Append([char]$c) }
-    }
-    $sb.ToString()
+    return $font
 }
 
 function Get-PdfPageText {
     <# .SYNOPSIS Text of one page (1-based) in content-stream order. #>
     param([Parameter(Mandatory)][PdfDocument]$Doc, [Parameter(Mandatory)][int]$Page)
-    $p = (Get-PdfPages $Doc)[$Page - 1]; if (-not $p) { throw "No page $Page" }
-    $fonts = if ($p.Resources) { $Doc.Resolve($p.Resources['Font']) } else { $null }
+    $pages = $Doc.Pages()
+    if ($Page -lt 1 -or $Page -gt $pages.Length) { throw "No page $Page" }
+    $p = $pages[$Page - 1]
+    [Collections.Specialized.OrderedDictionary]$fonts = $null
+    if ($null -ne $p.Resources) {
+        $fontResources = $Doc.Resolve($p.Resources['Font'])
+        if ($null -ne $fontResources) { $fonts = [PdfDocument]::RequireDictionary($fontResources, 'page fonts') }
+    }
     $contents = $Doc.Resolve($p.Dict['Contents'])
-    $streams = if ($contents -is [Collections.Generic.List[object]]) { @($contents | ForEach-Object { $Doc.Resolve($_) }) } else { @($contents) }
-    $ms = [IO.MemoryStream]::new(); foreach ($s in $streams) { if ($s -is [PdfStream]) { $d = $Doc.Decode($s); if ($ms.Length + $d.Length + 1 -gt 64MB) { throw 'A PDF page exceeds 64 MiB of decoded content.' }; $ms.Write($d, 0, $d.Length); $ms.WriteByte(10) } }
-    $lx = [PdfLexer]::new($ms.ToArray(), 0)
-    $sb = [Text.StringBuilder]::new(); $ops = [Collections.Generic.List[object]]::new(); $font = $null; $lastY = $null; $lastX = $null
-    $show = { param($s) if ($font -and $s -is [PdfString]) { [void]$sb.Append((ConvertFrom-PdfShowString $font $s)) } }
+    $streams = [Collections.Generic.List[object]]::new()
+    if ($contents -is [Collections.Generic.List[object]]) {
+        foreach ($entry in ([Collections.Generic.List[object]]$contents)) { $streams.Add($Doc.Resolve($entry)) }
+    } else { $streams.Add($contents) }
+    $buffer = [IO.MemoryStream]::new()
+    try {
+        foreach ($stream in $streams) {
+            if ($stream -isnot [PdfStream]) { continue }
+            $data = $Doc.Decode([PdfStream]$stream)
+            if ($buffer.Length + $data.Length + 1 -gt 64MB) { throw 'A PDF page exceeds 64 MiB of decoded content.' }
+            $buffer.Write($data, 0, $data.Length)
+            $buffer.WriteByte(10)
+        }
+        $lx = [PdfLexer]::new($buffer.ToArray(), 0)
+    } finally { $buffer.Dispose() }
+    $sb = [Text.StringBuilder]::new(); $ops = [Collections.Generic.List[object]]::new(); [PdfFont]$font = $null; $lastY = $null; $lastX = $null
     while ($true) {
         $t = $lx.Next(); if ($null -eq $t) { break }
         if ($t -is [PdfKeyword] -and ($t.Value -eq '[' -or $t.Value -eq '<<')) { $lx.Pending.Insert(0, $t); $ops.Add($lx.Value()); continue }
@@ -434,11 +543,25 @@ function Get-PdfPageText {
                 while ($i + 2 -lt $b.Length -and -not ($b[$i] -eq 69 -and $b[$i + 1] -eq 73 -and [PdfLexer]::IsWhite($b[$i - 1]) -and [PdfLexer]::IsWhite($b[$i + 2]))) { $i++ }
                 $lx.Pos = $i + 2
             }
-            'Tf' { if ($ops.Count -ge 2 -and $ops[-2] -is [PdfName] -and $fonts) { $fr = $fonts[$ops[-2].Value]; $font = if ($null -ne $fr) { Get-PdfFont $Doc $fr } else { $null } } }
-            'Tj' { & $show $ops[-1] }
-            "'" { [void]$sb.Append("`n"); & $show $ops[-1] }
-            '"' { [void]$sb.Append("`n"); & $show $ops[-1] }
-            'TJ' { foreach ($e in $ops[-1]) { if ($e -is [PdfString]) { & $show $e } elseif ([double]$e -lt -250) { [void]$sb.Append(' ') } } }
+            'Tf' {
+                if ($ops.Count -ge 2 -and $ops[-2] -is [PdfName] -and $null -ne $fonts) {
+                    $name = [PdfName]$ops[-2]
+                    $fr = $fonts[$name.Value]
+                    $font = $null
+                    if ($null -ne $fr) { $font = Get-PdfFont $Doc $fr }
+                }
+            }
+            'Tj' { if ($ops.Count) { [PdfFont]::Append($sb, $font, $ops[-1]) } }
+            "'" { if ($ops.Count) { [void]$sb.Append("`n"); [PdfFont]::Append($sb, $font, $ops[-1]) } }
+            '"' { if ($ops.Count) { [void]$sb.Append("`n"); [PdfFont]::Append($sb, $font, $ops[-1]) } }
+            'TJ' {
+                if ($ops.Count -and $ops[-1] -is [Collections.Generic.List[object]]) {
+                    foreach ($e in ([Collections.Generic.List[object]]$ops[-1])) {
+                        if ($e -is [PdfString]) { [PdfFont]::Append($sb, $font, $e) }
+                        elseif (($e -is [long] -or $e -is [double]) -and [double]$e -lt -250) { [void]$sb.Append(' ') }
+                    }
+                }
+            }
             'T*' { [void]$sb.Append("`n") }
             'Td' { if ([math]::Abs([double]$ops[-1]) -gt 0.5) { [void]$sb.Append("`n") } elseif ([double]$ops[-2] -gt 1) { [void]$sb.Append(' ') } }
             'TD' { if ([math]::Abs([double]$ops[-1]) -gt 0.5) { [void]$sb.Append("`n") } elseif ([double]$ops[-2] -gt 1) { [void]$sb.Append(' ') } }
@@ -448,15 +571,16 @@ function Get-PdfPageText {
         }
         $ops.Clear()
     }
-    $lines = $sb.ToString().Split("`n") | ForEach-Object { $_.TrimEnd() }
-    ($lines -join "`n").Trim()
+    $lines = $sb.ToString().Split([char]10)
+    for ($i = 0; $i -lt $lines.Length; $i++) { $lines[$i] = $lines[$i].TrimEnd() }
+    return [string]::Join("`n", $lines).Trim()
 }
 
 function Read-CodepadPdfText([string]$Path) {
     $file = [IO.FileInfo]::new($Path)
     if ($file.Length -gt 64MB) { throw 'PDF text import supports files up to 64 MiB.' }
     $doc = [PdfDocument]::new($file.FullName)
-    $pages = @(Get-PdfPages $doc)
+    $pages = $doc.Pages()
     $text = [Text.StringBuilder]::new()
     $hasText = $false
     foreach ($page in $pages) {
