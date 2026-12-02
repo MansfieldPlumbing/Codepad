@@ -65,6 +65,12 @@ with a larger printable area.
 Multipage printer and Microsoft Print to PDF output remain release
 qualification gates.
 
+### Import PDF text
+
+Launch Codepad through **Start Codepad from Source.cmd** and choose **PDF documents** in the Open dialog. Codepad opens the extracted text in a new, separate tab with page labels. Use Find or Copy as you would in an ordinary text document. Saving the imported text writes a separate text file.
+
+This workflow requires a searchable, unencrypted PDF and the PowerShell source launcher. The native executable currently reports this requirement when opening a PDF. Page rendering, OCR, outlines, and PDF annotation and signing are outside this workflow.
+
 ## Edit through a PSC projection
 
 `Codepad.ps1` is the canonical source. PSC projects its declarations into disposable

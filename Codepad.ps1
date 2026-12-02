@@ -3046,7 +3046,9 @@ class Win32FileDialog {
         [string]$filters = 'Supported source files' + $separator + [string]::Join(';', $sourcePatterns.ToArray(), 0, $sourcePatterns.Count) + $separator
         $filters += 'Text documents (*.txt;*.text;*.log)' + $separator + '*.txt;*.text;*.log' + $separator
         $filters += 'Markdown documents (*.md;*.markdown)' + $separator + '*.md;*.markdown' + $separator
-        $filters += $languageFilters + 'All files (*.*)' + $separator + '*.*' + $separator
+        $filters += $languageFilters
+        if (!$Save) { $filters += 'PDF documents (*.pdf)' + $separator + '*.pdf' + $separator }
+        $filters += 'All files (*.*)' + $separator + '*.*' + $separator
         [IntPtr]$extension = [IntPtr]::Zero
         if ($Save) {
             # OPENFILENAME truncates the default extension to three characters.
@@ -7669,10 +7671,26 @@ if($DetachedSession){
     if($state.Tabs.Count -ne 1){throw 'The detached tab payload is invalid.'}
 }
 if(-not $state.Tabs.Count){$null=$model.NewTab()}
+function Read-PdfImport {
+    [OutputType([string])]
+    param([string]$Path)
+    throw 'PDF text import is available through Start Codepad from Source.ps1.'
+}
+
+function Open-DocumentPath([CodepadModel]$Model,[string]$Path){
+    if([IO.Path]::GetExtension($Path) -ieq '.pdf'){
+        $text=Read-PdfImport $Path
+        $title=[IO.Path]::GetFileNameWithoutExtension($Path)+' (PDF text).txt'
+        $null=$Model.NewTab($title,$text)
+        return
+    }
+    $null=$Model.Open($Path)
+}
+
 [string]$startupOpenError=''
 if($Path){
     try{
-        $null=$model.Open($Path)
+        Open-DocumentPath $model $Path
         if($state.Tabs[0].Document.Length -eq 0 -and $state.Tabs.Count -eq 2){$model.CloseTab($state.Tabs[0].Id)}
     }catch{$startupOpenError=$_.Exception.Message}
 }
@@ -9575,7 +9593,7 @@ function Open-EditorFile([string]$FilePath){
         if(![IO.File]::Exists($fullPath)){throw 'The file no longer exists.'}
         [CodepadWindow]::StartActivity(' -Path "'+$fullPath+'"')
     }else{
-        $null=$model.Open($fullPath)
+        Open-DocumentPath $model $fullPath
         $ui.Focus='editor-area'
     }
     try{Remember-RecentFile $fullPath}catch{}
@@ -13199,7 +13217,7 @@ function Handle-Event([CodepadWindowEvent]$Event){
     }
 }
 
-if($Path -and !$SeparateWindow){try{Remember-RecentFile $model.Active().Document.Path}catch{}}
+if($Path -and !$SeparateWindow){try{Remember-RecentFile $Path}catch{}}
 Resolve-Theme
 try{
     $window=Invoke-Window.Windows -Width $Width -Height $Height -Title ([CodepadIdentity]::Name())

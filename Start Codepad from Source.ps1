@@ -154,6 +154,14 @@ foreach ($method in $ast.FindAll({param($node) $node -is [Management.Automation.
         Add-InteropEdit $method.Extent ('[CodepadSourceNative]::Callback(' + $callbacks[$key] + ', ' + $lookup.Extent.Text + ')')
     }
 }
+# The supplied PDF parser currently runs under PowerShell. Only load it when importing a PDF.
+$pdfImport = $ast.Find({ param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Read-PdfImport'
+}, $false)
+if ($pdfImport) {
+    $modulePath = (Join-Path $PSScriptRoot 'tools/Pdf.psm1').Replace("'", "''")
+    Add-InteropEdit $pdfImport.Body.Extent ('{ param([string]$Path) Import-Module -Name ''' + $modulePath + ''' -ErrorAction Stop; Read-CodepadPdfText -Path $Path }')
+}
 foreach ($edit in ($edits | Sort-Object Start -Descending)) {
     $source = $source.Remove($edit.Start,$edit.Length).Insert($edit.Start,$edit.Text)
 }
