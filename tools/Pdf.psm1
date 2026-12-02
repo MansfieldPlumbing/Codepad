@@ -505,6 +505,7 @@ function Get-PdfFont {
 }
 
 function Get-PdfPageText {
+    [OutputType([string])]
     <# .SYNOPSIS Text of one page (1-based) in content-stream order. #>
     param([Parameter(Mandatory)][PdfDocument]$Doc, [Parameter(Mandatory)][int]$Page)
     $pages = $Doc.Pages()
@@ -531,12 +532,13 @@ function Get-PdfPageText {
         }
         $lx = [PdfLexer]::new($buffer.ToArray(), 0)
     } finally { $buffer.Dispose() }
-    $sb = [Text.StringBuilder]::new(); $ops = [Collections.Generic.List[object]]::new(); [PdfFont]$font = $null; $lastY = $null; $lastX = $null
+    $sb = [Text.StringBuilder]::new(); $ops = [Collections.Generic.List[object]]::new(); [PdfFont]$font = $null; [double]$lastY = 0.0; [double]$lastX = 0.0; $hasTextMatrix = $false
     while ($true) {
         $t = $lx.Next(); if ($null -eq $t) { break }
         if ($t -is [PdfKeyword] -and ($t.Value -eq '[' -or $t.Value -eq '<<')) { $lx.Pending.Insert(0, $t); $ops.Add($lx.Value()); continue }
         if ($t -isnot [PdfKeyword]) { $ops.Add($t); continue }
-        switch -CaseSensitive ($t.Value) {
+        [string]$operator = ([PdfKeyword]$t).Value
+        switch -CaseSensitive ($operator) {
             'BI' {                                                                       # inline image: skip to EI
                 while ($null -ne ($k = $lx.Next()) -and -not ($k -is [PdfKeyword] -and $k.Value -eq 'ID')) { }
                 $b = $lx.B; $i = $lx.Pos + 1
@@ -566,8 +568,8 @@ function Get-PdfPageText {
             'Td' { if ([math]::Abs([double]$ops[-1]) -gt 0.5) { [void]$sb.Append("`n") } elseif ([double]$ops[-2] -gt 1) { [void]$sb.Append(' ') } }
             'TD' { if ([math]::Abs([double]$ops[-1]) -gt 0.5) { [void]$sb.Append("`n") } elseif ([double]$ops[-2] -gt 1) { [void]$sb.Append(' ') } }
             'Tm' { $y = [double]$ops[-1]; $x = [double]$ops[-2]
-                if ($null -ne $lastY -and [math]::Abs($y - $lastY) -gt 0.5) { [void]$sb.Append("`n") } elseif ($null -ne $lastX -and $x -gt $lastX) { [void]$sb.Append(' ') }
-                $lastY = $y; $lastX = $x }
+                if ($hasTextMatrix -and [math]::Abs($y - $lastY) -gt 0.5) { [void]$sb.Append("`n") } elseif ($hasTextMatrix -and $x -gt $lastX) { [void]$sb.Append(' ') }
+                $lastY = $y; $lastX = $x; $hasTextMatrix = $true }
         }
         $ops.Clear()
     }
@@ -584,7 +586,7 @@ function Read-CodepadPdfText([string]$Path) {
     $text = [Text.StringBuilder]::new()
     $hasText = $false
     foreach ($page in $pages) {
-        $content = Get-PdfPageText $doc $page.Number
+        [string]$content = Get-PdfPageText $doc $page.Number
         if (![string]::IsNullOrWhiteSpace($content)) { $hasText = $true }
         if ($text.Length + $content.Length -gt 16MB) { throw 'PDF text exceeds the import limit.' }
         if ($text.Length -gt 0) { [void]$text.Append("`n`n") }
