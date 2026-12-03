@@ -7,6 +7,17 @@ It embeds no browser, JavaScript runtime, compiled bridge, WPF or Windows Forms.
 is built with [PSC](https://github.com/MansfieldPlumbing/PSC). Native builds have been verified during
 development. A verified executable release for this revision is still pending.
 
+## Inline formatting replay
+
+Clear Formatting uses the existing inline Markdown projection in Source and
+Formatted views. This removes the separate raw-view marker stripping path.
+On the December 3, 2026 Windows replay, the selected-text and table-picker
+checks passed after this change. Cross-line style application, replacement
+across Markdown lines, and whole-table clipboard copy still failed the same
+replay. Model verification passed. PSC's shared-editing campaign can use this
+source-to-visible mapping and the document's existing undo journal as donor
+evidence.
+
 ## How it was made
 
 1. **The simulacrum.** `reference/powerpad.html` is an HTML/CSS/JS imitation of Windows 11 Notepad,

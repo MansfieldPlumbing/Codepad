@@ -9994,16 +9994,7 @@ function Command([FluentAction]$Action,[object]$Data=$null){
             $ui.Focus='editor-area'
         }
         ([FluentAction]::Link){[string]$address=$Data;if($address.StartsWith('https://',[StringComparison]::Ordinal) -or $address.StartsWith('http://',[StringComparison]::Ordinal)){[PowerPadWindow]::OpenLink($address)}}
-        ([FluentAction]::ClearFormatting){
-            if(Apply-InlineStyle $tab 0){break}
-            $start=[Math]::Min($tab.View.Anchor,$tab.View.Focus);$end=[Math]::Max($tab.View.Anchor,$tab.View.Focus)
-            if($start -ne $end){
-                $sourceText=$tab.Slice($start,$end-$start)
-                $plainText=[Text.RegularExpressions.Regex]::Replace($sourceText,'(?<!\\)(\*\*|~~)(?=\S)([^\r\n]+?)(?<=\S)\1','$2')
-                $plainText=[Text.RegularExpressions.Regex]::Replace($plainText,'(?<![\w\\])_(?=\S)([^_\r\n]+?)(?<=\S)_(?!\w)','$1')
-                if($plainText -cne $sourceText){$model.Insert($plainText,$false);$model.Select($start,($start+$plainText.Length))}
-            }
-        }
+        ([FluentAction]::ClearFormatting){[void](Apply-InlineStyle $tab 0)}
         ([FluentAction]::PageSetup){Command ([FluentAction]::Print)}
         ([FluentAction]::Print){
             $offset=[Math]::Min($tab.View.Anchor,$tab.View.Focus)
@@ -10140,7 +10131,7 @@ function Get-WordRange([PowerPadTab]$Tab,[int]$Position){
 }
 
 function Apply-InlineStyle([PowerPadTab]$Tab,[int]$Bit){
-    if(!$Tab.View.Formatted){return $false}
+    if(!$Tab.View.Formatted -and ($Bit -ne 0 -or $Tab.View.Anchor -eq $Tab.View.Focus)){return $false}
     $start=[Math]::Min($Tab.View.Anchor,$Tab.View.Focus);$end=[Math]::Max($Tab.View.Anchor,$Tab.View.Focus)
     $lineStart=$Tab.Document.LineStart($Tab.Document.LineOf($start))
     $lastLine=$Tab.Document.LineOf($end)
@@ -10160,6 +10151,11 @@ function Apply-InlineStyle([PowerPadTab]$Tab,[int]$Bit){
     while($first -lt $last -and [char]::IsWhiteSpace($inline.Text[$first])){$first++}
     while($last -gt $first -and [char]::IsWhiteSpace($inline.Text[$last-1])){$last--}
     if($first -eq $last){return $true}
+    if($Bit -eq 0){
+        $hasStyle=$false
+        for($i=$first;$i -lt $last;$i++){if($inline.Styles[$i] -ne 0){$hasStyle=$true;break}}
+        if(!$hasStyle){return $true}
+    }
     $remove=$true
     for($i=$first;$i -lt $last;$i++){if(![char]::IsWhiteSpace($inline.Text[$i]) -and ($inline.Styles[$i] -band $Bit) -eq 0){$remove=$false;break}}
     for($i=$first;$i -lt $last;$i++){
