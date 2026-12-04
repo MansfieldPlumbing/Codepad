@@ -1,3 +1,101 @@
+<# PSC SOURCE PRESENTATION | INDEX 5-96
+TITLE | PowerPad | Native document and code editor
+♣ Functions   ♦ Types   |   Inspect and extract with PSC
+
+SOURCE INDEX | A-Z | absolute line numbers | canonical declaration names
+005443 ♣ Add-BrowserReplayStates            009549 ♣ Alpha-Color                        010231 ♣ Apply-InlineStyle
+009379 ♣ Apply-WindowAppearance             009484 ♣ Apply-WindowIcon                   001385 ♣ Assert
+004520 ♣ Bind                               009669 ♣ Button                             005632 ♣ Capture-RealState
+005995 ♣ Capture-Replay                     010789 ♣ Check-VisibleSpelling              006001 ♣ Choose-ReplayColor
+004568 ♣ Chord                              005431 ♣ Click-CdpSelector                  005973 ♣ Click-Replay
+005609 ♣ Click-UiaElementByName             004548 ♣ ClientInScreen                     005285 ♣ Close-EdgePage
+009534 ♣ Color                              009900 ♣ Command                            010148 ♣ Commit-ColorPicker
+005872 ♣ Compare-PrimitiveType              009839 ♣ Complete-TabTransfer               005249 ♣ Connect-EdgePage
+010131 ♣ Convert-HsvToHex                   009727 ♣ Copy-ClipboardText                 009362 ♣ Cubic-Value
+004567 ♣ Difference                         012565 ♣ Edit-InlineText                    010718 ♣ Edit-TableStructure
+011348 ♣ Editor-DocumentType                012647 ♣ Editor-Hit                         009365 ♣ Entrance-Easing
+005594 ♣ Expand-UiaElementByName            005557 ♣ Find-UiaElement                    007182 ♦ FluentAction
+007303 ♦ FluentColor                        007329 ♦ FluentTheme                        007296 ♦ FluentWindowDecoration
+010420 ♣ Focus-Input                        010368 ♣ Format-Lines                       010294 ♣ Format-Selection
+004547 ♣ Frame                              009554 ♣ Get-BackgroundAlpha                005334 ♣ Get-BrowserAppState
+005324 ♣ Get-CdpValue                       005510 ♣ Get-ComElementOut                  005504 ♣ Get-ComOut
+005235 ♣ Get-ComparisonShellHeader          005210 ♣ Get-ComparisonTypeScript           005780 ♣ Get-CubicGlyphEvidence
+005692 ♣ Get-CursorPosition                 010768 ♣ Get-EditorGeometryLayout           005754 ♣ Get-ImageMeasurements
+010630 ♣ Get-InlineLayout                   010276 ♣ Get-InlineToolbarState             010445 ♣ Get-LineIndex
+010603 ♣ Get-LineLayout                     010450 ♣ Get-LineText                       010406 ♣ Get-LinkAddress
+010196 ♣ Get-MarkdownPrefixLength           005701 ♣ Get-MonitorCount                   005647 ♣ Get-NativeAppWindowHandle
+005685 ♣ Get-NativeFunction                 009397 ♣ Get-NotebookInk                    012518 ♣ Get-SelectedDisplayText
+010500 ♣ Get-StructuralLine                 009802 ♣ Get-TabDropIndex                   010661 ♣ Get-TableView
+005528 ♣ Get-UiaNode                        005516 ♣ Get-UiaProperty                    010206 ♣ Get-WordRange
+010552 ♣ GoTo-EditorDelimiter               013084 ♣ Handle-Event                       012919 ♣ Handle-TouchContact
+013004 ♣ Handle-TouchGesture                005759 ♣ HexAt                              012469 ♣ Hit
+009668 ♣ Icon                               009388 ♣ Initialize-IconCatalog             010421 ♣ Input-Adjacent
+010431 ♣ Input-Insert                       010418 ♣ Input-Value                        009681 ♣ InputBox
+009647 ♣ Invalidate                         005299 ♣ Invoke-Cdp                         005491 ♣ Invoke-ComSlot
+004365 ♣ Invoke-Graphics.Smoke              004357 ♣ Invoke-Graphics.Windows            009706 ♣ Invoke-ModalButton
+001370 ♣ Invoke-Model                       001378 ♣ Invoke-Model.Verify                001745 ♣ Invoke-Native
+005147 ♣ Invoke-PowerPadComparison          005579 ♣ Invoke-UiaElementByName            004513 ♣ Invoke-Window.Verify
+003217 ♣ Invoke-Window.Windows              012660 ♣ Key-Input                          009660 ♣ Label
+009654 ♣ Measure-LabelWidth                 011553 ♣ Menu-SelectionColor                012487 ♣ Move-InlineCaret
+010680 ♣ Move-TableCell                     004554 ♣ Near                               005177 ♣ New-NativeDelegateType
+009648 ♣ Node                               010159 ♣ Open-CanvasColorPicker             007846 ♣ Open-DocumentPath
+009755 ♣ Open-EditorFile                    011595 ♣ Open-EditorMenu                    010413 ♣ Open-Find
+009700 ♣ Open-Modal                         012426 ♣ Paint                              009520 ♣ Paint-AppIcon
+012335 ♣ Paint-CanvasColorPicker            011395 ♣ Paint-Chrome                       011864 ♣ Paint-ColorControls
+011854 ♣ Paint-ColorSwatch                  012176 ♣ Paint-Dropdown                     010810 ♣ Paint-Editor
+011600 ♣ Paint-EditorMenu                   010853 ♣ Paint-EditorViewport               011535 ♣ Paint-Find
+011557 ♣ Paint-MenuRows                     011688 ♣ Paint-Menus                        012196 ♣ Paint-Modal
+011987 ♣ Paint-Settings                     012394 ♣ Paint-TabDrag                      012365 ♣ Paint-Tooltip
+011198 ♣ Paint-ViewportMap                  011355 ♣ Paint-WorkspaceRibbon              009604 ♣ Persist
+004555 ♣ Pixels                             001932 ♦ PowerPadAppearance                 003248 ♦ PowerPadCaret
+008317 ♦ PowerPadCLexer                     008003 ♦ PowerPadColorPicker                000173 ♦ PowerPadColorScheme
+008180 ♦ PowerPadDelimitedGrammar           008195 ♦ PowerPadDelimitedLexer             004720 ♦ PowerPadDocument
+007875 ♦ PowerPadDropdown                   004707 ♦ PowerPadEdit                       001941 ♦ PowerPadEntrance
+001957 ♦ PowerPadEntranceRestore            001949 ♦ PowerPadEntranceSample             003306 ♦ PowerPadFigure
+000416 ♦ PowerPadFind                       008102 ♦ PowerPadFindButton                 000240 ♦ PowerPadFold
+008088 ♦ PowerPadFontRow                    009153 ♦ PowerPadGateLine                   003457 ♦ PowerPadGraphics
+003255 ♦ PowerPadHit                        008027 ♦ PowerPadHitNode                    003323 ♦ PowerPadIcon
+008041 ♦ PowerPadIconChoice                 003332 ♦ PowerPadIcons                      000114 ♦ PowerPadIdentity
+008839 ♦ PowerPadInlineLine                 008331 ♦ PowerPadJsonLexer                  008451 ♦ PowerPadLanguage
+008430 ♦ PowerPadLexerKind                  008476 ♦ PowerPadLexerProvider              008136 ♦ PowerPadLexerWord
+008142 ♦ PowerPadLexerWords                 008752 ♦ PowerPadLexicalCache               000411 ♦ PowerPadMatch
+008108 ♦ PowerPadMenuEntry                  008049 ♦ PowerPadMenuRow                    008718 ♦ PowerPadMinimap
+007979 ♦ PowerPadModal                      007882 ♦ PowerPadModalButton                000451 ♦ PowerPadModel
+000431 ♦ PowerPadModelState                 007865 ♦ PowerPadOption                     004694 ♦ PowerPadPiece
+001964 ♦ PowerPadPlacement                  007888 ♦ PowerPadPowerShell                 008346 ♦ PowerPadPowerShellLexer
+003226 ♦ PowerPadPrintLayout                000225 ♦ PowerPadProfile                    003261 ♦ PowerPadRect
+000445 ♦ PowerPadSaved                      003273 ♦ PowerPadSegment                    003272 ♦ PowerPadSegmentKind
+008073 ♦ PowerPadSettingCard                007870 ♦ PowerPadSettingChoice              007449 ♦ PowerPadSettings
+003316 ♦ PowerPadShape                      008127 ♦ PowerPadSourceSpan                 003451 ♦ PowerPadSpellingSpan
+000438 ♦ PowerPadStatus                     008095 ♦ PowerPadStatusItem                 008675 ♦ PowerPadStructuralLine
+008658 ♦ PowerPadStructuralToken            008683 ♦ PowerPadSyntaxCache                008646 ♦ PowerPadSyntaxColors
+008678 ♦ PowerPadSyntaxLine                 000349 ♦ PowerPadTab                        001915 ♦ PowerPadTabDrop
+009003 ♦ PowerPadTableRow                   009118 ♦ PowerPadTableView                  003241 ♦ PowerPadTextMetrics
+008115 ♦ PowerPadTokenKind                  009166 ♦ PowerPadTouchIntent                009168 ♦ PowerPadUi
+000244 ♦ PowerPadViewport                   001990 ♦ PowerPadWindow                     001898 ♦ PowerPadWindowEvent
+001922 ♦ PowerPadWindowInfo                 009731 ♣ Read-ClipboardText                 007840 ♣ Read-PdfImport
+005972 ♣ Read-Replay                        009815 ♣ Receive-TabTransfer                004521 ♣ Record
+012410 ♣ Recover-RenderTarget               004546 ♣ Rect                               009739 ♣ Remember-RecentFile
+009722 ♣ Report-ClipboardFailure            009891 ♣ Request-Close                      012858 ♣ Resize-EditorSplit
+005198 ♣ Resolve-ComparisonFile             009370 ♣ Resolve-Theme                      009535 ♣ Role-Color
+005372 ♣ Save-BrowserState                  009861 ♣ Save-Document                      005736 ♣ Save-WindowImage
+011837 ♣ Select-Control                     005420 ♣ Send-CdpKey                        005707 ♣ Send-KeyboardInput
+010136 ♣ Set-ColorPickerHex                 010190 ♣ Set-ColorPickerPoint               010173 ♣ Set-ColorPickerText
+010840 ♣ Set-EditorViewport                 009558 ♣ Set-HorizontalScrollFromPoint      010419 ♣ Set-InputValue
+011322 ♣ Set-MinimapDrag                    009568 ♣ Set-ScrollFromPoint                009576 ♣ Set-SliderFromPoint
+012386 ♣ Show-FloatingTabPreview            009735 ♣ Show-PowerShell                    005410 ♣ Start-BrowserCoverage
+011334 ♣ Start-MinimapDrag                  009767 ♣ Start-TabTransfer                  011279 ♣ Step-DocumentMinimap
+012475 ♣ Step-DragScroll                    012888 ♣ Step-TouchCoast                    012865 ♣ Step-TouchSelection
+009584 ♣ Step-WindowIcon                    009539 ♣ Surface-Color                      009543 ♣ Surface-Hex
+010142 ♣ Sync-ColorPickerInputs             009799 ♣ Tab-TransferPath                   009890 ♣ Test-AnyModified
+010848 ♣ Test-CodeViewport                  009406 ♣ Test-NotebookStroke                011844 ♣ Toggle-Control
+010564 ♣ Toggle-EditorFold                  010458 ♣ Toggle-LineComment                 010509 ♣ Update-DelimiterPair
+010438 ♣ Update-EditorRevision              009472 ♣ Update-IconShortcut                010785 ♣ Uses-Spelling
+005788 ♣ Visit-GlyphNode                    003004 ♦ Win32Clipboard                     003103 ♦ Win32FileDialog
+004553 ♣ WorkArea                           009340 ♣ Write-ApplicationDiagnostic        009414 ♣ Write-ColorIcon
+012553 ♣ Write-InlineBlock
+#>
+
 [CmdletBinding()]
 [SingleThreadedApartment()]
 [ApplicationIcon('PowerPad.ico')]
